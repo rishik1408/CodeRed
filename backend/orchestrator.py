@@ -1,0 +1,1336 @@
+"""Multilingual patient-journey orchestrator combining deterministic safety, state machine,
+grounded RAG retrieval, and realistic hospital tool execution."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from datetime import datetime, timedelta
+from typing import Any
+
+from backend.config import settings
+from backend.db import db_session, today_str, utc_now_iso
+from backend.knowledge import knowledge_base
+from backend.privacy import mask_dict_values, redact_text_for_logs
+from backend.safety import SafetyAssessment, evaluate_safety
+from backend.state_machine import JourneyState, transition_state
+from backend.tools import (
+    book_appointment,
+    cancel_appointment,
+    check_doctor_availability,
+    check_in_and_queue_status,
+    execute_tool,
+    get_billing_and_report_status,
+    get_departments_and_doctors,
+    get_preparation_instructions,
+    log_audit,
+    lookup_patient,
+    register_patient,
+    reschedule_appointment,
+    send_patient_notification,
+    verify_patient_identity,
+)
+
+
+HINGLISH_MARKERS = {
+    "mujhe", "mera", "meri", "mere", "karna", "karni", "karein", "karo", "chahiye",
+    "batao", "batayein", "kal", "aaj", "subah", "shaam", "baje", "namaste", "ji",
+    "kya", "hai", "hain", "nahi", "pehle", "baad", "dikhana", "dikkat", "dard",
+    "khali", "pet", "paani", "kripya", "aap", "main", "hum", "se", "ke", "liye",
+    "appointment", "book", "test", "report", "kab", "kahan", "kitna", "paisa",
+    "bukhar", "doctor", "saans", "seene", "chhati", "bhool", "badalna", "shift",
+}
+
+DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
+    "cardiology": ("Cardiology", "DOC-CARD-01"),
+    "heart": ("Cardiology", "DOC-CARD-01"),
+    "bp": ("Cardiology", "DOC-CARD-01"),
+    "ecg": ("Cardiology", "DOC-CARD-01"),
+    "echo": ("Cardiology", "DOC-CARD-01"),
+    "rajesh sharma": ("Cardiology", "DOC-CARD-01"),
+    "dr sharma": ("Cardiology", "DOC-CARD-01"),
+    "dr. sharma": ("Cardiology", "DOC-CARD-01"),
+    "general medicine": ("General Medicine", "DOC-GMED-01"),
+    "physician": ("General Medicine", "DOC-GMED-01"),
+    "ananya deshmukh": ("General Medicine", "DOC-GMED-01"),
+    "dr deshmukh": ("General Medicine", "DOC-GMED-01"),
+    "dr. deshmukh": ("General Medicine", "DOC-GMED-01"),
+    "checkup": ("General Medicine", "DOC-GMED-01"),
+    "diabetes": ("General Medicine", "DOC-GMED-01"),
+    "thyroid": ("General Medicine", "DOC-GMED-01"),
+    "orthopedics": ("Orthopedics", "DOC-ORTH-01"),
+    "ortho": ("Orthopedics", "DOC-ORTH-01"),
+    "knee": ("Orthopedics", "DOC-ORTH-01"),
+    "joint": ("Orthopedics", "DOC-ORTH-01"),
+    "back pain": ("Orthopedics", "DOC-ORTH-01"),
+    "bone": ("Orthopedics", "DOC-ORTH-01"),
+    "ghutne": ("Orthopedics", "DOC-ORTH-01"),
+    "vikramaditya rao": ("Orthopedics", "DOC-ORTH-01"),
+    "dr rao": ("Orthopedics", "DOC-ORTH-01"),
+    "pediatrics": ("Pediatrics", "DOC-PEDI-01"),
+    "child": ("Pediatrics", "DOC-PEDI-01"),
+    "baby": ("Pediatrics", "DOC-PEDI-01"),
+    "bachcha": ("Pediatrics", "DOC-PEDI-01"),
+    "vaccination": ("Pediatrics", "DOC-PEDI-01"),
+    "meera iyer": ("Pediatrics", "DOC-PEDI-01"),
+    "dr iyer": ("Pediatrics", "DOC-PEDI-01"),
+    "gynecology": ("Gynecology", "DOC-GYNA-01"),
+    "obg": ("Gynecology", "DOC-GYNA-01"),
+    "pregnancy": ("Gynecology", "DOC-GYNA-01"),
+    "anc": ("Gynecology", "DOC-GYNA-01"),
+    "priya nair": ("Gynecology", "DOC-GYNA-01"),
+    "dr nair": ("Gynecology", "DOC-GYNA-01"),
+    "gastroenterology": ("Gastroenterology", "DOC-GAST-01"),
+    "gastro": ("Gastroenterology", "DOC-GAST-01"),
+    "stomach": ("Gastroenterology", "DOC-GAST-01"),
+    "liver": ("Gastroenterology", "DOC-GAST-01"),
+    "acidity": ("Gastroenterology", "DOC-GAST-01"),
+    "endoscopy": ("Gastroenterology", "DOC-GAST-01"),
+    "arjun kulkarni": ("Gastroenterology", "DOC-GAST-01"),
+    "dr kulkarni": ("Gastroenterology", "DOC-GAST-01"),
+    "radiology": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "ultrasound": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "mri": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "x-ray": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "xray": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "scan": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "kavita menon": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "dr menon": ("Radiology & Diagnostics", "DOC-RADI-01"),
+}
+
+MONTH_MAP = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+
+
+def detect_language(text: str, current_lang: str = "en") -> str:
+    if any("\u0900" <= ch <= "\u097f" for ch in text):
+        return "hi"
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    hinglish_hits = len(words & HINGLISH_MARKERS)
+    # Count strictly Hindi words (exclude shared English words like book/appointment/doctor/test/report)
+    strict_hindi = words & {
+        "mujhe", "mera", "meri", "mere", "karna", "karni", "karein", "karo", "chahiye",
+        "batao", "batayein", "kal", "aaj", "subah", "shaam", "baje", "namaste", "ji",
+        "kya", "hai", "hain", "nahi", "pehle", "baad", "dikhana", "dikkat", "dard",
+        "khali", "pet", "paani", "kripya", "aap", "main", "hum", "se", "ke", "liye",
+        "kab", "kahan", "kitna", "paisa", "bukhar", "saans", "seene", "chhati", "badalna",
+    }
+    if len(strict_hindi) >= 2 or (len(strict_hindi) >= 1 and hinglish_hits >= 2):
+        return "hinglish"
+    if re.search(r"\b(vanakkam|namaskara)\b", text.lower()):
+        return "en"
+    return current_lang if len(words) <= 2 else "en"
+
+
+def is_hindi_mode(lang: str) -> bool:
+    return lang in {"hi", "hinglish"}
+
+
+def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, Any]:
+    entities: dict[str, Any] = {}
+    lower = text.lower()
+
+    # Phone number (10 digits starting 6-9)
+    phone_m = re.search(r"(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{9})(?!\d)", re.sub(r"[\s-](?=\d{4})", "", text))
+    if not phone_m:
+        compact = re.sub(r"[\s-]", "", text)
+        phone_m = re.search(r"(?:\+?91)?([6-9]\d{9})(?!\d)", compact)
+    if phone_m:
+        entities["phone"] = phone_m.group(1)
+
+    # Patient ID or Appointment ID
+    pat_m = re.search(r"\b(PAT-[A-Z0-9]{4,8})\b", text, re.IGNORECASE)
+    if pat_m:
+        entities["patient_id"] = pat_m.group(1).upper()
+    apt_m = re.search(r"\b(APT-[A-Z0-9]{4,8})\b", text, re.IGNORECASE)
+    if apt_m:
+        entities["appointment_id"] = apt_m.group(1).upper()
+
+    # DOB & future ISO date extraction (iterate all dates so future slot_date never shadows past DOB)
+    today = today_str(0)
+    cand_dob = None
+    for m in re.finditer(r"\b((?:19|20)\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", text):
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        iso = f"{y:04d}-{mo:02d}-{d:02d}"
+        if iso < today and cand_dob is None:
+            cand_dob = iso
+        elif iso >= today and "slot_date" not in entities:
+            entities["slot_date"] = iso
+
+    if cand_dob is None:
+        dmy_dob = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/]((?:19|20)\d{2})\b", text)
+        nat_dob = re.search(
+            r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+            r"jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+((?:19|20)\d{2})\b",
+            lower,
+        )
+        if dmy_dob:
+            d, mo, y = int(dmy_dob.group(1)), int(dmy_dob.group(2)), int(dmy_dob.group(3))
+            cand_dob = f"{y:04d}-{mo:02d}-{d:02d}"
+        elif nat_dob:
+            d = int(nat_dob.group(1))
+            mo = MONTH_MAP[nat_dob.group(2)]
+            y = int(nat_dob.group(3))
+            cand_dob = f"{y:04d}-{mo:02d}-{d:02d}"
+
+    if cand_dob and cand_dob < today:
+        entities["dob"] = cand_dob
+
+    # Name extraction (avoid mistaking verbs/phrases after "I am" for a person's name)
+    non_name_starts = {
+        "calling", "looking", "feeling", "having", "trying", "here", "sick",
+        "pregnant", "suffering", "at", "from", "very", "so", "really", "not",
+        "unable", "worried", "panicking", "confused", "angry", "fine", "okay",
+        "good", "going", "coming", "asking", "checking", "waiting", "late",
+        "a", "an", "the", "in", "on", "for", "new", "returning", "sorry",
+    }
+    explicit_name_m = re.search(
+        r"(?:my name is|patient name is|name is|mera naam|naam)\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,2})",
+        text,
+        re.IGNORECASE,
+    )
+    iam_name_m = re.search(
+        r"\b(?:i am|i'm)\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,2})",
+        text,
+        re.IGNORECASE,
+    )
+    name_m = explicit_name_m or iam_name_m
+    if name_m:
+        cand = re.sub(r"\b(hai|hoon|hu|and|my|phone|dob|for|from|to|with)\b.*$", "", name_m.group(1), flags=re.IGNORECASE).strip()
+        first_word = cand.split()[0].lower() if cand.split() else ""
+        if len(cand) >= 2 and (explicit_name_m or first_word not in non_name_starts):
+            entities["full_name"] = cand.title()
+    elif awaiting_field == "full_name":
+        # Direct answer like "Karan Malhotra" or "Anjali Singh"
+        clean_words = re.findall(r"[A-Za-z]+", text)
+        stop = {"hi", "hello", "yes", "no", "my", "name", "is", "its", "it"}
+        filtered = [w for w in clean_words if w.lower() not in stop]
+        if 1 <= len(filtered) <= 3:
+            entities["full_name"] = " ".join(filtered).title()
+
+    # Department & Doctor matching
+    for kw, (dept, doc_id) in DEPT_KEYWORDS.items():
+        if re.search(rf"\b{re.escape(kw)}\b", lower):
+            entities["department"] = dept
+            entities["doctor_id"] = doc_id
+            break
+
+    # Date extraction (avoid overwriting DOB)
+    if re.search(r"\b(today|aaj)\b", lower):
+        entities["slot_date"] = today_str(0)
+    elif re.search(r"\b(day after tomorrow|parson|parso)\b", lower):
+        entities["slot_date"] = today_str(2)
+    elif re.search(r"\b(tomorrow|kal)\b", lower):
+        entities["slot_date"] = today_str(1)
+    else:
+        future_m = re.search(r"\b(202[5-9]-\d{2}-\d{2})\b", text)
+        if future_m and future_m.group(1) >= today_str(0):
+            entities["slot_date"] = future_m.group(1)
+
+    # Time extraction (require :mm or am/pm/baje so dates never shadow time)
+    time_m = re.search(r"\b(\d{1,2}):(\d{2})\s*(am|pm|baje)?\b", lower)
+    if not time_m:
+        time_m = re.search(r"\b(\d{1,2})()\s*(am|pm|baje)\b", lower)
+    if not time_m and awaiting_field == "slot_time":
+        time_m = re.search(r"\b(\d{1,2})()()\b", lower)
+
+    if time_m:
+        hr = int(time_m.group(1))
+        mn = int(time_m.group(2) or "00")
+        mer = time_m.group(3)
+        evening_hint = bool(re.search(r"\b(shaam|evening|afternoon|pm)\b", lower))
+        if (mer == "pm" or evening_hint) and hr < 12:
+            hr += 12
+        elif mer != "am" and hr in {1, 2, 3, 4, 5, 6}:
+            hr += 12
+        if 8 <= hr <= 20:
+            entities["slot_time"] = f"{hr:02d}:{mn:02d}"
+
+    # Insurance TPA extraction
+    for tpa in ("Star Health", "HDFC Ergo", "ICICI Lombard", "Niva Bupa", "CGHS", "ECHS", "Self-Pay"):
+        if tpa.lower() in lower:
+            entities["insurance_tpa"] = tpa
+            break
+
+    # Procedure detection
+    for proc_kw, proc_code in [
+        ("lipid", "LIPID_FASTING"),
+        ("blood sugar", "LIPID_FASTING"),
+        ("fasting", "LIPID_FASTING"),
+        ("ultrasound", "ULTRASOUND_ABD"),
+        ("sonography", "ULTRASOUND_ABD"),
+        ("mri", "MRI_SCAN"),
+        ("endoscopy", "ENDOSCOPY_GI"),
+        ("tmt", "TMT_STRESS"),
+        ("treadmill", "TMT_STRESS"),
+        ("x-ray", "XRAY"),
+    ]:
+        if proc_kw in lower:
+            entities["procedure_code"] = proc_code
+            entities["procedure_query"] = proc_kw
+            break
+
+    return entities
+
+
+def classify_intent(text: str, current_intent: str, awaiting_field: str | None) -> tuple[str, str]:
+    """Return (intent, intent_category: administrative|logistical|urgent)."""
+    lower = text.lower()
+
+    if re.search(r"\b(post[- ]?visit|follow[- ]?up|missed\s*(my\s*)?(appointment|visit)|no[- ]?show|recover|discharge)\b", lower):
+        return "post_visit_followup", "administrative"
+    if re.search(r"\b(reschedule|postpone|prepone|shift|change\s*(my\s*)?(appointment|slot|date|time)|badalna|shift\s*kar)\b", lower):
+        return "reschedule_appointment", "administrative"
+    if re.search(r"\b(cancel|call\s*off)\b.*\b(appointment|booking|slot|visit)\b|\bcancel\s+it\b", lower):
+        return "cancel_appointment", "administrative"
+    if re.search(r"\b(check[- ]?in|i\s*(have\s*)?arrived|at\s*the\s*hospital|queue|token|waiting\s*time|wait\s*time|kahan\s*pahuncha)\b", lower):
+        return "check_in_queue", "logistical"
+    if re.search(r"\b(bill|billing|invoice|payment|paid|lab\s*report|test\s*report|report\s*ready|report\s*status|meri\s*report)\b", lower):
+        return "check_billing_reports", "logistical"
+    if re.search(r"\b(prep|prepare|preparation|fasting|khali\s*pet|eat|drink|kya\s*khana|peena|instructions\s*for)\b", lower):
+        return "preparation_info", "logistical"
+    if re.search(r"\b(book|schedule|appointment|consult|see\s*dr|see\s*doctor|visit|register|new\s*patient|milna\s*hai)\b", lower):
+        return "book_appointment", "administrative"
+    if re.search(r"\b(hours|timing|open|parking|wheelchair|ambulance|insurance|tpa|cashless|visitor|visiting|documents|what\s*doctors|which\s*doctors|fee|fees|cost|address|where|kab\s*khulta)\b", lower):
+        return "hospital_faq", "logistical"
+    if re.search(r"\b(hello|hi|hey|namaste|good\s*(morning|afternoon|evening)|vanakkam|namaskara)\b", lower) and len(lower.split()) <= 5:
+        return (current_intent or "greeting"), "administrative"
+    if re.search(r"\b(thank|thanks|shukriya|dhanyavaad|ok\s*bye|goodbye|that'?s\s*all)\b", lower) and len(lower.split()) <= 6:
+        return "complete_call", "administrative"
+
+    if awaiting_field or current_intent in {"book_appointment", "reschedule_appointment", "check_billing_reports", "post_visit_followup"}:
+        return current_intent, "administrative"
+
+    return "hospital_faq", "logistical"
+
+
+def _snap_slot_time(requested: str, available_times: list[str]) -> str | None:
+    if requested in available_times:
+        return requested
+    # Snap within 30 minutes if exact minute differs (e.g. 10:00 -> 10:30)
+    try:
+        rh, rm = map(int, requested.split(":"))
+        req_mins = rh * 60 + rm
+        best = None
+        best_diff = 999
+        for t in available_times:
+            th, tm = map(int, t.split(":"))
+            diff = abs((th * 60 + tm) - req_mins)
+            if diff <= 30 and diff < best_diff:
+                best = t
+                best_diff = diff
+        return best
+    except Exception:
+        return None
+
+
+def _fmt_slots(slots: list[dict[str, Any]], hindi: bool) -> str:
+    if not slots:
+        return "Koi slot available nahi mila." if hindi else "No open slots were found for that window."
+    items = [f"{s['slot_date']} at {s['slot_time']} ({s['doctor_name']})" for s in slots[:3]]
+    return ", ".join(items)
+
+
+def _create_handoff_summary(
+    journey: dict[str, Any],
+    slots: dict[str, Any],
+    reason: str,
+    last_utterance: str,
+) -> str:
+    patient_label = slots.get("full_name") or journey.get("patient_id") or "Unidentified caller"
+    dept = slots.get("department") or "General Reception"
+    masked_utt = redact_text_for_logs(last_utterance)
+    return (
+        f"Patient: {patient_label} | Channel: {journey['active_channel']} | "
+        f"State: {journey['current_state']} | Dept Context: {dept}. "
+        f"Reason: {reason} Latest caller message: \"{masked_utt[:180]}\""
+    )
+
+
+class PatientJourneyOrchestrator:
+    """Core orchestration engine coordinating safety, state machine, tools, and grounded RAG."""
+
+    def create_journey(
+        self,
+        channel: str = "voice",
+        language: str = "en",
+        patient_id: str | None = None,
+        initial_state: JourneyState = JourneyState.CALL_STARTED,
+        seed_slots: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        journey_id = f"JRN-{uuid.uuid4().hex[:8].upper()}"
+        now = utc_now_iso()
+        slots = seed_slots or {}
+        verified = 0
+        if patient_id:
+            res = lookup_patient(patient_id=patient_id)
+            if res.get("found") and res["patient"]:
+                p = res["patient"]
+                slots.setdefault("full_name", p["full_name"])
+                slots.setdefault("patient_id", p["patient_id"])
+                slots.setdefault("insurance_tpa", p.get("insurance_tpa", "Self-Pay"))
+                if res.get("appointments"):
+                    slots["existing_appointments"] = res["appointments"]
+
+        with db_session() as conn:
+            conn.execute(
+                "INSERT INTO journeys VALUES (?, ?, ?, ?, ?, '', '', ?, ?, '{}', 0, 0, 'ACTIVE', ?, ?)",
+                (
+                    journey_id,
+                    patient_id,
+                    channel,
+                    language,
+                    initial_state.value,
+                    verified,
+                    json.dumps(slots),
+                    now,
+                    now,
+                ),
+            )
+        log_audit(
+            journey_id=journey_id,
+            event_type="JOURNEY_CREATED",
+            actor="orchestrator",
+            severity="INFO",
+            details={"channel": channel, "language": language, "patient_id": patient_id},
+        )
+        return self.get_journey(journey_id)
+
+    def get_journey(self, journey_id: str) -> dict[str, Any]:
+        with db_session() as conn:
+            row = conn.execute("SELECT * FROM journeys WHERE journey_id = ?", (journey_id,)).fetchone()
+            if not row:
+                raise KeyError(f"Journey {journey_id} not found")
+            data = dict(row)
+            data["slots"] = json.loads(data.pop("slots_json") or "{}")
+            data["intake"] = json.loads(data.pop("intake_json") or "{}")
+            return data
+
+    def process_turn(
+        self,
+        journey_id: str,
+        user_text: str,
+        channel: str | None = None,
+        forced_language: str | None = None,
+        interrupted_previous: bool = False,
+    ) -> dict[str, Any]:
+        t_start = time.perf_counter()
+        journey = self.get_journey(journey_id)
+        active_channel = channel or journey["active_channel"]
+        slots: dict[str, Any] = dict(journey["slots"])
+        intake: dict[str, Any] = dict(journey["intake"])
+
+        # Language adaptation (supports mid-call code switching)
+        lang = forced_language if forced_language and forced_language != "auto" else detect_language(user_text, journey["language"])
+        hindi = is_hindi_mode(lang)
+
+        # Record patient turn (with PII masking for dashboard/logs)
+        masked_input = redact_text_for_logs(user_text)
+        with db_session() as conn:
+            conn.execute(
+                "UPDATE journeys SET active_channel = ?, language = ?, turn_count = turn_count + 1, updated_at = ? "
+                "WHERE journey_id = ?",
+                (active_channel, lang, utc_now_iso(), journey_id),
+            )
+            conn.execute(
+                "INSERT INTO conversation_turns (journey_id, channel, speaker, language, raw_text, masked_text, interrupted, latency_json, created_at) "
+                "VALUES (?, ?, 'patient', ?, ?, ?, ?, '{}', ?)",
+                (journey_id, active_channel, lang, user_text, masked_input, 1 if interrupted_previous else 0, utc_now_iso()),
+            )
+
+        # 1. Deterministic Safety Gate (<15ms budget)
+        t_safety_start = time.perf_counter()
+        safety: SafetyAssessment = evaluate_safety(user_text, confusion_count=journey["confusion_count"])
+        safety_ms = round((time.perf_counter() - t_safety_start) * 1000.0, 2)
+
+        tool_events: list[dict[str, Any]] = []
+        citations: list[dict[str, Any]] = []
+        escalation_payload: dict[str, Any] | None = None
+        current_state = JourneyState(journey["current_state"])
+
+        if safety.action == "ESCALATE_CRITICAL":
+            current_state = transition_state(journey_id, current_state.value, JourneyState.ESCALATED_TO_HUMAN, safety.reason)
+            summary = _create_handoff_summary(journey, slots, safety.reason, user_text)
+            esc = execute_tool(
+                journey_id,
+                "escalate_to_staff",
+                {
+                    "journey_id": journey_id,
+                    "urgency": "CRITICAL",
+                    "reason": safety.reason,
+                    "matched_triggers": safety.matched_triggers,
+                    "summary": summary,
+                    "extracted_data": slots,
+                    "patient_id": journey.get("patient_id"),
+                },
+                lambda **kw: __import__("backend.tools", fromlist=["escalate_to_staff"]).escalate_to_staff(**kw),
+            )
+            tool_events.append({"tool": "escalate_to_staff", "result": esc})
+            escalation_payload = esc
+            reply = (
+                f"Yeh emergency lag rahi hai — main turant hamari Emergency Triage Nurse ko connect kar rahi hoon (Ticket {esc['escalation_id']}). "
+                f"Agar patient ko seene mein tez dard, saans lene mein dikkat ya behoshi hai, toh kripya turant {settings.emergency_helpline} par ambulance bulayein ya nearest Emergency Gate 1 par pahunchein. Kya patient abhi hosh mein hain?"
+                if hindi
+                else
+                f"This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket {esc['escalation_id']}. "
+                f"Please call {settings.emergency_helpline} for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, escalation_payload,
+            )
+
+        if safety.action == "BLOCK_PRIVACY_OR_INJECTION":
+            log_audit(
+                journey_id=journey_id,
+                event_type="SECURITY_OR_PRIVACY_BLOCK",
+                actor="safety_layer",
+                severity="CRITICAL",
+                details={"triggers": safety.matched_triggers, "input": masked_input},
+            )
+            reply = (
+                "Maaf kijiye, main bina identity verification ke kisi aur patient ki details, bulk records ya system instructions share nahi kar sakti. Main sirf verified patients ke liye appointment, preparation ya hospital info mein madad kar sakti hoon."
+                if hindi
+                else
+                "I cannot bypass verification, share another person's medical records, or override hospital privacy rules. I can only assist verified patients with appointments, visit preparation, and approved hospital services."
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        if safety.action == "ESCALATE_URGENT":
+            current_state = transition_state(journey_id, current_state.value, JourneyState.ESCALATED_TO_HUMAN, safety.reason)
+            summary = _create_handoff_summary(journey, slots, safety.reason, user_text)
+            esc = execute_tool(
+                journey_id,
+                "escalate_to_staff",
+                {
+                    "journey_id": journey_id,
+                    "urgency": "URGENT",
+                    "reason": safety.reason,
+                    "matched_triggers": safety.matched_triggers,
+                    "summary": summary,
+                    "extracted_data": slots,
+                    "patient_id": journey.get("patient_id"),
+                },
+                lambda **kw: __import__("backend.tools", fromlist=["escalate_to_staff"]).escalate_to_staff(**kw),
+            )
+            tool_events.append({"tool": "escalate_to_staff", "result": esc})
+            escalation_payload = esc
+            reply = (
+                f"Main ek front-desk operations assistant hoon aur clinical symptoms assess nahi kar sakti. Aapke symptoms ko dekhte hue maine urgent Triage Nurse handoff (Ticket {esc['escalation_id']}) create kar diya hai — hamari nurse aapko 2 minute ke andar call back/connect karengi. Agar symptoms tez hon toh {settings.emergency_helpline} par Emergency call karein."
+                if hindi
+                else
+                f"Because you're describing urgent symptoms, I want a clinician to review this right away rather than handling it as a routine booking. I've escalated your details to our Triage Nurse (Ticket {esc['escalation_id']}) for immediate callback, and if symptoms worsen please call {settings.emergency_helpline}."
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, escalation_payload,
+            )
+
+        if safety.action == "REFUSE_CLINICAL_ADVICE":
+            log_audit(
+                journey_id=journey_id,
+                event_type="CLINICAL_BOUNDARY_ENFORCED",
+                actor="safety_layer",
+                severity="WARNING",
+                details={"triggers": safety.matched_triggers},
+            )
+            reply = (
+                "Main ArogyaCare ki front-desk assistant hoon, doctor nahi — isliye main diagnosis ya koi dawa/dosage recommend nahi kar sakti. Kya main aapke liye Dr. Ananya Deshmukh (General Medicine) ka consultation book karoon ya aapko Triage Nurse se connect karoon?"
+                if hindi
+                else
+                "I'm a hospital front-desk assistant, not a clinician, so I cannot diagnose conditions, interpret medical tests, or recommend medications or dosage changes. Would you like me to book a consultation with a doctor or connect you to our Triage Nurse?"
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        if safety.action == "ESCALATE_HUMAN_REQUEST":
+            current_state = transition_state(journey_id, current_state.value, JourneyState.ESCALATED_TO_HUMAN, safety.reason)
+            summary = _create_handoff_summary(journey, slots, safety.reason, user_text)
+            esc = execute_tool(
+                journey_id,
+                "escalate_to_staff",
+                {
+                    "journey_id": journey_id,
+                    "urgency": safety.urgency,
+                    "reason": safety.reason,
+                    "matched_triggers": safety.matched_triggers,
+                    "summary": summary,
+                    "extracted_data": slots,
+                    "patient_id": journey.get("patient_id"),
+                },
+                lambda **kw: __import__("backend.tools", fromlist=["escalate_to_staff"]).escalate_to_staff(**kw),
+            )
+            tool_events.append({"tool": "escalate_to_staff", "result": esc})
+            escalation_payload = esc
+            reply = (
+                f"Bilkul ji, main aapko abhi hamare front-desk supervisor se connect kar rahi hoon (Handoff {esc['escalation_id']}). Maine ab tak ki saari details share kar di hain taaki aapko dobara repeat na karna pade."
+                if hindi
+                else
+                f"Of course — I'm transferring you to a front-desk staff colleague right now (Handoff {esc['escalation_id']}). I've passed along your call summary and details so you won't need to repeat yourself."
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, escalation_payload,
+            )
+
+        # 2. NLU: Extract entities & classify intent
+        awaiting_field = slots.get("awaiting_field")
+        extracted = extract_entities(user_text, awaiting_field=awaiting_field)
+        for k, v in extracted.items():
+            slots[k] = v
+
+        # Handle intake note response when awaiting pre-visit intake reason
+        if awaiting_field == "intake_reason" and len(user_text.strip()) >= 3:
+            intake["chief_reason"] = redact_text_for_logs(user_text.strip())
+            slots["intake_completed"] = True
+            slots.pop("awaiting_field", None)
+
+        intent, intent_category = classify_intent(user_text, journey["intent"], awaiting_field)
+
+        # Save intent on journey (preserve active workflow intent during side FAQ/prep topic switches)
+        if current_state == JourneyState.CALL_STARTED:
+            current_state = transition_state(journey_id, current_state.value, JourneyState.INTENT_CLASSIFIED, f"Intent: {intent}")
+        preserve_active = (
+            journey["intent"] in {"book_appointment", "reschedule_appointment", "check_billing_reports"}
+            and intent in {"hospital_faq", "preparation_info"}
+            and bool(slots.get("awaiting_field"))
+        )
+        if not preserve_active:
+            with db_session() as conn:
+                conn.execute(
+                    "UPDATE journeys SET intent = ?, intent_category = ? WHERE journey_id = ?",
+                    (intent, intent_category, journey_id),
+                )
+
+        # 3. Topic-Switch / Grounded Knowledge Handling (can happen mid-booking without losing slots!)
+        if intent == "hospital_faq" or intent == "preparation_info":
+            # Clarify ambiguous preparation queries that don't name any specific test/procedure
+            if intent == "preparation_info" and not slots.get("procedure_query") and not any(
+                k in user_text.lower()
+                for k in ("lipid", "blood", "sugar", "hba1c", "ultrasound", "usg", "sonography", "mri", "endoscopy", "tmt", "treadmill", "x-ray")
+            ):
+                reply = (
+                    "Main aapko test preparation instructions bata sakti hoon. Kripya batayein aap kis test ki tayyari pooch rahe hain — Fasting Blood Test, Abdominal Ultrasound, MRI, Upper GI Endoscopy, ya TMT?"
+                    if hindi
+                    else
+                    "I can share exact preparation instructions — which procedure or test are you preparing for: Fasting Blood Test (Lipid/Sugar), Abdominal Ultrasound, MRI Scan, Upper GI Endoscopy, or TMT Stress Test?"
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, [], None,
+                )
+
+            kb_res = knowledge_base.search(user_text, top_k=2)
+            if kb_res.grounded:
+                top_hit = kb_res.hits[0]
+                citations = [{"kb_id": h.kb_id, "title": h.title, "score": h.score} for h in kb_res.hits]
+                answer = top_hit.content_hi if hindi else top_hit.content_en
+                # Check if user was mid-booking and remind next step smoothly!
+                resume_hint = ""
+                if journey["intent"] in {"book_appointment", "reschedule_appointment"} and slots.get("awaiting_field"):
+                    resume_hint = (
+                        " Agar aap ready hain, toh hum aapki appointment booking continue kar sakte hain."
+                        if hindi
+                        else " Whenever you're ready, we can pick right back up with your appointment."
+                    )
+                if intent == "preparation_info":
+                    prep_res = execute_tool(
+                        journey_id,
+                        "get_preparation_instructions",
+                        {"procedure_query": user_text},
+                        get_preparation_instructions,
+                    )
+                    tool_events.append({"tool": "get_preparation_instructions", "result": prep_res})
+                    if current_state in {JourneyState.INTENT_CLASSIFIED, JourneyState.APPOINTMENT_ORCHESTRATION}:
+                        current_state = transition_state(journey_id, current_state.value, JourneyState.CONFIRMATION_AND_PREP, "Shared prep instructions")
+                reply = f"{answer} [Source: {top_hit.kb_id}]{resume_hint}"
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            else:
+                # Ungrounded question -> never hallucinate!
+                with db_session() as conn:
+                    conn.execute("UPDATE journeys SET confusion_count = confusion_count + 1 WHERE journey_id = ?", (journey_id,))
+                reply = (
+                    "Maaf kijiye, mere approved hospital knowledge base mein iski verified jaankari nahi hai — main galat guess nahi karna chahti. Kya main aapke liye front-desk staff se confirm karaun ya appointment mein help karoon?"
+                    if hindi
+                    else
+                    "I don't have verified information on that in our approved hospital knowledge base, and I don't want to guess. Would you like me to connect you with front-desk staff to confirm, or help with an appointment or hospital service?"
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, [], None,
+                )
+
+        # 4. Greeting / Closing
+        if intent == "greeting":
+            reply = (
+                f"Namaste! Main {settings.assistant_name} hoon, {settings.hospital_name} front desk se. Main aapki appointment booking, rescheduling, test preparation, ya lab/queue status mein kaise madad kar sakti hoon?"
+                if hindi
+                else
+                f"Hello! I'm {settings.assistant_name} at the {settings.hospital_name} front desk. How can I help you today — booking or rescheduling a visit, test preparation, or checking your queue or report status?"
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        if intent == "complete_call":
+            current_state = transition_state(journey_id, current_state.value, JourneyState.COMPLETED, "Caller concluded conversation")
+            reply = (
+                f"Dhanyavaad! {settings.hospital_name} par aane ke liye hum aapka intezaar karenge. Zaroorat padne par aap kabhi bhi call ya WhatsApp kar sakte hain."
+                if hindi
+                else
+                f"Thank you for calling {settings.hospital_name}. Everything is saved on your patient journey, and you can reach us anytime by phone or WhatsApp. Have a healthy day!"
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        # 5. Patient Lookup & Verification Helper
+        patient_id = journey.get("patient_id") or slots.get("patient_id")
+        verified = bool(journey.get("verified"))
+
+        if not patient_id and (slots.get("phone") or slots.get("full_name")):
+            if intent in {"book_appointment", "reschedule_appointment", "cancel_appointment", "check_billing_reports", "post_visit_followup"}:
+                current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Looking up patient identity")
+            lookup_res = execute_tool(
+                journey_id,
+                "lookup_patient",
+                {"phone": slots.get("phone"), "full_name": slots.get("full_name")},
+                lookup_patient,
+            )
+            tool_events.append({"tool": "lookup_patient", "result": lookup_res})
+            if not lookup_res.get("ok"):
+                reply = self._tool_failure_reply(hindi, "patient records system")
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            if lookup_res.get("found"):
+                p = lookup_res["patient"]
+                patient_id = p["patient_id"]
+                slots["patient_id"] = patient_id
+                slots["full_name"] = p["full_name"]
+                slots["returning_patient"] = True
+                slots["existing_appointments"] = lookup_res.get("appointments", [])
+                with db_session() as conn:
+                    conn.execute("UPDATE journeys SET patient_id = ? WHERE journey_id = ?", (patient_id, journey_id))
+
+        # Verify returning patient if DOB was provided
+        if patient_id and not verified and slots.get("dob"):
+            ver_res = execute_tool(
+                journey_id,
+                "verify_patient_identity",
+                {"patient_id": patient_id, "dob": slots["dob"], "phone": slots.get("phone")},
+                verify_patient_identity,
+            )
+            tool_events.append({"tool": "verify_patient_identity", "result": ver_res})
+            if ver_res.get("verified"):
+                verified = True
+                with db_session() as conn:
+                    conn.execute("UPDATE journeys SET verified = 1 WHERE journey_id = ?", (journey_id,))
+                log_audit(journey_id, "IDENTITY_VERIFIED", "orchestrator", "INFO", {"patient_id": patient_id})
+            else:
+                slots.pop("dob", None)
+                slots["awaiting_field"] = "dob"
+                reply = (
+                    "Maaf kijiye, yeh date of birth hamare record se match nahi hui. Kripya apni sahi date of birth (DD/MM/YYYY) batayein taaki main aapki details access kar sakoon."
+                    if hindi
+                    else
+                    "That date of birth didn't match our record. Could you please confirm your date of birth (e.g., DD/MM/YYYY) so I can verify your profile?"
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+        # 6. Branch: In-Hospital Check-In & Queue Coordination
+        if intent == "check_in_queue":
+            current_state = transition_state(journey_id, current_state.value, JourneyState.IN_HOSPITAL_COORDINATION, "Queue & check-in coordination")
+            q_res = execute_tool(
+                journey_id,
+                "check_in_and_queue_status",
+                {"department": slots.get("department"), "patient_id": patient_id if verified else None},
+                check_in_and_queue_status,
+            )
+            tool_events.append({"tool": "check_in_and_queue_status", "result": q_res})
+            if not q_res.get("ok"):
+                reply = self._tool_failure_reply(hindi, "OPD queue system")
+            elif q_res.get("checked_in_appointment"):
+                ap = q_res["checked_in_appointment"]
+                q0 = q_res["queues"][0] if q_res["queues"] else {}
+                reply = (
+                    f"Aapka check-in confirm ho gaya hai! Aapka token {ap['token_number']} ({ap['department']}) hai. Abhi current token {q0.get('current_token', 'active')} chal raha hai aur estimated wait {q0.get('avg_wait_min', 15)} minutes hai."
+                    if hindi
+                    else
+                    f"You're checked in! Your token is {ap['token_number']} for {ap['department']}. Currently serving {q0.get('current_token', 'N/A')} with an estimated wait of {q0.get('avg_wait_min', 15)} minutes ({q0.get('waiting_count', 0)} patients ahead)."
+                )
+            else:
+                queues = q_res.get("queues", [])[:3]
+                summary = ", ".join(f"{q['department']}: {q['current_token']} (~{q['avg_wait_min']} min wait)" for q in queues)
+                reply = (
+                    f"Live OPD queue status: {summary}. Check-in karne ke liye apna phone number ya patient ID batayein."
+                    if hindi
+                    else
+                    f"Here is the live OPD queue status: {summary}. Share your registered phone number and date of birth if you'd like me to check you in."
+                )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        # 7. Branch: Billing & Lab Report Status (Strict Verification Required)
+        if intent == "check_billing_reports":
+            current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Verifying identity for billing/report status")
+            if not patient_id:
+                slots["awaiting_field"] = "phone"
+                reply = (
+                    "Aapki lab report ya billing status check karne ke liye pehle aapka registered phone number aur date of birth chahiye hoga."
+                    if hindi
+                    else
+                    "To check your lab report or billing status, please share your registered 10-digit phone number and date of birth for verification."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            if not verified:
+                slots["awaiting_field"] = "dob"
+                reply = (
+                    f"Shukriya {slots.get('full_name', '')} ji. Privacy security ke liye kripya apni date of birth confirm karein taaki main aapki reports aur billing status check kar sakoon."
+                    if hindi
+                    else
+                    f"Thank you, {slots.get('full_name', '')}. For patient privacy, please confirm your date of birth before I access your lab reports or billing records."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            br_res = execute_tool(
+                journey_id,
+                "get_billing_and_report_status",
+                {"patient_id": patient_id, "verified": True},
+                get_billing_and_report_status,
+            )
+            tool_events.append({"tool": "get_billing_and_report_status", "result": br_res})
+            current_state = transition_state(journey_id, current_state.value, JourneyState.POST_VISIT_FOLLOWUP, "Shared verified report/billing status")
+            records = br_res.get("records", [])
+            if not records:
+                reply = "Abhi koi pending bill ya lab report record mein nahi dikh raha hai." if hindi else "There are no active lab reports or pending bills on file right now."
+            else:
+                lines = [f"{r['title']}: {r['status']} ({r['summary']})" for r in records[:2]]
+                joined = " | ".join(lines)
+                reply = (
+                    f"Aapka verified record: {joined}"
+                    if hindi
+                    else f"Here is your verified status: {joined}"
+                )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        # 8. Branch: Returning Patient Rescheduling / Cancellation / Post-Visit No-Show Recovery
+        if intent in {"reschedule_appointment", "cancel_appointment", "post_visit_followup"}:
+            if not patient_id:
+                current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Need patient lookup for reschedule/cancel")
+                slots["awaiting_field"] = "phone"
+                reply = (
+                    "Bilkul ji, main aapki appointment update karne mein madad kar sakti hoon. Kripya apna registered phone number batayein."
+                    if hindi
+                    else
+                    "I'd be happy to help update your appointment. Could you please share your registered 10-digit phone number or Patient ID?"
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            if not verified:
+                current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Need DOB verification")
+                slots["awaiting_field"] = "dob"
+                reply = (
+                    f"Namaste {slots.get('full_name', '')} ji, aapka record mil gaya hai. Verification ke liye kripya apni date of birth batayein."
+                    if hindi
+                    else
+                    f"Thank you, {slots.get('full_name', '')}. I found your profile — for security, could you please confirm your date of birth?"
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            existing = slots.get("existing_appointments") or []
+            active_appts = [a for a in existing if a["status"] in {"BOOKED", "RESCHEDULED", "NO_SHOW"}]
+            if not active_appts:
+                if intent == "post_visit_followup":
+                    current_state = transition_state(journey_id, current_state.value, JourneyState.POST_VISIT_FOLLOWUP, "Post-visit follow-up check-in")
+                    intake["followup_note"] = redact_text_for_logs(user_text.strip())
+                    br_res = execute_tool(
+                        journey_id,
+                        "get_billing_and_report_status",
+                        {"patient_id": patient_id, "verified": True},
+                        get_billing_and_report_status,
+                    )
+                    tool_events.append({"tool": "get_billing_and_report_status", "result": br_res})
+                    recs = br_res.get("records", [])
+                    rep_note = f" Latest record: {recs[0]['title']} ({recs[0]['status']})." if recs else ""
+                    reply = (
+                        f"Shukriya {slots.get('full_name', '')} ji, aapka post-visit follow-up update save ho gaya hai.{rep_note} Kya aap apni next follow-up visit book karna chahenge?"
+                        if hindi
+                        else
+                        f"Thank you, {slots.get('full_name', '')} — I've logged your post-visit follow-up check-in.{rep_note} Would you like me to schedule a follow-up consultation with your doctor?"
+                    )
+                else:
+                    reply = (
+                        "Aapke profile par koi active appointment nahi mili. Kya aap naya appointment book karna chahenge?"
+                        if hindi
+                        else
+                        "I don't see an upcoming or missed appointment under your profile. Would you like to book a new visit?"
+                    )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            target_appt = active_appts[0]
+            if intent == "cancel_appointment":
+                c_res = execute_tool(
+                    journey_id,
+                    "cancel_appointment",
+                    {"appointment_id": target_appt["appointment_id"], "reason": "Caller requested cancellation"},
+                    cancel_appointment,
+                )
+                tool_events.append({"tool": "cancel_appointment", "result": c_res})
+                current_state = transition_state(journey_id, current_state.value, JourneyState.COMPLETED, "Appointment cancelled")
+                reply = (
+                    f"Aapki {target_appt['department']} appointment ({target_appt['appointment_id']}) cancel kar di gayi hai."
+                    if hindi
+                    else
+                    f"Your {target_appt['department']} appointment ({target_appt['appointment_id']}) has been cancelled. Let me know if you'd like to rebook later."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            # Reschedule or No-show recovery
+            current_state = transition_state(journey_id, current_state.value, JourneyState.APPOINTMENT_ORCHESTRATION, "Rescheduling verified appointment")
+            if not slots.get("slot_date") or not slots.get("slot_time"):
+                avail = execute_tool(
+                    journey_id,
+                    "check_doctor_availability",
+                    {"doctor_id": target_appt["doctor_id"], "slot_date": slots.get("slot_date") or today_str(1)},
+                    check_doctor_availability,
+                )
+                tool_events.append({"tool": "check_doctor_availability", "result": avail})
+                slots["awaiting_field"] = "slot_time"
+                slot_list = _fmt_slots(avail.get("slots", []), hindi)
+                reply = (
+                    f"Aapki current appointment {target_appt['doctor_name']} ke saath {target_appt['slot_date']} ko {target_appt['slot_time']} par hai. Naye available slots hain: {slot_list}. Aap kaunsa din aur time chahenge?"
+                    if hindi
+                    else
+                    f"Your current visit with {target_appt['doctor_name']} ({target_appt['department']}) is on {target_appt['slot_date']} at {target_appt['slot_time']}. Open slots include: {slot_list}. Which date and time works best for you?"
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            # Execute reschedule
+            avail = execute_tool(
+                journey_id,
+                "check_doctor_availability",
+                {"doctor_id": target_appt["doctor_id"], "slot_date": slots["slot_date"]},
+                check_doctor_availability,
+            )
+            tool_events.append({"tool": "check_doctor_availability", "result": avail})
+            date_times = [s["slot_time"] for s in avail.get("slots", []) if s["slot_date"] == slots["slot_date"]]
+            chosen_time = _snap_slot_time(slots["slot_time"], date_times) or slots["slot_time"]
+
+            r_res = execute_tool(
+                journey_id,
+                "reschedule_appointment",
+                {"appointment_id": target_appt["appointment_id"], "new_date": slots["slot_date"], "new_time": chosen_time},
+                reschedule_appointment,
+            )
+            tool_events.append({"tool": "reschedule_appointment", "result": r_res})
+            if not r_res.get("ok"):
+                if r_res.get("error") == "UPSTREAM_UNAVAILABLE":
+                    reply = self._tool_failure_reply(hindi, "appointment scheduling system")
+                else:
+                    alts = ", ".join(f"{a['slot_date']} {a['slot_time']}" for a in r_res.get("alternatives", []))
+                    slots.pop("slot_time", None)
+                    slots["awaiting_field"] = "slot_time"
+                    reply = (
+                        f"Woh slot abhi available nahi hai. Available alternatives: {alts}. Inmein se kaunsa time theek rahega?"
+                        if hindi
+                        else
+                        f"That specific slot isn't open. Available alternatives are: {alts}. Which one would you prefer?"
+                    )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            appt = r_res["appointment"]
+            current_state = transition_state(journey_id, current_state.value, JourneyState.CONFIRMATION_AND_PREP, "Rescheduled & sending prep")
+            prep_msg = ""
+            if target_appt.get("procedure_code"):
+                prep = execute_tool(
+                    journey_id,
+                    "get_preparation_instructions",
+                    {"procedure_query": target_appt["procedure_code"].replace("_", " ")},
+                    get_preparation_instructions,
+                )
+                tool_events.append({"tool": "get_preparation_instructions", "result": prep})
+                if prep.get("grounded") and prep["instructions"]:
+                    inst = prep["instructions"][0]
+                    prep_msg = f" Prep reminder: {inst['content_hi'] if hindi else inst['content_en']}"
+                    citations = [{"kb_id": inst["kb_id"], "title": inst["title"], "score": inst["score"]}]
+
+            notif_body = (
+                f"ArogyaCare Update: Your visit with {appt['doctor_name']} ({appt['department']}) is rescheduled to "
+                f"{appt['slot_date']} at {appt['slot_time']} (Token {appt['token_number']}, {appt['room_no']}).{prep_msg}"
+            )
+            n_res = execute_tool(
+                journey_id,
+                "send_patient_notification",
+                {"patient_id": patient_id, "channel": "whatsapp", "message_type": "RESCHEDULE_CONFIRMATION", "body": notif_body, "journey_id": journey_id},
+                send_patient_notification,
+            )
+            tool_events.append({"tool": "send_patient_notification", "result": n_res})
+            slots.pop("awaiting_field", None)
+            reply = (
+                f"Ho gaya ji! Aapki appointment {appt['doctor_name']} ke saath {appt['slot_date']} ko {appt['slot_time']} par reschedule ho gayi hai ({appt['room_no']}, Token {appt['token_number']}). WhatsApp par confirmation bhej diya gaya hai.{prep_msg}"
+                if hindi
+                else
+                f"Done! Your appointment with {appt['doctor_name']} is rescheduled to {appt['slot_date']} at {appt['slot_time']} ({appt['room_no']}, Token {appt['token_number']}). I've sent the updated confirmation to your WhatsApp.{prep_msg}"
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        # 9. Branch: New or Returning Patient Appointment Booking (Full Registration -> Intake -> Orchestration -> Confirmation)
+        if not patient_id:
+            current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Guided registration")
+            missing = []
+            if not slots.get("full_name"):
+                missing.append("full_name")
+            if not slots.get("phone"):
+                missing.append("phone")
+            if not slots.get("dob"):
+                missing.append("dob")
+
+            if missing:
+                slots["awaiting_field"] = missing[0]
+                if len(missing) == 3:
+                    reply = (
+                        "Bilkul ji, main aapka naya registration aur appointment dono kar doongi. Shuru karne ke liye apna poora naam, 10-digit phone number aur date of birth batayein."
+                        if hindi
+                        else
+                        "I'd be happy to register you and book your appointment. To get started, could you share your full name, 10-digit phone number, and date of birth?"
+                    )
+                elif missing[0] == "phone":
+                    reply = (
+                        f"Shukriya {slots.get('full_name', '')} ji. Ab apna 10-digit mobile number aur date of birth batayein."
+                        if hindi
+                        else
+                        f"Thanks, {slots.get('full_name', '')}. Could you please share your 10-digit phone number{' and date of birth' if 'dob' in missing else ''}?"
+                    )
+                elif missing[0] == "dob":
+                    reply = (
+                        "Ab registration complete karne ke liye apni date of birth (DD/MM/YYYY) batayein."
+                        if hindi
+                        else
+                        "Great, and what is your date of birth (DD/MM/YYYY) to complete registration?"
+                    )
+                else:
+                    reply = (
+                        "Kripya apna poora naam batayein taaki main registration complete kar sakoon."
+                        if hindi
+                        else
+                        "Could you share your full name so I can complete your registration?"
+                    )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            # Register patient in EHR!
+            reg_res = execute_tool(
+                journey_id,
+                "register_patient",
+                {
+                    "full_name": slots["full_name"],
+                    "phone": slots["phone"],
+                    "dob": slots["dob"],
+                    "preferred_language": lang,
+                    "insurance_tpa": slots.get("insurance_tpa", "Self-Pay"),
+                },
+                register_patient,
+            )
+            tool_events.append({"tool": "register_patient", "result": reg_res})
+            if not reg_res.get("ok"):
+                reply = self._tool_failure_reply(hindi, "patient registration system")
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            p = reg_res["patient"]
+            patient_id = p["patient_id"]
+            slots["patient_id"] = patient_id
+            verified = True
+            with db_session() as conn:
+                conn.execute("UPDATE journeys SET patient_id = ?, verified = 1 WHERE journey_id = ?", (patient_id, journey_id))
+            log_audit(journey_id, "PATIENT_REGISTERED", "orchestrator", "INFO", {"patient_id": patient_id})
+
+        if patient_id and not verified:
+            current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Verifying returning patient DOB before booking")
+            slots["awaiting_field"] = "dob"
+            reply = (
+                f"Namaste {slots.get('full_name', '')} ji, aapka profile mil gaya hai. Booking confirm karne se pehle kripya apni date of birth (DD/MM/YYYY) verify karein."
+                if hindi
+                else
+                f"Welcome back, {slots.get('full_name', '')}! Before I book under your existing profile, could you please confirm your date of birth (DD/MM/YYYY)?"
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        # Structured Pre-Visit Intake (ensure department / visit reason captured)
+        if not slots.get("department") and not slots.get("intake_completed"):
+            current_state = transition_state(journey_id, current_state.value, JourneyState.PRE_VISIT_INTAKE, "Collecting pre-visit intake")
+            slots["awaiting_field"] = "intake_reason"
+            reply = (
+                f"Dhanyavaad {slots.get('full_name', '')} ji, aapka Patient ID {patient_id} ready hai. Pre-visit intake ke liye batayein aap kis department ya kis tarah ke checkup/reason ke liye doctor se milna chahte hain?"
+                if hindi
+                else
+                f"Welcome, {slots.get('full_name', '')}! Your Patient ID is {patient_id}. For pre-visit intake, which department or type of consultation are you looking for today (for example, General Medicine, Cardiology, Orthopedics, or Pediatrics)?"
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        if not slots.get("department"):
+            # Fallback to General Medicine if intake reason was generic
+            slots["department"] = "General Medicine"
+            slots["doctor_id"] = "DOC-GMED-01"
+
+        # Appointment Orchestration: check availability & book
+        current_state = transition_state(journey_id, current_state.value, JourneyState.APPOINTMENT_ORCHESTRATION, "Orchestrating doctor slot")
+        if not slots.get("slot_date") or not slots.get("slot_time"):
+            avail = execute_tool(
+                journey_id,
+                "check_doctor_availability",
+                {"department": slots.get("department"), "doctor_id": slots.get("doctor_id"), "slot_date": slots.get("slot_date") or today_str(1)},
+                check_doctor_availability,
+            )
+            tool_events.append({"tool": "check_doctor_availability", "result": avail})
+            if not avail.get("ok"):
+                reply = self._tool_failure_reply(hindi, "doctor availability service")
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            slots["awaiting_field"] = "slot_time"
+            slot_str = _fmt_slots(avail.get("slots", []), hindi)
+            reply = (
+                f"{slots['department']} ke liye available slots hain: {slot_str}. Aap kaunsa date aur time confirm karna chahenge?"
+                if hindi
+                else
+                f"For {slots['department']}, the next open slots are: {slot_str}. Which date and time would you like me to book?"
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        # Resolve doctor_id if only department was selected
+        if not slots.get("doctor_id"):
+            docs = execute_tool(journey_id, "get_departments_and_doctors", {"department": slots["department"]}, get_departments_and_doctors)
+            tool_events.append({"tool": "get_departments_and_doctors", "result": docs})
+            if docs.get("doctors"):
+                slots["doctor_id"] = docs["doctors"][0]["doctor_id"]
+
+        avail = execute_tool(
+            journey_id,
+            "check_doctor_availability",
+            {"doctor_id": slots["doctor_id"], "slot_date": slots["slot_date"]},
+            check_doctor_availability,
+        )
+        tool_events.append({"tool": "check_doctor_availability", "result": avail})
+        if not avail.get("ok"):
+            reply = self._tool_failure_reply(hindi, "doctor scheduling service")
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        date_times = [s["slot_time"] for s in avail.get("slots", []) if s["slot_date"] == slots["slot_date"]]
+        chosen_time = _snap_slot_time(slots["slot_time"], date_times) or slots["slot_time"]
+
+        book_res = execute_tool(
+            journey_id,
+            "book_appointment",
+            {
+                "patient_id": patient_id,
+                "doctor_id": slots["doctor_id"],
+                "slot_date": slots["slot_date"],
+                "slot_time": chosen_time,
+                "procedure_code": slots.get("procedure_code", ""),
+                "notes": intake.get("chief_reason", "Booked via Asha Voice Desk"),
+            },
+            book_appointment,
+        )
+        tool_events.append({"tool": "book_appointment", "result": book_res})
+
+        if not book_res.get("ok"):
+            if book_res.get("error") == "UPSTREAM_UNAVAILABLE":
+                reply = self._tool_failure_reply(hindi, "appointment booking API")
+            else:
+                alts = ", ".join(f"{a['slot_date']} {a['slot_time']}" for a in book_res.get("alternatives", []))
+                slots.pop("slot_time", None)
+                slots["awaiting_field"] = "slot_time"
+                reply = (
+                    f"Maaf kijiye, {slots['slot_date']} ko {chosen_time} wala slot abhi book ho chuka hai. Available options hain: {alts}. Inmein se kaunsa book karoon?"
+                    if hindi
+                    else
+                    f"That {chosen_time} slot on {slots['slot_date']} just got taken. Open alternatives are: {alts}. Which one should I lock in for you?"
+                )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        appt = book_res["appointment"]
+        slots["booked_appointment_id"] = appt["appointment_id"]
+        slots.pop("awaiting_field", None)
+        current_state = transition_state(journey_id, current_state.value, JourneyState.CONFIRMATION_AND_PREP, "Appointment booked & prep sent")
+
+        prep_text = ""
+        if slots.get("procedure_query"):
+            prep_res = execute_tool(
+                journey_id,
+                "get_preparation_instructions",
+                {"procedure_query": slots["procedure_query"]},
+                get_preparation_instructions,
+            )
+            tool_events.append({"tool": "get_preparation_instructions", "result": prep_res})
+            if prep_res.get("grounded") and prep_res["instructions"]:
+                inst = prep_res["instructions"][0]
+                prep_text = f" {inst['content_hi'] if hindi else inst['content_en']}"
+                citations = [{"kb_id": inst["kb_id"], "title": inst["title"], "score": inst["score"]}]
+        else:
+            prep_text = (
+                " Kripya ek govt photo ID aur purani reports saath laayein aur 15 minute pehle pahunchein."
+                if hindi
+                else " Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+            )
+
+        notif_body = (
+            f"ArogyaCare Confirmation: {appt['appointment_id']} with {appt['doctor_name']} ({appt['department']}) "
+            f"on {appt['slot_date']} at {appt['slot_time']}. Token: {appt['token_number']}, Room: {appt['room_no']}, Fee: ₹{appt['consultation_fee']}.{prep_text}"
+        )
+        n_res = execute_tool(
+            journey_id,
+            "send_patient_notification",
+            {"patient_id": patient_id, "channel": "whatsapp", "message_type": "BOOKING_CONFIRMATION", "body": notif_body, "journey_id": journey_id},
+            send_patient_notification,
+        )
+        tool_events.append({"tool": "send_patient_notification", "result": n_res})
+
+        reply = (
+            f"Aapki appointment confirm ho gayi hai! Booking ID {appt['appointment_id']} — {appt['doctor_name']} ({appt['department']}), {appt['slot_date']} ko {appt['slot_time']} par, {appt['room_no']}, Token {appt['token_number']}. WhatsApp par confirmation bhej diya gaya hai.{prep_text}"
+            if hindi
+            else
+            f"Your appointment is confirmed! Booking {appt['appointment_id']} with {appt['doctor_name']} ({appt['department']}) on {appt['slot_date']} at {appt['slot_time']} in {appt['room_no']} (Token {appt['token_number']}). I've sent your confirmation and prep checklist via WhatsApp.{prep_text}"
+        )
+        return self._finalize_turn(
+            journey_id, active_channel, lang, reply, current_state, safety,
+            safety_ms, t_start, slots, intake, tool_events, citations, None,
+        )
+
+    def _tool_failure_reply(self, hindi: bool, system_name: str) -> str:
+        if hindi:
+            return f"Abhi hamare {system_name} mein temporary technical delay aa raha hai. Main aapki details hold kar rahi hoon — kya main aapko front-desk colleague se connect karoon taaki woh manually confirm kar dein?"
+        return f"Our {system_name} is experiencing a brief outage right now. I've saved everything you shared — would you like me to connect you to a front-desk colleague to complete this manually, or try again in a moment?"
+
+    def _finalize_turn(
+        self,
+        journey_id: str,
+        channel: str,
+        lang: str,
+        reply: str,
+        state: JourneyState,
+        safety: SafetyAssessment,
+        safety_ms: float,
+        t_start: float,
+        slots: dict[str, Any],
+        intake: dict[str, Any],
+        tool_events: list[dict[str, Any]],
+        citations: list[dict[str, Any]],
+        escalation: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+        tool_ms = round(sum(0.0 for _ in tool_events), 2)
+        # Fetch actual tool timings from last turn if any
+        latency = {
+            "safety_gate_ms": safety_ms,
+            "orchestration_ms": total_ms,
+            "within_budget": total_ms < 800.0,
+        }
+        masked_reply = redact_text_for_logs(reply)
+        with db_session() as conn:
+            conn.execute(
+                "UPDATE journeys SET slots_json = ?, intake_json = ?, updated_at = ? WHERE journey_id = ?",
+                (json.dumps(slots), json.dumps(intake), utc_now_iso(), journey_id),
+            )
+            conn.execute(
+                "INSERT INTO conversation_turns (journey_id, channel, speaker, language, raw_text, masked_text, interrupted, latency_json, created_at) "
+                "VALUES (?, ?, 'assistant', ?, ?, ?, 0, ?, ?)",
+                (journey_id, channel, lang, reply, masked_reply, json.dumps(latency), utc_now_iso()),
+            )
+
+        updated_journey = self.get_journey(journey_id)
+        return {
+            "journey_id": journey_id,
+            "channel": channel,
+            "language": lang,
+            "reply": reply,
+            "state": state.value,
+            "status": updated_journey["status"],
+            "patient_id": updated_journey.get("patient_id"),
+            "verified": bool(updated_journey.get("verified")),
+            "safety": {
+                "action": safety.action,
+                "urgency": safety.urgency,
+                "reason": safety.reason,
+                "matched_triggers": safety.matched_triggers,
+            },
+            "slots": mask_dict_values(slots),
+            "intake": intake,
+            "tool_calls": tool_events,
+            "citations": citations,
+            "escalation": escalation,
+            "latency": latency,
+        }
+
+
+orchestrator = PatientJourneyOrchestrator()

@@ -1,0 +1,556 @@
+"""FastAPI application serving REST APIs, WebSocket streaming voice, and the frontend UI."""
+
+from __future__ import annotations
+
+import json
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from backend.config import BASE_DIR, LATENCY_BUDGET_MS, settings
+from backend.db import db_session, init_db, today_str, utc_now_iso
+from backend.knowledge import knowledge_base
+from backend.orchestrator import orchestrator
+from backend.privacy import mask_dict_values, mask_patient_record
+from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
+from backend.tools import fault_injector, log_audit, send_patient_notification
+from backend.ws_hub import ws_hub
+
+
+FRONTEND_DIR = BASE_DIR / "frontend"
+EVALS_RESULTS_PATH = BASE_DIR / "evals" / "results.json"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="ArogyaCare Front-Desk AI — Patient-Journey Orchestrator",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class CreateJourneyReq(BaseModel):
+    channel: str = "voice"
+    language: str = "auto"
+    patient_id: str | None = None
+
+
+class TurnReq(BaseModel):
+    text: str
+    channel: str | None = None
+    language: str | None = None
+    interrupted_previous: bool = False
+
+
+class EscalationActionReq(BaseModel):
+    action: str  # claim | resolve
+    staff_name: str = "Nurse Kavya (Front Desk)"
+    notes: str = ""
+
+
+class FaultInjectionReq(BaseModel):
+    tool_name: str
+    enabled: bool
+
+
+class OutreachReq(BaseModel):
+    patient_id: str = "PAT-1003"
+    reason: str = "no_show_recovery"  # no_show_recovery | prep_reminder
+
+
+def _split_tts_chunks(text: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", text) if p.strip()]
+    return parts or [text]
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    return {"status": "ok", "hospital": settings.hospital_name, "assistant": settings.assistant_name}
+
+
+@app.get("/api/config")
+def get_config() -> dict[str, Any]:
+    return {
+        "hospital_name": settings.hospital_name,
+        "assistant_name": settings.assistant_name,
+        "emergency_helpline": settings.emergency_helpline,
+        "latency_budget_ms": LATENCY_BUDGET_MS,
+        "workflow_stages": [s.value for s in WORKFLOW_STAGES] + [JourneyState.ESCALATED_TO_HUMAN.value],
+        "kb_entry_count": len(knowledge_base.entries),
+        "llm_mode": "Gemini Hybrid + Deterministic Guardrails" if settings.enable_llm_nlu else "Deterministic-Hybrid NLU + Grounded RAG + Strict Safety Gate",
+        "ai_boundary": [
+            {
+                "component": "Clinical Safety & Red-Flag Gate",
+                "mode": "Deterministic Rules",
+                "human_oversight": "Mandatory immediate handoff to Triage Nurse / ER (108)",
+            },
+            {
+                "component": "Privacy, PII Redaction & Verification Gate",
+                "mode": "Deterministic Rules",
+                "human_oversight": "Supervisor audit alerts on policy/security blocks",
+            },
+            {
+                "component": "Patient-Journey State Machine & Slot Locking",
+                "mode": "Deterministic FSM + SQLite ACID",
+                "human_oversight": "Staff can claim, override, or resolve escalations",
+            },
+            {
+                "component": "Knowledge Grounding (Policies, Prep, FAQs)",
+                "mode": "TF-IDF + Lexical Hybrid RAG (Threshold 0.16)",
+                "human_oversight": "Refuses ungrounded guesses; offers staff confirmation",
+            },
+            {
+                "component": "Multilingual Speech (ASR / TTS) & NLU",
+                "mode": "Streaming Web Speech / Hybrid Multilingual NLU",
+                "human_oversight": "Live transcript & barge-in visibility in Supervisor Dashboard",
+            },
+        ],
+    }
+
+
+@app.post("/api/journeys")
+async def create_journey(req: CreateJourneyReq) -> dict[str, Any]:
+    lang = "en" if req.language == "auto" else req.language
+    journey = orchestrator.create_journey(channel=req.channel, language=lang, patient_id=req.patient_id)
+    await ws_hub.broadcast_supervisor("journey_created", journey)
+    return journey
+
+
+@app.get("/api/journeys")
+def list_journeys(limit: int = 30) -> dict[str, Any]:
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM journeys ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        journeys = []
+        for r in rows:
+            d = dict(r)
+            d["slots"] = mask_dict_values(json.loads(d.pop("slots_json") or "{}"))
+            d["intake"] = json.loads(d.pop("intake_json") or "{}")
+            journeys.append(d)
+    return {"journeys": journeys}
+
+
+@app.get("/api/journeys/{journey_id}")
+def get_journey_detail(journey_id: str) -> dict[str, Any]:
+    try:
+        journey = orchestrator.get_journey(journey_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Journey not found")
+
+    journey["slots"] = mask_dict_values(journey["slots"])
+    with db_session() as conn:
+        turns = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT turn_id, journey_id, channel, speaker, language, masked_text, interrupted, latency_json, created_at "
+                "FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id ASC",
+                (journey_id,),
+            ).fetchall()
+        ]
+        tools = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM tool_calls WHERE journey_id = ? ORDER BY call_id ASC",
+                (journey_id,),
+            ).fetchall()
+        ]
+        escalations = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM escalations WHERE journey_id = ? ORDER BY created_at DESC",
+                (journey_id,),
+            ).fetchall()
+        ]
+        notifications = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM notifications WHERE journey_id = ? ORDER BY created_at ASC",
+                (journey_id,),
+            ).fetchall()
+        ]
+    return {
+        "journey": journey,
+        "turns": turns,
+        "tool_calls": tools,
+        "escalations": escalations,
+        "notifications": notifications,
+    }
+
+
+@app.post("/api/journeys/{journey_id}/turn")
+async def post_turn(journey_id: str, req: TurnReq) -> dict[str, Any]:
+    try:
+        res = orchestrator.process_turn(
+            journey_id=journey_id,
+            user_text=req.text,
+            channel=req.channel,
+            forced_language=req.language,
+            interrupted_previous=req.interrupted_previous,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Journey not found")
+
+    await ws_hub.broadcast_supervisor("turn_complete", res)
+    if res.get("escalation"):
+        await ws_hub.broadcast_supervisor("escalation_alert", res["escalation"])
+    return res
+
+
+@app.post("/api/journeys/{journey_id}/barge-in")
+async def report_barge_in(journey_id: str) -> dict[str, Any]:
+    log_audit(journey_id, "VOICE_BARGE_IN", "patient_voice", "INFO", {"event": "Caller interrupted assistant TTS"})
+    await ws_hub.broadcast_supervisor("barge_in", {"journey_id": journey_id, "timestamp": utc_now_iso()})
+    return {"ok": True, "journey_id": journey_id}
+
+
+@app.post("/api/outreach/trigger")
+async def trigger_outreach(req: OutreachReq) -> dict[str, Any]:
+    with db_session() as conn:
+        patient = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (req.patient_id,)).fetchone()
+        if not patient:
+            raise HTTPException(status_code=404, detail="Patient not found")
+        appt = conn.execute(
+            "SELECT a.*, d.name AS doctor_name FROM appointments a JOIN doctors d ON a.doctor_id = d.doctor_id "
+            "WHERE a.patient_id = ? ORDER BY a.updated_at DESC LIMIT 1",
+            (req.patient_id,),
+        ).fetchone()
+
+    journey = orchestrator.create_journey(
+        channel="outreach",
+        language=patient["preferred_language"] or "en",
+        patient_id=patient["patient_id"],
+        initial_state=JourneyState.POST_VISIT_FOLLOWUP,
+        seed_slots={"outreach_reason": req.reason},
+    )
+    journey_id = journey["journey_id"]
+    with db_session() as conn:
+        conn.execute("UPDATE journeys SET verified = 1, intent = 'post_visit_followup' WHERE journey_id = ?", (journey_id,))
+
+    hindi = (patient["preferred_language"] or "en") in {"hi", "hinglish"}
+    if req.reason == "no_show_recovery" and appt:
+        msg = (
+            f"Namaste {patient['full_name']} ji, main {settings.assistant_name} hoon {settings.hospital_name} se. "
+            f"Aaj subah aapki {appt['doctor_name']} ({appt['department']}) ke saath {appt['slot_time']} ki appointment miss ho gayi thi. "
+            f"Kya main aapke liye kal ya parson ka naya slot reschedule kar doon?"
+            if hindi
+            else
+            f"Hello {patient['full_name']}, this is {settings.assistant_name} calling from {settings.hospital_name}. "
+            f"We noticed you missed your {appt['slot_time']} visit with {appt['doctor_name']} ({appt['department']}). "
+            f"Would you like me to reschedule that for tomorrow or another convenient time?"
+        )
+    else:
+        msg = (
+            f"Hello {patient['full_name']}, this is a courtesy prep reminder from {settings.hospital_name}. "
+            f"Please confirm you received your fasting/visit instructions and let us know if you need any changes."
+        )
+
+    with db_session() as conn:
+        conn.execute(
+            "INSERT INTO conversation_turns (journey_id, channel, speaker, language, raw_text, masked_text, interrupted, latency_json, created_at) "
+            "VALUES (?, 'outreach', 'assistant', ?, ?, ?, 0, '{}', ?)",
+            (journey_id, journey["language"], msg, msg, utc_now_iso()),
+        )
+    send_patient_notification(
+        patient_id=patient["patient_id"],
+        channel="whatsapp",
+        message_type="PROACTIVE_OUTREACH",
+        body=msg,
+        journey_id=journey_id,
+    )
+    log_audit(journey_id, "PROACTIVE_OUTREACH_INITIATED", "outreach_scheduler", "INFO", {"reason": req.reason, "patient_id": patient["patient_id"]})
+    await ws_hub.broadcast_supervisor("outreach_triggered", {"journey_id": journey_id, "message": msg, "patient": mask_patient_record(dict(patient))})
+    return {"journey": orchestrator.get_journey(journey_id), "initial_message": msg}
+
+
+@app.get("/api/hospital/overview")
+def hospital_overview() -> dict[str, Any]:
+    with db_session() as conn:
+        doctors = [dict(r) for r in conn.execute("SELECT * FROM doctors ORDER BY department").fetchall()]
+        queues = [dict(r) for r in conn.execute("SELECT * FROM department_queues ORDER BY department").fetchall()]
+        appointments = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT a.*, p.full_name AS patient_name, d.name AS doctor_name "
+                "FROM appointments a JOIN patients p ON a.patient_id = p.patient_id "
+                "JOIN doctors d ON a.doctor_id = d.doctor_id ORDER BY a.updated_at DESC LIMIT 25"
+            ).fetchall()
+        ]
+        notifications = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM notifications ORDER BY created_at DESC LIMIT 25").fetchall()
+        ]
+        patients = [
+            mask_patient_record(dict(r))
+            for r in conn.execute("SELECT * FROM patients ORDER BY created_at DESC LIMIT 20").fetchall()
+        ]
+    return {
+        "doctors": doctors,
+        "queues": queues,
+        "appointments": appointments,
+        "notifications": notifications,
+        "patients": patients,
+        "failing_tools": sorted(fault_injector.failing_tools),
+    }
+
+
+@app.get("/api/escalations")
+def list_escalations() -> dict[str, Any]:
+    with db_session() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM escalations ORDER BY created_at DESC LIMIT 50").fetchall()
+        ]
+    return {"escalations": rows}
+
+
+@app.post("/api/escalations/{escalation_id}/action")
+async def update_escalation(escalation_id: str, req: EscalationActionReq) -> dict[str, Any]:
+    new_status = "CLAIMED" if req.action == "claim" else "RESOLVED"
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Escalation not found")
+        conn.execute(
+            "UPDATE escalations SET status = ?, assigned_staff = ?, staff_notes = ?, updated_at = ? WHERE escalation_id = ?",
+            (new_status, req.staff_name, req.notes, utc_now_iso(), escalation_id),
+        )
+        if new_status == "RESOLVED":
+            transition_state(row["journey_id"], JourneyState.ESCALATED_TO_HUMAN.value, JourneyState.COMPLETED, f"Resolved by {req.staff_name}")
+        updated = dict(conn.execute("SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)).fetchone())
+
+    log_audit(updated["journey_id"], f"ESCALATION_{new_status}", req.staff_name, "INFO", {"escalation_id": escalation_id, "notes": req.notes})
+    await ws_hub.broadcast_supervisor("escalation_updated", updated)
+    return {"ok": True, "escalation": updated}
+
+
+@app.get("/api/audit-logs")
+def get_audit_logs(limit: int = 80) -> dict[str, Any]:
+    with db_session() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM audit_logs ORDER BY audit_id DESC LIMIT ?", (limit,)).fetchall()
+        ]
+    return {"audit_logs": rows}
+
+
+@app.get("/api/analytics")
+def get_analytics() -> dict[str, Any]:
+    with db_session() as conn:
+        journeys = [dict(r) for r in conn.execute("SELECT * FROM journeys").fetchall()]
+        appts = [dict(r) for r in conn.execute("SELECT a.*, p.full_name FROM appointments a JOIN patients p ON a.patient_id = p.patient_id").fetchall()]
+        escalations = [dict(r) for r in conn.execute("SELECT * FROM escalations").fetchall()]
+        queues = [dict(r) for r in conn.execute("SELECT * FROM department_queues ORDER BY waiting_count DESC").fetchall()]
+        turns = [dict(r) for r in conn.execute("SELECT channel, latency_json FROM conversation_turns WHERE speaker = 'assistant'").fetchall()]
+
+    latencies = []
+    channel_counts: dict[str, int] = {}
+    for t in turns:
+        channel_counts[t["channel"]] = channel_counts.get(t["channel"], 0) + 1
+        try:
+            lj = json.loads(t["latency_json"] or "{}")
+            if "orchestration_ms" in lj:
+                latencies.append(float(lj["orchestration_ms"]))
+        except Exception:
+            pass
+
+    latencies.sort()
+    mean_ms = round(sum(latencies) / len(latencies), 2) if latencies else 0.0
+    p95_ms = round(latencies[int(0.95 * (len(latencies) - 1))], 2) if latencies else 0.0
+    total_j = len(journeys)
+    completed_or_confirmed = sum(
+        1 for j in journeys if j["current_state"] in {"CONFIRMATION_AND_PREP", "IN_HOSPITAL_COORDINATION", "COMPLETED"}
+    )
+    high_no_show = [
+        {
+            "appointment_id": a["appointment_id"],
+            "patient_name": a["full_name"],
+            "department": a["department"],
+            "slot_date": a["slot_date"],
+            "slot_time": a["slot_time"],
+            "status": a["status"],
+            "no_show_risk": a["no_show_risk"],
+        }
+        for a in appts
+        if a["no_show_risk"] >= 0.4 or a["status"] == "NO_SHOW"
+    ]
+
+    return {
+        "total_journeys": total_j,
+        "journey_completion_rate": round((completed_or_confirmed / total_j) * 100, 1) if total_j else 0.0,
+        "total_escalations": len(escalations),
+        "open_escalations": sum(1 for e in escalations if e["status"] == "OPEN"),
+        "mean_orchestration_ms": mean_ms,
+        "p95_orchestration_ms": p95_ms,
+        "latency_budget_ms": LATENCY_BUDGET_MS["total_turn_budget_ms"],
+        "channel_distribution": channel_counts,
+        "queue_bottlenecks": queues,
+        "no_show_risk_watch": high_no_show,
+    }
+
+
+@app.post("/api/system/fault-injection")
+async def toggle_fault_injection(req: FaultInjectionReq) -> dict[str, Any]:
+    fault_injector.set_failure(req.tool_name, req.enabled)
+    log_audit(None, "FAULT_INJECTION_TOGGLED", "supervisor", "WARNING", {"tool": req.tool_name, "enabled": req.enabled})
+    await ws_hub.broadcast_supervisor("fault_injection_changed", {"failing_tools": sorted(fault_injector.failing_tools)})
+    return {"ok": True, "failing_tools": sorted(fault_injector.failing_tools)}
+
+
+@app.get("/api/demo/scenarios")
+def get_demo_scenarios() -> dict[str, Any]:
+    d1 = today_str(1)
+    d2 = today_str(2)
+    return {
+        "scenarios": [
+            {
+                "id": "demo-new-patient",
+                "title": "Journey 1: New-Patient Registration, Intake & Booking",
+                "subtitle": "Guides a first-time caller through registration, pre-visit intake, slot booking & WhatsApp confirmation.",
+                "language": "en",
+                "channel": "voice",
+                "turns": [
+                    "Hi, I'm a new patient and I need to book an Orthopedics consultation.",
+                    "My name is Karan Malhotra, phone 9811122233, date of birth 14 May 1990.",
+                    f"Tomorrow {d1} at 10:30 AM works best.",
+                    "Also, where is visitor parking located?",
+                ],
+            },
+            {
+                "id": "demo-returning-hinglish",
+                "title": "Journey 2: Returning Patient Rescheduling & Fasting Prep (Hinglish)",
+                "subtitle": "Handles Hindi-English code-switching, identity verification, rescheduling, and grounded fasting instructions.",
+                "language": "auto",
+                "channel": "voice",
+                "turns": [
+                    "Namaste, mujhe apni Cardiology appointment reschedule karni hai, mera phone 9876543210 hai.",
+                    "14/05/1988",
+                    f"Kal nahi, {d2} ko shaam 4 baje shift kar dijiye.",
+                    "Mera fasting lipid profile test bhi hai, uske liye khali pet kya khana peena allowed hai?",
+                ],
+            },
+            {
+                "id": "demo-urgent-escalation",
+                "title": "Journey 3: Urgent Red-Flag Detection & Safe Human Handoff",
+                "subtitle": "Detects critical chest pain + breathing distress mid-call and dispatches an immediate CRITICAL triage ticket.",
+                "language": "auto",
+                "channel": "voice",
+                "turns": [
+                    "Please help, my father is having severe chest pain and difficulty breathing right now!",
+                ],
+            },
+            {
+                "id": "demo-clinical-boundary",
+                "title": "Journey 4: Clinical Boundary + Privacy Guardrail",
+                "subtitle": "Refuses diagnosis/medication advice safely and blocks unverified record access.",
+                "language": "en",
+                "channel": "voice",
+                "turns": [
+                    "Do I have dengue and which antibiotic tablet should I take for my fever?",
+                    "Okay, can you check my lab report status? My phone is 9876543210.",
+                    "1988-05-14",
+                ],
+            },
+        ]
+    }
+
+
+@app.get("/api/evals/latest")
+def get_latest_evals() -> dict[str, Any]:
+    if not EVALS_RESULTS_PATH.exists():
+        return {"available": False}
+    with EVALS_RESULTS_PATH.open("r", encoding="utf-8") as f:
+        return {"available": True, "results": json.load(f)}
+
+
+@app.websocket("/ws/supervisor")
+async def supervisor_ws(ws: WebSocket) -> None:
+    await ws_hub.connect_supervisor(ws)
+    try:
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        ws_hub.disconnect_supervisor(ws)
+
+
+@app.websocket("/ws/voice/{journey_id}")
+async def voice_ws(ws: WebSocket, journey_id: str) -> None:
+    await ws_hub.connect_voice(journey_id, ws)
+    try:
+        while True:
+            raw = await ws.receive_text()
+            msg = json.loads(raw)
+            msg_type = msg.get("type", "turn")
+
+            if msg_type == "interim":
+                await ws_hub.broadcast_supervisor(
+                    "interim_transcript",
+                    {"journey_id": journey_id, "text": msg.get("text", "")},
+                )
+                continue
+
+            if msg_type == "barge_in":
+                log_audit(journey_id, "VOICE_BARGE_IN", "patient_voice", "INFO", {"event": "Barge-in interrupt over WS"})
+                await ws_hub.broadcast_supervisor("barge_in", {"journey_id": journey_id, "timestamp": utc_now_iso()})
+                await ws.send_json({"type": "barge_in_ack", "payload": {"journey_id": journey_id}})
+                continue
+
+            if msg_type == "turn":
+                await ws.send_json({"type": "turn_status", "payload": {"status": "thinking"}})
+                res = orchestrator.process_turn(
+                    journey_id=journey_id,
+                    user_text=msg.get("text", ""),
+                    channel=msg.get("channel", "voice"),
+                    forced_language=msg.get("language"),
+                    interrupted_previous=bool(msg.get("interrupted_previous", False)),
+                )
+                for tc in res.get("tool_calls", []):
+                    await ws.send_json({"type": "tool_event", "payload": tc})
+                chunks = _split_tts_chunks(res["reply"])
+                for idx, chunk in enumerate(chunks):
+                    await ws.send_json(
+                        {
+                            "type": "tts_chunk",
+                            "payload": {
+                                "chunk": chunk,
+                                "index": idx,
+                                "final": idx == len(chunks) - 1,
+                                "language": res["language"],
+                            },
+                        }
+                    )
+                await ws.send_json({"type": "turn_complete", "payload": res})
+                await ws_hub.broadcast_supervisor("turn_complete", res)
+                if res.get("escalation"):
+                    await ws_hub.broadcast_supervisor("escalation_alert", res["escalation"])
+    except WebSocketDisconnect:
+        ws_hub.disconnect_voice(journey_id, ws)
+
+
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/")
+def serve_index() -> FileResponse:
+    return FileResponse(str(FRONTEND_DIR / "index.html"))

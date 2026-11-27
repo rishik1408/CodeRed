@@ -1,0 +1,9 @@
+[project]
+name = "arogyacare-frontdesk-ai"
+version = "1.0.0"
+description = "Voice-first patient-journey orchestration system for hospital front-desk operations"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

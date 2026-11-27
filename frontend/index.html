@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ArogyaCare Front-Desk AI — Patient-Journey Orchestrator</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">+</div>
+      <div>
+        <div class="brand-title">ArogyaCare Front-Desk AI <span class="badge-pill">Asha v1.0</span></div>
+        <div class="brand-sub">Voice-First Patient-Journey Orchestrator &bull; Safety-Gated &bull; Multilingual (EN / HI / Hinglish)</div>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" role="tablist">
+      <button class="nav-tab active" data-tab="patient">Patient Voice &amp; WhatsApp</button>
+      <button class="nav-tab" data-tab="supervisor">
+        Supervisor Command Center
+        <span id="escBadge" class="esc-counter hidden">0</span>
+      </button>
+      <button class="nav-tab" data-tab="analytics">Workflow Analytics &amp; Evals</button>
+      <button class="nav-tab" data-tab="architecture">Architecture &amp; AI Boundary</button>
+    </nav>
+
+    <div class="status-cluster">
+      <span id="wsStatusPill" class="status-pill warn">WS Connecting...</span>
+      <span class="status-pill ok">Emergency: 108</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- TAB 1: PATIENT VOICE & WHATSAPP CONSOLE -->
+    <section id="tab-patient" class="tab-panel active">
+      <div class="grid-patient">
+        <!-- Left: Live Voice Call Console -->
+        <div class="card voice-card">
+          <div class="card-header">
+            <div>
+              <h2>Live Voice Reception ("Asha")</h2>
+              <p class="muted">Streaming ASR, Web Audio VAD, barge-in interruption, and natural voice synthesis</p>
+            </div>
+            <div class="row-actions">
+              <select id="langSelect" class="select-input" title="Speech & response language">
+                <option value="auto">Auto (EN / Hinglish / HI)</option>
+                <option value="en">English (en-IN)</option>
+                <option value="hinglish">Hinglish (Code-Switch)</option>
+                <option value="hi">Hindi (hi-IN)</option>
+              </select>
+              <button id="newCallBtn" class="btn btn-secondary">New Call</button>
+            </div>
+          </div>
+
+          <div class="voice-stage">
+            <div class="voice-hud">
+              <div class="turn-state-box">
+                <span class="label">Turn State</span>
+                <span id="turnStateBadge" class="turn-pill idle">READY</span>
+              </div>
+              <div class="turn-state-box">
+                <span class="label">Journey ID</span>
+                <span id="activeJourneyId" class="mono">—</span>
+              </div>
+              <div class="turn-state-box">
+                <span class="label">Journey Stage</span>
+                <span id="activeStateBadge" class="state-pill">CALL_STARTED</span>
+              </div>
+              <div class="turn-state-box">
+                <span class="label">Turn Latency</span>
+                <span id="latencyBadge" class="mono">0 ms / 800 ms</span>
+              </div>
+            </div>
+
+            <canvas id="waveformCanvas" width="680" height="72"></canvas>
+
+            <div class="voice-controls">
+              <button id="micToggleBtn" class="btn btn-primary">
+                <span class="mic-dot"></span> Start Live Mic
+              </button>
+              <button id="bargeInBtn" class="btn btn-danger" disabled>
+                Interrupt / Barge-In
+              </button>
+              <label class="toggle-inline">
+                <input type="checkbox" id="ttsEnabledChk" checked />
+                Voice Output (TTS)
+              </label>
+              <span id="interimPreview" class="interim-text"></span>
+            </div>
+          </div>
+
+          <div id="voiceTranscript" class="transcript-box" aria-live="polite" aria-label="Live voice conversation transcript"></div>
+
+          <form id="voiceTextForm" class="input-bar">
+            <input
+              id="voiceTextInput"
+              type="text"
+              aria-label="Patient voice or text input"
+              placeholder="Speak via mic OR type a patient utterance (e.g., 'Namaste, mujhe Dr. Sharma se milna hai' or 'Severe chest pain')..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary">Send Turn</button>
+          </form>
+        </div>
+
+        <!-- Right: Demo Scenarios + Cross-Channel WhatsApp + Proactive Outreach -->
+        <div class="side-stack">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>1-Click Flagship Journey Demos</h3>
+                <p class="muted">Run live multi-turn streaming calls</p>
+              </div>
+              <button id="outreachBtn" class="btn btn-accent btn-sm">Trigger No-Show Outreach</button>
+            </div>
+            <div id="demoScenarioList" class="demo-list"></div>
+          </div>
+
+          <div class="card whatsapp-card">
+            <div class="card-header wa-header">
+              <div>
+                <h3>WhatsApp Companion (Same Journey State)</h3>
+                <p class="muted-light">Cross-channel continuity &amp; prep checklists</p>
+              </div>
+              <span class="wa-tag">SYNCED</span>
+            </div>
+            <div id="whatsappFeed" class="wa-feed"></div>
+            <form id="waTextForm" class="input-bar wa-input">
+              <input
+                id="waTextInput"
+                type="text"
+                placeholder="Reply on WhatsApp (continues the exact same journey)..."
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-wa btn-sm">Send WA</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SUPERVISOR COMMAND CENTER -->
+    <section id="tab-supervisor" class="tab-panel">
+      <div class="grid-supervisor">
+        <!-- Left Column: Live Journeys & Escalations -->
+        <div class="sup-left">
+          <div class="card">
+            <div class="card-header">
+              <h3>Human Escalation Queue</h3>
+              <button id="refreshSupBtn" class="btn btn-secondary btn-sm">Refresh</button>
+            </div>
+            <div id="escalationList" class="stack-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Active &amp; Recent Patient Journeys</h3>
+            </div>
+            <div id="journeyList" class="stack-list"></div>
+          </div>
+        </div>
+
+        <!-- Right Column: Selected Journey Deep Inspector -->
+        <div class="sup-right">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Patient-Journey State Machine</h3>
+                <p id="supSelectedTitle" class="muted">Select a journey to inspect live state, extracted slots, tool calls, and audit logs</p>
+              </div>
+              <span id="supChannelBadge" class="badge-pill">—</span>
+            </div>
+            <div id="stateMachineTrack" class="fsm-track"></div>
+          </div>
+
+          <div class="grid-2col">
+            <div class="card">
+              <h3>Extracted Information (PII-Masked)</h3>
+              <pre id="supSlotsPre" class="json-box">{}</pre>
+            </div>
+            <div class="card">
+              <h3>Hospital Tool Calls</h3>
+              <div id="supToolCalls" class="tool-list"></div>
+            </div>
+          </div>
+
+          <div class="grid-2col">
+            <div class="card">
+              <h3>Conversation Transcript (Redacted)</h3>
+              <div id="supTranscript" class="sup-transcript"></div>
+            </div>
+            <div class="card">
+              <h3>Immutable Audit Trail</h3>
+              <div id="auditLogList" class="audit-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: WORKFLOW ANALYTICS & EVALS -->
+    <section id="tab-analytics" class="tab-panel">
+      <div class="kpi-row" id="analyticsKpis"></div>
+
+      <div class="grid-2col" style="margin-top: 16px;">
+        <div class="card">
+          <div class="card-header">
+            <h3>Department Queue Bottlenecks</h3>
+            <span class="muted">Real-time OPD load</span>
+          </div>
+          <div id="queueTableBox"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>No-Show Risk &amp; Proactive Recovery</h3>
+            <span class="muted">Auto-flagged high-risk visits</span>
+          </div>
+          <div id="noShowTableBox"></div>
+        </div>
+      </div>
+
+      <div class="grid-2col" style="margin-top: 16px;">
+        <div class="card">
+          <div class="card-header">
+            <h3>Resilience &amp; Fault Injection Controls</h3>
+            <span class="muted">Simulate hospital API outages live</span>
+          </div>
+          <p class="muted" style="margin-bottom: 12px;">
+            Toggle a simulated downstream failure to test graceful fallback and human-handoff offers during voice calls.
+          </p>
+          <div class="fault-controls">
+            <label class="fault-item">
+              <input type="checkbox" class="fault-chk" data-tool="book_appointment" />
+              Simulate Appointment Booking API Outage (<code>book_appointment</code>)
+            </label>
+            <label class="fault-item">
+              <input type="checkbox" class="fault-chk" data-tool="lookup_patient" />
+              Simulate EHR Patient Lookup Timeout (<code>lookup_patient</code>)
+            </label>
+            <label class="fault-item">
+              <input type="checkbox" class="fault-chk" data-tool="check_doctor_availability" />
+              Simulate Slot Schedule API Failure (<code>check_doctor_availability</code>)
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>55-Scenario Automated Evaluation Suite</h3>
+            <span id="evalStatusTag" class="badge-pill">Checking...</span>
+          </div>
+          <div id="evalSummaryBox" class="muted">Loading evaluation results...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: ARCHITECTURE & AI BOUNDARY -->
+    <section id="tab-architecture" class="tab-panel">
+      <div class="card">
+        <h3>System Architecture &amp; Real-Time Escalation Path</h3>
+        <p class="muted" style="margin-bottom: 14px;">
+          End-to-end voice pipeline, deterministic clinical-safety layer, persistent state machine, grounded hospital RAG, and human handoff.
+        </p>
+        <div class="arch-diagram-wrap">
+          <svg viewBox="0 0 1040 340" class="arch-svg" role="img" aria-label="ArogyaCare System Architecture Diagram">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+              </marker>
+              <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626" />
+              </marker>
+            </defs>
+            <!-- Voice & Channels -->
+            <rect x="20" y="30" width="175" height="90" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+            <text x="107" y="58" text-anchor="middle" font-weight="700" font-size="13" fill="#1e3a8a">Voice &amp; Channels</text>
+            <text x="107" y="78" text-anchor="middle" font-size="11" fill="#334155">Web Speech ASR + VAD</text>
+            <text x="107" y="96" text-anchor="middle" font-size="11" fill="#334155">Barge-In + WhatsApp</text>
+
+            <!-- Safety Gate -->
+            <rect x="240" y="30" width="185" height="90" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+            <text x="332" y="56" text-anchor="middle" font-weight="700" font-size="13" fill="#991b1b">Deterministic Safety Gate</text>
+            <text x="332" y="76" text-anchor="middle" font-size="11" fill="#7f1d1d">Red-Flag &amp; Distress (&lt;15ms)</text>
+            <text x="332" y="94" text-anchor="middle" font-size="11" fill="#7f1d1d">Diagnosis/Privacy Block</text>
+
+            <!-- State Machine & Orchestrator -->
+            <rect x="475" y="30" width="215" height="90" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.8"/>
+            <text x="582" y="56" text-anchor="middle" font-weight="700" font-size="13" fill="#14532d">FSM &amp; Multilingual NLU</text>
+            <text x="582" y="76" text-anchor="middle" font-size="11" fill="#166534">10-State Patient Journey</text>
+            <text x="582" y="94" text-anchor="middle" font-size="11" fill="#166534">EN / HI / Hinglish Slots</text>
+
+            <!-- Hospital Tools & RAG -->
+            <rect x="740" y="25" width="275" height="100" rx="10" fill="#f8fafc" stroke="#0f172a" stroke-width="1.6"/>
+            <text x="877" y="50" text-anchor="middle" font-weight="700" font-size="13" fill="#0f172a">Hospital Tools &amp; Grounded RAG</text>
+            <text x="877" y="70" text-anchor="middle" font-size="11" fill="#334155">EHR, Slots, Queue, Billing, Notifs</text>
+            <text x="877" y="88" text-anchor="middle" font-size="11" fill="#334155">TF-IDF Approved KB (Threshold 0.16)</text>
+            <text x="877" y="106" text-anchor="middle" font-size="11" fill="#334155">Fault Injection + Graceful Fallback</text>
+
+            <!-- Escalation & Supervisor -->
+            <rect x="240" y="205" width="245" height="100" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+            <text x="362" y="232" text-anchor="middle" font-weight="700" font-size="13" fill="#9a3412">Human Handoff &amp; Triage</text>
+            <text x="362" y="252" text-anchor="middle" font-size="11" fill="#7c2d12">CRITICAL / URGENT / STANDARD</text>
+            <text x="362" y="270" text-anchor="middle" font-size="11" fill="#7c2d12">Summary + Masked Data + Triggers</text>
+            <text x="362" y="288" text-anchor="middle" font-size="11" fill="#7c2d12">Live Supervisor Dashboard (/ws/supervisor)</text>
+
+            <!-- Persistence & Audit -->
+            <rect x="575" y="205" width="440" height="100" rx="10" fill="#f8fafc" stroke="#475569" stroke-width="1.6"/>
+            <text x="795" y="232" text-anchor="middle" font-weight="700" font-size="13" fill="#0f172a">SQLite Persistence &amp; Privacy Layer</text>
+            <text x="795" y="252" text-anchor="middle" font-size="11" fill="#334155">Cross-Call &amp; Cross-Channel Journey State &bull; ACID Slot Locking</text>
+            <text x="795" y="270" text-anchor="middle" font-size="11" fill="#334155">PII Redaction (Aadhaar/PAN/Phone Masking) &bull; Immutable Audit Trail</text>
+            <text x="795" y="288" text-anchor="middle" font-size="11" fill="#334155">Proactive Outreach &amp; Workflow Analytics</text>
+
+            <!-- Arrows -->
+            <line x1="195" y1="75" x2="238" y2="75" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+            <line x1="425" y1="75" x2="473" y2="75" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+            <line x1="690" y1="75" x2="738" y2="75" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+            <line x1="332" y1="120" x2="332" y2="203" stroke="#dc2626" stroke-width="2.2" marker-end="url(#arrowRed)" />
+            <text x="342" y="165" font-size="11" font-weight="600" fill="#dc2626">Immediate Bypass</text>
+            <line x1="582" y1="120" x2="640" y2="203" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" />
+            <line x1="877" y1="125" x2="877" y2="203" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="grid-2col" style="margin-top: 16px;">
+        <div class="card">
+          <h3>AI Boundary &amp; Governance Disclosure</h3>
+          <div id="aiBoundaryTable"></div>
+        </div>
+        <div class="card">
+          <h3>Real-Time Voice Latency Budget (&lt; 800 ms Target)</h3>
+          <div id="latencyBudgetBox"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
