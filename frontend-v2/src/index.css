@@ -1,0 +1,95 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  body {
+    @apply bg-cove-ivory text-cove-noir font-sans antialiased min-h-screen selection:bg-cove-sand selection:text-cove-noir;
+    background-image: 
+      radial-gradient(ellipse at 15% 0%, rgba(230, 200, 178, 0.35) 0%, transparent 50%),
+      radial-gradient(ellipse at 85% 100%, rgba(76, 50, 75, 0.08) 0%, transparent 60%);
+    background-attachment: fixed;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-cove-mauve/30 rounded-full;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-cove-mauve/60;
+  }
+}
+
+@layer components {
+  /* Surface cards */
+  .cove-card {
+    @apply bg-white border border-cove-mauve/20 rounded-2xl shadow-cove transition-all;
+  }
+  .cove-card-dark {
+    @apply bg-cove-noir text-cove-ivory border border-cove-plum/50 rounded-2xl shadow-cove-deep;
+  }
+  .cove-card-subtle {
+    @apply bg-cove-ivory/60 border border-cove-mauve/25 rounded-xl;
+  }
+
+  /* Buttons */
+  .btn-cove-primary {
+    @apply bg-cove-noir hover:bg-cove-plum text-cove-ivory text-xs font-medium px-4 py-2 rounded-xl
+           transition-all duration-200 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
+  }
+  .btn-cove-plum {
+    @apply bg-cove-plum hover:bg-cove-plum-light text-cove-ivory text-xs font-medium px-4 py-2 rounded-xl
+           transition-all duration-200 active:scale-[0.98] inline-flex items-center gap-2;
+  }
+  .btn-cove-sand {
+    @apply bg-cove-sand hover:bg-cove-sand-light text-cove-noir text-xs font-semibold px-4 py-2 rounded-xl
+           transition-all duration-200 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
+  }
+  .btn-cove-ghost {
+    @apply bg-transparent hover:bg-cove-mauve/15 text-cove-noir/80 hover:text-cove-noir border border-cove-mauve/30
+           text-xs font-medium px-3.5 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1.5;
+  }
+  .btn-cove-danger {
+    @apply bg-cove-alert hover:bg-red-700 text-white text-xs font-medium px-4 py-2 rounded-xl
+           transition-all duration-200 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
+  }
+
+  /* Badges */
+  .badge-cove-neutral {
+    @apply bg-cove-mauve/15 text-cove-plum border border-cove-mauve/25 text-[11px] font-mono px-2 py-0.5 rounded-md;
+  }
+  .badge-cove-urgent {
+    @apply bg-cove-alert-bg text-cove-alert border border-cove-alert/30 text-[11px] font-mono font-medium px-2 py-0.5 rounded-md;
+  }
+  .badge-cove-success {
+    @apply bg-cove-success-bg text-cove-success border border-cove-success/30 text-[11px] font-mono font-medium px-2 py-0.5 rounded-md;
+  }
+  .badge-cove-warning {
+    @apply bg-cove-warning-bg text-cove-warning border border-cove-warning/30 text-[11px] font-mono font-medium px-2 py-0.5 rounded-md;
+  }
+
+  /* Section sub-labels */
+  .cove-kicker {
+    @apply text-[10px] uppercase tracking-wider font-mono font-semibold text-cove-mauve;
+  }
+}
+
+/* Waveform animation */
+@keyframes coveWave {
+  0% { transform: scaleY(0.25); }
+  100% { transform: scaleY(1); }
+}
+
+.cove-wave-bar {
+  animation: coveWave 0.75s ease-in-out infinite alternate;
+}
