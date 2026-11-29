@@ -6,14 +6,18 @@ import ConversationPanel from './components/ConversationPanel'
 import ExtractedContextPanel from './components/ExtractedContextPanel'
 import ClinicalSafetyDrawer from './components/ClinicalSafetyDrawer'
 import SupervisorAnalyticsView from './components/SupervisorAnalyticsView'
+import WhatsAppCompanion, { type WhatsAppMessage } from './components/WhatsAppCompanion'
 import {
   SAMPLE_JOURNEYS,
   COVE_STAGES,
+  mapBackendStateToCoveStage,
+  syncBackendResponseToCoveData,
   type CoveJourneyData,
   type TurnDialogue,
 } from './data/coveJourneys'
-import { api, wsUrl, type TurnResponse } from './lib/api'
+import { api, wsUrl, type TurnResponse, type DemoScenario } from './lib/api'
 import { useVoice } from './hooks/useVoice'
+import { useWebSocket } from './hooks/useWebSocket'
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<'operations' | 'supervisor'>('operations')
@@ -24,17 +28,253 @@ export default function App() {
   const [interimTranscript, setInterimTranscript] = useState('')
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
   const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'auto'>('en')
+  const [ttsEnabled, setTtsEnabled] = useState(true)
 
-  const liveWsRef = useRef<WebSocket | null>(null)
+  // WhatsApp Companion state
+  const [isWhatsAppOpen, setIsWhatsAppOpen] = useState(false)
+  const [whatsAppMessages, setWhatsAppMessages] = useState<WhatsAppMessage[]>([
+    {
+      id: 'wp-init-1',
+      sender: 'hospital',
+      text: 'Welcome to ArogyaCare Digital Reception. Your verified appointment cards and prep checklists will be delivered here.',
+      timestamp: '11:42 AM',
+      type: 'notification',
+    },
+  ])
 
-  // Switch sample journey
-  const handleSelectJourney = (key: string) => {
+  // Flagship Demo Scenarios
+  const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>([])
+  const [runningScenarioId, setRunningScenarioId] = useState<string | null>(null)
+
+  // Active WebSocket reference for current voice journey
+  const voiceWsRef = useRef<WebSocket | null>(null)
+  const isSpeakingRef = useRef(false)
+  const ttsQueueRef = useRef<{ text: string; lang: string }[]>([])
+
+  // Load demo scenarios from backend
+  useEffect(() => {
+    api<{ scenarios: DemoScenario[] }>('/api/demo/scenarios')
+      .then((data) => {
+        if (data?.scenarios?.length) setDemoScenarios(data.scenarios)
+      })
+      .catch(() => {})
+  }, [])
+
+  // Global Supervisor WebSocket for notifications
+  const onSupervisorWs = useCallback((data: unknown) => {
+    const msg = data as { type?: string; payload?: Record<string, unknown> }
+    if (msg.type === 'escalation_alert') {
+      setIsSafetyDrawerOpen(true)
+    }
+  }, [])
+  useWebSocket('/ws/supervisor', onSupervisorWs)
+
+  // TTS Speech Player
+  const playNextTts = useCallback(() => {
+    if (!ttsEnabled || ttsQueueRef.current.length === 0 || isSpeakingRef.current) return
+    const next = ttsQueueRef.current.shift()
+    if (!next) return
+
+    isSpeakingRef.current = true
+    const utt = new SpeechSynthesisUtterance(next.text)
+    utt.lang = next.lang === 'hi' ? 'hi-IN' : 'en-IN'
+    utt.rate = 1.05
+    utt.onend = () => {
+      isSpeakingRef.current = false
+      if (ttsQueueRef.current.length > 0) {
+        playNextTts()
+      } else {
+        setJourneyData((prev) => ({ ...prev, turnStatus: 'idle' }))
+      }
+    }
+    utt.onerror = () => {
+      isSpeakingRef.current = false
+      setJourneyData((prev) => ({ ...prev, turnStatus: 'idle' }))
+    }
+    setJourneyData((prev) => ({ ...prev, turnStatus: 'speaking' }))
+    window.speechSynthesis.speak(utt)
+  }, [ttsEnabled])
+
+  const enqueueTts = useCallback(
+    (chunk: string, lang = 'en') => {
+      if (!ttsEnabled || !chunk?.trim()) return
+      ttsQueueRef.current.push({ text: chunk, lang })
+      playNextTts()
+    },
+    [ttsEnabled, playNextTts]
+  )
+
+  // Connect WebSocket to active voice journey
+  const connectVoiceWs = useCallback(
+    (journeyId: string) => {
+      if (voiceWsRef.current) {
+        try {
+          voiceWsRef.current.close()
+        } catch {}
+      }
+      const ws = new WebSocket(wsUrl(`/ws/voice/${journeyId}`))
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data)
+          if (msg.type === 'turn_status') {
+            if (msg.payload?.status === 'thinking') {
+              setJourneyData((prev) => ({ ...prev, turnStatus: 'thinking' }))
+            }
+          } else if (msg.type === 'tts_chunk') {
+            if (ttsEnabled && msg.payload?.chunk) {
+              enqueueTts(msg.payload.chunk, msg.payload.language)
+            }
+          } else if (msg.type === 'turn_complete') {
+            const res = msg.payload as TurnResponse
+            handleProcessBackendTurnResponse(res)
+          } else if (msg.type === 'tool_event') {
+            const tc = msg.payload
+            if (tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification') {
+              const msgText = tc.result || tc.payload?.message || 'Hospital notification delivered.'
+              setWhatsAppMessages((prev) => [
+                ...prev,
+                {
+                  id: `wp-${Date.now()}`,
+                  sender: 'hospital',
+                  text: typeof msgText === 'string' ? msgText : JSON.stringify(msgText),
+                  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                  type: 'notification',
+                },
+              ])
+            }
+          }
+        } catch {}
+      }
+      voiceWsRef.current = ws
+    },
+    [ttsEnabled, enqueueTts]
+  )
+
+  // Handle incoming backend turn response
+  const handleProcessBackendTurnResponse = (res: TurnResponse) => {
+    const isEscalation = Boolean(res.escalation)
+    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+    setJourneyData((prev) => {
+      const updated = syncBackendResponseToCoveData(prev, res)
+      const newTurn: TurnDialogue = {
+        id: `ai-${Date.now()}`,
+        speaker: isEscalation ? 'system' : 'cove',
+        speakerName: isEscalation ? 'Sub-1s Safety Gate' : 'Cove Voice',
+        text: res.reply,
+        timestamp: now,
+        sentiment: isEscalation ? 'urgent' : 'positive',
+        toolCall: res.tool_calls?.[0]?.tool_name || res.tool_calls?.[0]?.tool,
+      }
+      return {
+        ...updated,
+        dialogue: [...prev.dialogue, newTurn],
+      }
+    })
+
+    if (res.channel === 'whatsapp') {
+      setWhatsAppMessages((prev) => [
+        ...prev,
+        {
+          id: `wp-${Date.now()}`,
+          sender: 'hospital',
+          text: res.reply,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ])
+    } else if (ttsEnabled && res.reply) {
+      enqueueTts(res.reply, res.language)
+    }
+
+    if (isEscalation) {
+      setIsSafetyDrawerOpen(true)
+    }
+  }
+
+  // Create real backend journey
+  const startNewBackendJourney = async (forcedLang?: 'en' | 'hi' | 'auto') => {
+    const lang = forcedLang || currentLanguage
+    try {
+      const res = await api<{ journey_id: string; current_state: string; active_channel: string }>('/api/journeys', {
+        method: 'POST',
+        body: JSON.stringify({
+          channel: 'voice',
+          language: lang === 'auto' ? 'en' : lang,
+        }),
+      })
+
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      const initialDialogue: TurnDialogue[] = [
+        {
+          id: `sys-${Date.now()}`,
+          speaker: 'system',
+          speakerName: 'Cove Orchestrator',
+          text: `Inbound voice call initiated. Session ID: ${res.journey_id}. Listening for caller intent...`,
+          timestamp: now,
+        },
+      ]
+
+      setJourneyData((prev) => ({
+        ...prev,
+        id: res.journey_id,
+        journeyTag: 'Live Active Inbound Call',
+        title: 'Live Voice Session (Inbound Reception)',
+        subtitle: `Real-time patient intake session on session ${res.journey_id}.`,
+        activeStageId: 'INTENT_CLASSIFICATION',
+        turnStatus: 'listening',
+        dialogue: initialDialogue,
+        escalation: {
+          isActive: false,
+          urgency: 'STANDARD',
+          triggerPhrase: 'None',
+          triggerCategory: 'Operational Intake',
+          detectionLatencyMs: 0,
+          suggestedAction: 'Active live session.',
+          assignedTo: 'Automated Operations Desk',
+          triageNotes: 'Live inbound session.',
+        },
+      }))
+
+      connectVoiceWs(res.journey_id)
+      return res.journey_id
+    } catch {
+      return null
+    }
+  }
+
+  // Switch between sample journeys or live call
+  const handleSelectJourney = (key: string, liveJourneyId?: string) => {
     setSelectedJourneyKey(key)
+
+    if (liveJourneyId) {
+      // Inspect an active backend journey
+      api<{ journey: any; turns: any[]; tool_calls: any[]; escalations: any[] }>(`/api/journeys/${liveJourneyId}`)
+        .then((detail) => {
+          if (detail?.journey) {
+            const mapped = syncBackendResponseToCoveData(SAMPLE_JOURNEYS.journey_a, detail.journey)
+            const mappedTurns: TurnDialogue[] = (detail.turns || []).map((t, i) => ({
+              id: `t-${t.turn_id || i}`,
+              speaker: t.speaker === 'assistant' ? 'cove' : 'caller',
+              speakerName: t.speaker === 'assistant' ? 'Cove Voice' : mapped.callerName,
+              text: t.masked_text || t.text || '',
+              timestamp: new Date(t.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            }))
+            setJourneyData({
+              ...mapped,
+              id: liveJourneyId,
+              dialogue: mappedTurns.length > 0 ? mappedTurns : mapped.dialogue,
+            })
+            connectVoiceWs(liveJourneyId)
+          }
+        })
+        .catch(() => {})
+      return
+    }
+
     const target = SAMPLE_JOURNEYS[key]
     if (target) {
       setJourneyData(target)
       setCurrentLanguage(key === 'journey_b' ? 'hi' : 'en')
-      // Auto open safety drawer if switching to Journey C (Cardiac Emergency)
       if (key === 'journey_c') {
         setIsSafetyDrawerOpen(true)
       } else {
@@ -58,6 +298,9 @@ export default function App() {
   // Barge-In Interrupt Action
   const handleBargeIn = useCallback(() => {
     window.speechSynthesis.cancel()
+    ttsQueueRef.current = []
+    isSpeakingRef.current = false
+
     setJourneyData((prev) => ({
       ...prev,
       turnStatus: 'barge_in',
@@ -73,22 +316,25 @@ export default function App() {
       ],
     }))
 
-    if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
-      liveWsRef.current.send(JSON.stringify({ type: 'barge_in' }))
+    if (voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
+      voiceWsRef.current.send(JSON.stringify({ type: 'barge_in' }))
     }
-  }, [])
+    if (journeyData.id) {
+      api(`/api/journeys/${journeyData.id}/barge-in`, { method: 'POST' }).catch(() => {})
+    }
+  }, [journeyData.id])
 
-  // Web Speech API Voice hook for optional live mic
+  // Web Speech API Voice hook for streaming mic input
   const { startListening, stopListening } = useVoice({
     language: currentLanguage === 'hi' ? 'hi-IN' : 'en-IN',
     onTranscript: (text, final) => {
       if (final) {
         setInterimTranscript('')
-        handleSendTextTurn(text)
+        handleSendTextTurn(text, 'voice')
       } else {
         setInterimTranscript(text)
-        if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
-          liveWsRef.current.send(JSON.stringify({ type: 'interim', text }))
+        if (voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
+          voiceWsRef.current.send(JSON.stringify({ type: 'interim', text }))
         }
       }
     },
@@ -96,7 +342,7 @@ export default function App() {
       if (interimTranscript.trim()) {
         const text = interimTranscript.trim()
         setInterimTranscript('')
-        handleSendTextTurn(text)
+        handleSendTextTurn(text, 'voice')
       }
     },
   })
@@ -106,111 +352,80 @@ export default function App() {
       stopListening()
       setIsLiveMicActive(false)
     } else {
-      startListening()
-      setIsLiveMicActive(true)
+      if (!journeyData.id || journeyData.id.startsWith('JRN-2026')) {
+        startNewBackendJourney().then(() => {
+          startListening()
+          setIsLiveMicActive(true)
+        })
+      } else {
+        startListening()
+        setIsLiveMicActive(true)
+      }
     }
   }
 
-  // Send turn (either from voice or fallback text input)
-  const handleSendTextTurn = async (text: string) => {
+  // Send turn (from voice, fallback text input, or WhatsApp)
+  const handleSendTextTurn = async (text: string, channel: 'voice' | 'whatsapp' = 'voice') => {
     if (!text.trim()) return
 
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    const userTurn: TurnDialogue = {
-      id: `turn-${Date.now()}`,
-      speaker: 'caller',
-      speakerName: journeyData.callerName,
-      text,
-      timestamp: now,
-      sentiment: text.toLowerCase().includes('chest') ? 'urgent' : 'neutral',
+
+    if (channel === 'whatsapp') {
+      setWhatsAppMessages((prev) => [
+        ...prev,
+        {
+          id: `wp-${Date.now()}`,
+          sender: 'patient',
+          text,
+          timestamp: now,
+          status: 'sent',
+        },
+      ])
+    } else {
+      const userTurn: TurnDialogue = {
+        id: `turn-${Date.now()}`,
+        speaker: 'caller',
+        speakerName: journeyData.callerName,
+        text,
+        timestamp: now,
+        sentiment: text.toLowerCase().includes('chest') ? 'urgent' : 'neutral',
+      }
+      setJourneyData((prev) => ({
+        ...prev,
+        turnStatus: 'thinking',
+        dialogue: [...prev.dialogue, userTurn],
+      }))
     }
 
-    setJourneyData((prev) => ({
-      ...prev,
-      turnStatus: 'thinking',
-      dialogue: [...prev.dialogue, userTurn],
-    }))
-
-    // Check for urgent symptoms locally to trigger Sub-1s safety gate immediately
-    const lower = text.toLowerCase()
-    if (
-      lower.includes('chest') ||
-      lower.includes('pain') ||
-      lower.includes('sweat') ||
-      lower.includes('breathing') ||
-      lower.includes('bleeding')
-    ) {
-      setTimeout(() => {
-        setJourneyData((prev) => ({
-          ...prev,
-          activeStageId: 'HUMAN_TRIAGE_ESCALATION',
-          turnStatus: 'escalated',
-          dialogue: [
-            ...prev.dialogue,
-            {
-              id: `sys-${Date.now()}`,
-              speaker: 'system',
-              speakerName: 'Sub-1s Safety Gate',
-              text: '⚠️ EMERGENCY RED-FLAG TRIGGERED: Clinical risk detected. Automation frozen.',
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-            },
-            {
-              id: `ai-${Date.now()}`,
-              speaker: 'cove',
-              speakerName: 'Cove Voice',
-              text: `${prev.callerName}, please remain calm and seated. I am executing an immediate priority transfer to our Emergency Triage Nurse, Kavya. Stay on the line.`,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-            },
-          ],
-          escalation: {
-            isActive: true,
-            urgency: 'CRITICAL',
-            triggerPhrase: text,
-            triggerCategory: 'Red-Flag Cardiac Distress',
-            detectionLatencyMs: 38,
-            suggestedAction: 'Immediate ER warm transfer; reserve priority voice bridge.',
-            assignedTo: 'Triage Nurse Kavya',
-            triageNotes: 'Sub-1s safety gate triggered by patient turn.',
-          },
-        }))
-        setIsSafetyDrawerOpen(true)
-      }, 350)
+    // Try WebSocket turn if open
+    if (channel === 'voice' && voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
+      voiceWsRef.current.send(
+        JSON.stringify({
+          type: 'turn',
+          text,
+          channel: 'voice',
+          language: currentLanguage === 'auto' ? 'en' : currentLanguage,
+        })
+      )
       return
     }
 
-    // Try backend turn API if backend is running
+    // Otherwise use REST API
+    let activeId = journeyData.id
+    if (!activeId || activeId.startsWith('JRN-2026')) {
+      activeId = (await startNewBackendJourney()) || journeyData.id
+    }
+
     try {
-      const res = await api<TurnResponse>(`/api/journeys/${journeyData.id}/turn`, {
+      const res = await api<TurnResponse>(`/api/journeys/${activeId}/turn`, {
         method: 'POST',
         body: JSON.stringify({
           text,
-          channel: 'voice',
-          language: currentLanguage === 'hi' ? 'hi' : 'en',
+          channel,
+          language: currentLanguage === 'auto' ? 'en' : currentLanguage,
         }),
       })
-
-      setJourneyData((prev) => ({
-        ...prev,
-        turnStatus: 'speaking',
-        measuredLatencyMs: res.latency?.orchestration_ms ?? 280,
-        dialogue: [
-          ...prev.dialogue,
-          {
-            id: `ai-${Date.now()}`,
-            speaker: 'cove',
-            speakerName: 'Cove Voice',
-            text: res.reply,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-            toolCall: res.tool_calls?.[0]?.tool_name || res.tool_calls?.[0]?.tool,
-          },
-        ],
-      }))
-
-      // Speak TTS
-      const utt = new SpeechSynthesisUtterance(res.reply)
-      utt.lang = currentLanguage === 'hi' ? 'hi-IN' : 'en-IN'
-      utt.onend = () => setJourneyData((p) => ({ ...p, turnStatus: 'idle' }))
-      window.speechSynthesis.speak(utt)
+      handleProcessBackendTurnResponse(res)
     } catch {
       // Offline fallback simulation
       setTimeout(() => {
@@ -225,13 +440,33 @@ export default function App() {
               speaker: 'cove',
               speakerName: 'Cove Voice',
               text: `I have noted that for you, ${prev.callerName}. Your schedule and hospital intake record have been updated successfully.`,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+              timestamp: now,
               toolCall: 'book_appointment_slot',
             },
           ],
         }))
       }, 500)
     }
+  }
+
+  // 1-Click Flagship Demo Scenarios Runner
+  const handleRunDemoScenario = async (sc: DemoScenario) => {
+    setRunningScenarioId(sc.id)
+    const forcedLang = (sc.language === 'hi' ? 'hi' : 'en') as 'en' | 'hi'
+    setCurrentLanguage(forcedLang)
+
+    const newId = await startNewBackendJourney(forcedLang)
+    if (!newId) {
+      setRunningScenarioId(null)
+      return
+    }
+
+    for (let i = 0; i < sc.turns.length; i++) {
+      const turn = sc.turns[i]
+      await handleSendTextTurn(turn, (sc.channel as 'voice' | 'whatsapp') || 'voice')
+      await new Promise((r) => setTimeout(r, 1200))
+    }
+    setRunningScenarioId(null)
   }
 
   // Handle transfer complete from drawer
@@ -277,7 +512,7 @@ export default function App() {
         isMicMuted={isMicMuted}
         onToggleMute={() => setIsMicMuted(!isMicMuted)}
         onEndCall={() => {
-          handleSelectJourney('journey_a')
+          startNewBackendJourney()
         }}
         onSelectLanguage={(l) => {
           setCurrentLanguage(l)
@@ -301,9 +536,17 @@ export default function App() {
             <div className="lg:col-span-6">
               <ConversationPanel
                 dialogue={journeyData.dialogue}
-                onSendTextTurn={handleSendTextTurn}
+                onSendTextTurn={(text) => handleSendTextTurn(text, 'voice')}
                 interimTranscript={interimTranscript}
                 isListening={journeyData.turnStatus === 'listening'}
+                onToggleWhatsApp={() => setIsWhatsAppOpen(!isWhatsAppOpen)}
+                isWhatsAppOpen={isWhatsAppOpen}
+                demoScenarios={demoScenarios}
+                onRunScenario={handleRunDemoScenario}
+                runningScenarioId={runningScenarioId}
+                onResetJourney={() => startNewBackendJourney()}
+                ttsEnabled={ttsEnabled}
+                onToggleTts={() => setTtsEnabled(!ttsEnabled)}
               />
             </div>
 
@@ -315,15 +558,25 @@ export default function App() {
         ) : (
           /* View 2: Supervisor & Analytics Overview */
           <SupervisorAnalyticsView
-            onSelectJourney={(key) => {
-              handleSelectJourney(key)
+            onSelectJourney={(key, liveId) => {
+              handleSelectJourney(key, liveId)
               setCurrentTab('operations')
             }}
           />
         )}
       </main>
 
-      {/* 5. Clinical Safety & Human Handoff Alert Drawer */}
+      {/* 5. Synced WhatsApp Companion Drawer */}
+      <WhatsAppCompanion
+        isOpen={isWhatsAppOpen}
+        onClose={() => setIsWhatsAppOpen(false)}
+        journeyId={journeyData.id}
+        patientName={journeyData.patient.fullName}
+        messages={whatsAppMessages}
+        onSendMessage={(text) => handleSendTextTurn(text, 'whatsapp')}
+      />
+
+      {/* 6. Clinical Safety & Human Handoff Alert Drawer */}
       <ClinicalSafetyDrawer
         isOpen={isSafetyDrawerOpen}
         onClose={() => setIsSafetyDrawerOpen(false)}
@@ -333,7 +586,7 @@ export default function App() {
         onCompleteTransfer={handleCompleteTransfer}
       />
 
-      {/* 6. Brand Footer Ethos Bar */}
+      {/* 7. Brand Footer Ethos Bar */}
       <footer className="w-full bg-cove-noir text-cove-ivory border-t border-cove-plum/40 py-3 px-6 mt-auto">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between text-xs gap-2">
           <div className="flex items-center gap-2">

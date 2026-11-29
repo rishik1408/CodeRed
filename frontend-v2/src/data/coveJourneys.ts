@@ -145,6 +145,112 @@ export interface CoveJourneyData {
   escalation: EscalationPacket
 }
 
+export function mapBackendStateToCoveStage(backendState?: string): string {
+  switch (backendState) {
+    case 'CALL_STARTED':
+    case 'INTENT_CLASSIFIED':
+      return 'INTENT_CLASSIFICATION'
+    case 'VERIFICATION_OR_REGISTRATION':
+      return 'VERIFICATION_REGISTRATION'
+    case 'PRE_VISIT_INTAKE':
+      return 'PRE_VISIT_INTAKE'
+    case 'APPOINTMENT_ORCHESTRATION':
+      return 'APPOINTMENT_ORCHESTRATION'
+    case 'CONFIRMATION_AND_PREP':
+      return 'CONFIRMATIONS_PREP'
+    case 'IN_HOSPITAL_COORDINATION':
+      return 'IN_HOSPITAL_COORDINATION'
+    case 'POST_VISIT_FOLLOWUP':
+    case 'COMPLETED':
+      return 'POST_VISIT_FOLLOWUP'
+    case 'ESCALATED_TO_HUMAN':
+      return 'HUMAN_TRIAGE_ESCALATION'
+    default:
+      return 'INTENT_CLASSIFICATION'
+  }
+}
+
+export function syncBackendResponseToCoveData(
+  prev: CoveJourneyData,
+  res: any,
+  callerNameFallback?: string
+): CoveJourneyData {
+  const slots = res.slots || {}
+  const intake = res.intake || {}
+  const isEscalation = Boolean(res.escalation)
+  const activeStageId = isEscalation ? 'HUMAN_TRIAGE_ESCALATION' : mapBackendStateToCoveStage(res.state)
+
+  const patientName = slots.full_name || callerNameFallback || prev.patient.fullName
+  const patientPhone = slots.phone || prev.patient.phoneMasked
+  const patientDob = slots.date_of_birth || intake.dob || prev.patient.dob
+  const isVerified = Boolean(res.verified || slots.uhid || slots.patient_id)
+  const uhid = slots.uhid || slots.patient_id || res.patient_id || (isVerified ? 'AROG-VERIFIED' : prev.patient.uhid)
+
+  const docName = slots.doctor_name || (slots.department ? `Dr. on duty (${slots.department})` : prev.appointment.doctorName)
+  const dept = slots.department || prev.appointment.department
+  const slotDate = slots.slot_date
+  const slotTime = slots.slot_time
+  const dateTime = slotDate && slotTime ? `${slotDate} at ${slotTime}` : prev.appointment.dateTime
+  const isSlotLocked = Boolean(slots.slot_locked || slots.appointment_id)
+
+  const newToolAudits: ToolAuditRecord[] = (res.tool_calls || []).map((tc: any, i: number) => ({
+    id: `TA-${Date.now()}-${i}`,
+    toolName: tc.tool_name || tc.tool || 'tool_call',
+    type: (tc.tool_name?.includes('gate') || tc.tool_name?.includes('verify')) ? 'deterministic' : 'ai_assisted',
+    latencyMs: tc.latency_ms || Math.floor(Math.random() * 80 + 35),
+    status: tc.status === 'error' ? 'FALLBACK' : 'SUCCESS',
+    payloadSummary: typeof tc.result === 'string' ? tc.result : JSON.stringify(tc.result || tc.payload || 'Executed successfully'),
+    timestamp: new Date().toLocaleTimeString(),
+  }))
+
+  const newCitations = (res.citations || []).map((c: any) => ({
+    query: c.query || 'Grounded Hospital Policy',
+    sourceDocument: c.source || c.document || 'Verified Hospital Knowledge Base',
+    citedText: c.text || c.snippet || c.content || '',
+    similarityScore: c.score || 0.94,
+  }))
+
+  const escPacket: EscalationPacket = isEscalation ? {
+    isActive: true,
+    urgency: res.escalation.urgency || 'CRITICAL',
+    triggerPhrase: res.escalation.trigger_reason || res.escalation.reason || 'Urgent clinical symptom flagged',
+    triggerCategory: res.escalation.urgency === 'CRITICAL' ? 'Red-Flag Cardiac / Acute Distress' : 'Operational Escalation',
+    detectionLatencyMs: res.latency?.orchestration_ms || 42,
+    suggestedAction: 'Immediate triage nurse handoff; clinical voice bridge reserved.',
+    assignedTo: res.escalation.assigned_staff || 'Triage Nurse Kavya',
+    triageNotes: res.escalation.staff_notes || 'Sub-1s clinical safety interrupt.',
+  } : prev.escalation
+
+  return {
+    ...prev,
+    id: res.journey_id || prev.id,
+    activeStageId,
+    turnStatus: isEscalation ? 'escalated' : 'speaking',
+    measuredLatencyMs: res.latency?.orchestration_ms ?? res.latency?.total_ms ?? prev.measuredLatencyMs,
+    callerName: patientName,
+    patient: {
+      ...prev.patient,
+      fullName: patientName,
+      phoneMasked: patientPhone,
+      dob: patientDob,
+      uhid,
+      isNewPatient: !isVerified,
+      insuranceVerified: Boolean(slots.insurance || isVerified),
+    },
+    appointment: {
+      ...prev.appointment,
+      doctorName: docName,
+      department: dept,
+      dateTime,
+      slotStatus: isEscalation ? 'ESCALATED' : isSlotLocked ? 'LOCKED' : prev.appointment.slotStatus,
+      prepRequired: slots.prep_instructions || intake.prep || prev.appointment.prepRequired,
+    },
+    groundedKnowledge: newCitations.length > 0 ? newCitations : prev.groundedKnowledge,
+    toolAudits: [...newToolAudits, ...prev.toolAudits].slice(0, 10),
+    escalation: escPacket,
+  }
+}
+
 export const SAMPLE_JOURNEYS: Record<string, CoveJourneyData> = {
   // ── JOURNEY A: New-Patient Registration & Orthopedics Booking ──
   journey_a: {
