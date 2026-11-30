@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+import bcrypt
+import jwt
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -546,6 +550,86 @@ async def voice_ws(ws: WebSocket, journey_id: str) -> None:
                     await ws_hub.broadcast_supervisor("escalation_alert", res["escalation"])
     except WebSocketDisconnect:
         ws_hub.disconnect_voice(journey_id, ws)
+
+
+JWT_SECRET = os.getenv("COVE_JWT_SECRET", "cove-hospital-ops-dev-jwt-secret-2026")
+JWT_ALGO = "HS256"
+JWT_EXP_HOURS = 24
+
+
+class LoginReq(BaseModel):
+    email: str
+    password: str
+
+
+def _create_access_token(user: dict[str, Any]) -> str:
+    payload = {
+        "sub": user["user_id"],
+        "email": user["email"],
+        "role": user["role"],
+        "full_name": user["full_name"],
+        "department": user["department"],
+        "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_EXP_HOURS),
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
+
+
+def _decode_token(authorization: str | None) -> dict[str, Any]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGO])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid session token")
+
+
+@app.get("/api/auth/demo-accounts")
+def list_demo_accounts() -> dict[str, Any]:
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT user_id, email, full_name, role, department FROM users ORDER BY user_id"
+        ).fetchall()
+    return {"accounts": [dict(r) for r in rows]}
+
+
+@app.post("/api/auth/login")
+def login(req: LoginReq) -> dict[str, Any]:
+    email = req.email.strip().lower()
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM users WHERE lower(email) = ?", (email,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    user_row = dict(row)
+    if not bcrypt.checkpw(req.password.encode("utf-8"), user_row["hashed_password"].encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    user_public = {
+        "user_id": user_row["user_id"],
+        "email": user_row["email"],
+        "full_name": user_row["full_name"],
+        "role": user_row["role"],
+        "department": user_row["department"],
+    }
+    token = _create_access_token(user_public)
+    log_audit(None, "STAFF_LOGIN", user_public["full_name"], "INFO", {"role": user_public["role"], "email": user_public["email"]})
+    return {"token": token, "user": user_public}
+
+
+@app.get("/api/auth/me")
+def auth_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    claims = _decode_token(authorization)
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT user_id, email, full_name, role, department FROM users WHERE user_id = ?",
+            (claims["sub"],),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=401, detail="User no longer exists")
+    return {"user": dict(row)}
 
 
 if (FRONTEND_V2_DIST / "assets").exists():

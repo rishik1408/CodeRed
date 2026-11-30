@@ -1,10 +1,17 @@
 // API + WebSocket helpers — fully aligned with FastAPI backend endpoints
 
 const BASE = ''
+export const AUTH_TOKEN_KEY = 'cove_auth_token'
 
 export async function api<T = unknown>(path: string, opts: RequestInit = {}): Promise<T> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) : null
+  const authHeader: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   const r = await fetch(BASE + path, {
-    headers: { 'Content-Type': 'application/json', ...((opts.headers as Record<string, string>) ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+      ...((opts.headers as Record<string, string>) ?? {}),
+    },
     ...opts,
   })
   if (!r.ok) {
@@ -16,6 +23,19 @@ export async function api<T = unknown>(path: string, opts: RequestInit = {}): Pr
     throw new Error(err)
   }
   return r.json() as Promise<T>
+}
+
+export interface AuthUser {
+  user_id: string
+  email: string
+  full_name: string
+  role: 'staff' | 'nurse' | 'admin'
+  department: string
+}
+
+export interface LoginResponse {
+  token: string
+  user: AuthUser
 }
 
 export function wsUrl(path: string) {

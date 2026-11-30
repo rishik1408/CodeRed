@@ -293,22 +293,23 @@ export default function ConversationPanel({
           ))}
         </div>
 
-        {/* Text Input Fallback Bar */}
-        <div className="flex items-center gap-2 bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-1.5 focus-within:border-cove-plum focus-within:ring-1 focus-within:ring-cove-plum">
+        {/* Text Input Fallback Bar (Figma Input Text 8px pattern) */}
+        <div className="flex items-center gap-2 bg-white border border-cove-mauve/40 rounded-[8px] px-3.5 py-2 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15 transition-all">
           <input
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
             placeholder="Type voice turn fallback (e.g. 'I need to book tomorrow 10:30 AM')..."
-            className="flex-1 bg-transparent text-xs text-cove-noir placeholder-cove-mauve/70 focus:outline-none"
+            className="flex-1 bg-transparent text-[13px] text-cove-noir placeholder-cove-mauve/65 focus:outline-none"
           />
           <button
             onClick={handleSend}
-            className="w-7 h-7 rounded-lg bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center justify-center transition-all flex-shrink-0"
+            className="h-7 px-2.5 rounded-[6px] bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center gap-1 text-[11px] font-medium transition-all flex-shrink-0"
             title="Send text turn"
           >
-            <CornerDownLeft size={13} />
+            <span>Send</span>
+            <CornerDownLeft size={12} />
           </button>
         </div>
       </div>
