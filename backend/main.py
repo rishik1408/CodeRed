@@ -24,7 +24,8 @@ from backend.tools import fault_injector, log_audit, send_patient_notification
 from backend.ws_hub import ws_hub
 
 
-FRONTEND_DIR = BASE_DIR / "frontend"
+FRONTEND_V2_DIST = BASE_DIR / "frontend-v2" / "dist"
+FRONTEND_DIR = FRONTEND_V2_DIST if FRONTEND_V2_DIST.exists() else (BASE_DIR / "frontend")
 EVALS_RESULTS_PATH = BASE_DIR / "evals" / "results.json"
 
 
@@ -547,10 +548,15 @@ async def voice_ws(ws: WebSocket, journey_id: str) -> None:
         ws_hub.disconnect_voice(journey_id, ws)
 
 
+if (FRONTEND_V2_DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_V2_DIST / "assets")), name="assets")
+
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 
 @app.get("/")
 def serve_index() -> FileResponse:
+    if FRONTEND_V2_DIST.exists() and (FRONTEND_V2_DIST / "index.html").exists():
+        return FileResponse(str(FRONTEND_V2_DIST / "index.html"))
     return FileResponse(str(FRONTEND_DIR / "index.html"))
