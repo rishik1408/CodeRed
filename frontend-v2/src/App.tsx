@@ -15,7 +15,16 @@ import {
   type CoveJourneyData,
   type TurnDialogue,
 } from './data/coveJourneys'
-import { api, wsUrl, type TurnResponse, type DemoScenario } from './lib/api'
+import {
+  api,
+  wsUrl,
+  fetchElevenLabsTts,
+  transcribeWithBackendStt,
+  type TurnResponse,
+  type DemoScenario,
+  type VoiceConfig,
+  type VoiceOption,
+} from './lib/api'
 import { useVoice } from './hooks/useVoice'
 import { useWebSocket } from './hooks/useWebSocket'
 
@@ -24,11 +33,20 @@ export default function App() {
   const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('journey_a')
   const [journeyData, setJourneyData] = useState<CoveJourneyData>(SAMPLE_JOURNEYS.journey_a)
   const [isSafetyDrawerOpen, setIsSafetyDrawerOpen] = useState(false)
-  const [isMicMuted, setIsMicMuted] = useState(false)
   const [interimTranscript, setInterimTranscript] = useState('')
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
+  const [isTranscribing, setIsTranscribing] = useState(false)
+  const [sttCustomError, setSttCustomError] = useState<string | null>(null)
   const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'auto'>('en')
   const [ttsEnabled, setTtsEnabled] = useState(true)
+
+  // ElevenLabs Voice State
+  const [voiceOptions, setVoiceOptions] = useState<VoiceOption[]>([])
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>('EXAVITQu4vr4xnSDxMaL')
+  const [elevenLabsConfigured, setElevenLabsConfigured] = useState(false)
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false)
+  const [apiKeyInput, setApiKeyInput] = useState('')
+  const [voiceSaveStatus, setVoiceSaveStatus] = useState<string | null>(null)
 
   // WhatsApp Companion state
   const [isWhatsAppOpen, setIsWhatsAppOpen] = useState(false)
@@ -46,19 +64,58 @@ export default function App() {
   const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>([])
   const [runningScenarioId, setRunningScenarioId] = useState<string | null>(null)
 
-  // Active WebSocket reference for current voice journey
+  // Active WebSocket & Audio playback refs
   const voiceWsRef = useRef<WebSocket | null>(null)
   const isSpeakingRef = useRef(false)
   const ttsQueueRef = useRef<{ text: string; lang: string }[]>([])
+  const audioElRef = useRef<HTMLAudioElement | null>(null)
+  const audioUrlRef = useRef<string | null>(null)
+  const ttsAbortRef = useRef<AbortController | null>(null)
+  const elevenLabsConfiguredRef = useRef(false)
+  const selectedVoiceIdRef = useRef(selectedVoiceId)
+  const ttsEnabledRef = useRef(ttsEnabled)
+  const interimRef = useRef(interimTranscript)
 
-  // Load demo scenarios from backend
+  useEffect(() => {
+    elevenLabsConfiguredRef.current = elevenLabsConfigured
+  }, [elevenLabsConfigured])
+  useEffect(() => {
+    selectedVoiceIdRef.current = selectedVoiceId
+  }, [selectedVoiceId])
+  useEffect(() => {
+    ttsEnabledRef.current = ttsEnabled
+  }, [ttsEnabled])
+  useEffect(() => {
+    interimRef.current = interimTranscript
+  }, [interimTranscript])
+
+  const loadVoiceSetup = useCallback(() => {
+    api<VoiceConfig>('/api/voice/config')
+      .then((cfg) => {
+        setElevenLabsConfigured(cfg.elevenlabs_configured)
+        if (cfg.voice_id) setSelectedVoiceId(cfg.voice_id)
+        if (cfg.presets?.length) setVoiceOptions(cfg.presets)
+      })
+      .catch(() => {})
+
+    api<{ elevenlabs_configured: boolean; active_voice_id: string; voices: VoiceOption[] }>('/api/voice/voices')
+      .then((data) => {
+        if (data.voices?.length) setVoiceOptions(data.voices)
+        if (data.active_voice_id) setSelectedVoiceId(data.active_voice_id)
+        setElevenLabsConfigured(data.elevenlabs_configured)
+      })
+      .catch(() => {})
+  }, [])
+
+  // Load demo scenarios & voice config from backend
   useEffect(() => {
     api<{ scenarios: DemoScenario[] }>('/api/demo/scenarios')
       .then((data) => {
         if (data?.scenarios?.length) setDemoScenarios(data.scenarios)
       })
       .catch(() => {})
-  }, [])
+    loadVoiceSetup()
+  }, [loadVoiceSetup])
 
   // Global Supervisor WebSocket for notifications
   const onSupervisorWs = useCallback((data: unknown) => {
@@ -69,39 +126,111 @@ export default function App() {
   }, [])
   useWebSocket('/ws/supervisor', onSupervisorWs)
 
-  // TTS Speech Player
+  const stopAllSpeech = useCallback(() => {
+    ttsAbortRef.current?.abort()
+    ttsAbortRef.current = null
+    if (audioElRef.current) {
+      try {
+        audioElRef.current.pause()
+        audioElRef.current.currentTime = 0
+      } catch {}
+      audioElRef.current = null
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current)
+      audioUrlRef.current = null
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    ttsQueueRef.current = []
+    isSpeakingRef.current = false
+  }, [])
+
+  // Browser SpeechSynthesis fallback player
+  const playBrowserSpeech = useCallback((text: string, lang: string, onDone: () => void) => {
+    if (!('speechSynthesis' in window)) {
+      onDone()
+      return
+    }
+    const utt = new SpeechSynthesisUtterance(text)
+    utt.lang = lang === 'hi' ? 'hi-IN' : 'en-IN'
+    utt.rate = 1.03
+    utt.onend = onDone
+    utt.onerror = onDone
+    window.speechSynthesis.speak(utt)
+  }, [])
+
+  // Unified TTS Player (ElevenLabs first, seamless browser fallback)
   const playNextTts = useCallback(() => {
-    if (!ttsEnabled || ttsQueueRef.current.length === 0 || isSpeakingRef.current) return
+    if (!ttsEnabledRef.current || ttsQueueRef.current.length === 0 || isSpeakingRef.current) return
     const next = ttsQueueRef.current.shift()
     if (!next) return
 
     isSpeakingRef.current = true
-    const utt = new SpeechSynthesisUtterance(next.text)
-    utt.lang = next.lang === 'hi' ? 'hi-IN' : 'en-IN'
-    utt.rate = 1.05
-    utt.onend = () => {
+    setJourneyData((prev) => ({ ...prev, turnStatus: 'speaking' }))
+
+    const finishItem = () => {
       isSpeakingRef.current = false
       if (ttsQueueRef.current.length > 0) {
         playNextTts()
       } else {
-        setJourneyData((prev) => ({ ...prev, turnStatus: 'idle' }))
+        setJourneyData((prev) => ({
+          ...prev,
+          turnStatus: 'listening',
+        }))
       }
     }
-    utt.onerror = () => {
-      isSpeakingRef.current = false
-      setJourneyData((prev) => ({ ...prev, turnStatus: 'idle' }))
+
+    if (elevenLabsConfiguredRef.current) {
+      const controller = new AbortController()
+      ttsAbortRef.current = controller
+      fetchElevenLabsTts(next.text, selectedVoiceIdRef.current, next.lang, controller.signal)
+        .then((blob) => {
+          if (controller.signal.aborted) return
+          const url = URL.createObjectURL(blob)
+          audioUrlRef.current = url
+          const audio = new Audio(url)
+          audioElRef.current = audio
+          audio.onended = () => {
+            if (audioUrlRef.current === url) {
+              URL.revokeObjectURL(url)
+              audioUrlRef.current = null
+            }
+            audioElRef.current = null
+            finishItem()
+          }
+          audio.onerror = () => {
+            if (audioUrlRef.current === url) {
+              URL.revokeObjectURL(url)
+              audioUrlRef.current = null
+            }
+            audioElRef.current = null
+            playBrowserSpeech(next.text, next.lang, finishItem)
+          }
+          audio.play().catch(() => {
+            playBrowserSpeech(next.text, next.lang, finishItem)
+          })
+        })
+        .catch((err) => {
+          if (err?.name === 'AbortError') {
+            isSpeakingRef.current = false
+            return
+          }
+          playBrowserSpeech(next.text, next.lang, finishItem)
+        })
+    } else {
+      playBrowserSpeech(next.text, next.lang, finishItem)
     }
-    setJourneyData((prev) => ({ ...prev, turnStatus: 'speaking' }))
-    window.speechSynthesis.speak(utt)
-  }, [ttsEnabled])
+  }, [isLiveMicActive, playBrowserSpeech])
 
   const enqueueTts = useCallback(
     (chunk: string, lang = 'en') => {
-      if (!ttsEnabled || !chunk?.trim()) return
+      if (!ttsEnabledRef.current || !chunk?.trim()) return
       ttsQueueRef.current.push({ text: chunk, lang })
       playNextTts()
     },
-    [ttsEnabled, playNextTts]
+    [playNextTts]
   )
 
   // Connect WebSocket to active voice journey
@@ -121,16 +250,17 @@ export default function App() {
               setJourneyData((prev) => ({ ...prev, turnStatus: 'thinking' }))
             }
           } else if (msg.type === 'tts_chunk') {
-            if (ttsEnabled && msg.payload?.chunk) {
+            // For browser fallback, stream sentence-by-sentence; for ElevenLabs we synthesize the complete reply once on turn_complete
+            if (!elevenLabsConfiguredRef.current && ttsEnabledRef.current && msg.payload?.chunk) {
               enqueueTts(msg.payload.chunk, msg.payload.language)
             }
           } else if (msg.type === 'turn_complete') {
             const res = msg.payload as TurnResponse
-            handleProcessBackendTurnResponse(res)
+            handleProcessBackendTurnResponse(res, !elevenLabsConfiguredRef.current)
           } else if (msg.type === 'tool_event') {
             const tc = msg.payload
-            if (tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification') {
-              const msgText = tc.result || tc.payload?.message || 'Hospital notification delivered.'
+            if (tc?.tool_name === 'send_patient_notification' || tc?.tool === 'send_patient_notification' || tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification') {
+              const msgText = tc.result?.body || tc.result || tc.payload?.message || 'Hospital notification delivered.'
               setWhatsAppMessages((prev) => [
                 ...prev,
                 {
@@ -147,11 +277,11 @@ export default function App() {
       }
       voiceWsRef.current = ws
     },
-    [ttsEnabled, enqueueTts]
+    [enqueueTts]
   )
 
   // Handle incoming backend turn response
-  const handleProcessBackendTurnResponse = (res: TurnResponse) => {
+  const handleProcessBackendTurnResponse = (res: TurnResponse, alreadyStreamedChunks = false) => {
     const isEscalation = Boolean(res.escalation)
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
@@ -160,7 +290,7 @@ export default function App() {
       const newTurn: TurnDialogue = {
         id: `ai-${Date.now()}`,
         speaker: isEscalation ? 'system' : 'cove',
-        speakerName: isEscalation ? 'Sub-1s Safety Gate' : 'Cove Voice',
+        speakerName: isEscalation ? 'Sub-1s Safety Gate' : 'Asha (Cove Voice)',
         text: res.reply,
         timestamp: now,
         sentiment: isEscalation ? 'urgent' : 'positive',
@@ -182,7 +312,7 @@ export default function App() {
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ])
-    } else if (ttsEnabled && res.reply) {
+    } else if (!alreadyStreamedChunks && ttsEnabledRef.current && res.reply) {
       enqueueTts(res.reply, res.language)
     }
 
@@ -297,9 +427,7 @@ export default function App() {
 
   // Barge-In Interrupt Action
   const handleBargeIn = useCallback(() => {
-    window.speechSynthesis.cancel()
-    ttsQueueRef.current = []
-    isSpeakingRef.current = false
+    stopAllSpeech()
 
     setJourneyData((prev) => ({
       ...prev,
@@ -322,12 +450,24 @@ export default function App() {
     if (journeyData.id) {
       api(`/api/journeys/${journeyData.id}/barge-in`, { method: 'POST' }).catch(() => {})
     }
-  }, [journeyData.id])
+  }, [journeyData.id, stopAllSpeech])
 
-  // Web Speech API Voice hook for streaming mic input
-  const { startListening, stopListening } = useVoice({
+  // Dual-mode Voice hook (Web Speech API + MediaRecorder ElevenLabs Scribe STT fallback)
+  const {
+    sttMode,
+    micError,
+    clearMicError,
+    energy,
+    startListening,
+    stopListening,
+    commitRecordedTurn,
+  } = useVoice({
     language: currentLanguage === 'hi' ? 'hi-IN' : 'en-IN',
+    isAssistantSpeaking: journeyData.turnStatus === 'speaking',
     onTranscript: (text, final) => {
+      if (isSpeakingRef.current && text.trim().length > 2) {
+        handleBargeIn()
+      }
       if (final) {
         setInterimTranscript('')
         handleSendTextTurn(text, 'voice')
@@ -339,27 +479,52 @@ export default function App() {
       }
     },
     onVADSilence: () => {
-      if (interimTranscript.trim()) {
-        const text = interimTranscript.trim()
+      const pending = interimRef.current.trim()
+      if (pending) {
         setInterimTranscript('')
-        handleSendTextTurn(text, 'voice')
+        handleSendTextTurn(pending, 'voice')
+      }
+    },
+    onAudioCaptured: async (blob) => {
+      if (!elevenLabsConfiguredRef.current) {
+        setSttCustomError(
+          'Browser speech recognition is blocked here. Add your ElevenLabs API key ("Set Voice Key" in the call bar) to enable voice recognition & ElevenLabs speech.'
+        )
+        return
+      }
+      setIsTranscribing(true)
+      setSttCustomError(null)
+      try {
+        const res = await transcribeWithBackendStt(blob, currentLanguage)
+        if (res.text) {
+          handleSendTextTurn(res.text, 'voice')
+        }
+      } catch (err) {
+        setSttCustomError(err instanceof Error ? err.message : 'Voice transcription failed.')
+      } finally {
+        setIsTranscribing(false)
+      }
+    },
+    onBargeInDetected: () => {
+      if (isSpeakingRef.current) {
+        handleBargeIn()
       }
     },
   })
 
-  const toggleLiveMic = () => {
+  const toggleLiveMic = async () => {
+    setSttCustomError(null)
     if (isLiveMicActive) {
       stopListening()
       setIsLiveMicActive(false)
     } else {
       if (!journeyData.id || journeyData.id.startsWith('JRN-2026')) {
-        startNewBackendJourney().then(() => {
-          startListening()
-          setIsLiveMicActive(true)
-        })
-      } else {
-        startListening()
-        setIsLiveMicActive(true)
+        await startNewBackendJourney()
+      }
+      const started = await startListening()
+      setIsLiveMicActive(started)
+      if (started) {
+        setJourneyData((prev) => ({ ...prev, turnStatus: 'listening' }))
       }
     }
   }
@@ -509,9 +674,15 @@ export default function App() {
       <ActiveCallBar
         journey={journeyData}
         onBargeIn={handleBargeIn}
-        isMicMuted={isMicMuted}
-        onToggleMute={() => setIsMicMuted(!isMicMuted)}
+        isLiveMicActive={isLiveMicActive}
+        onToggleMic={toggleLiveMic}
+        micEnergy={energy}
         onEndCall={() => {
+          stopAllSpeech()
+          if (isLiveMicActive) {
+            stopListening()
+            setIsLiveMicActive(false)
+          }
           startNewBackendJourney()
         }}
         onSelectLanguage={(l) => {
@@ -520,6 +691,17 @@ export default function App() {
           else handleSelectJourney('journey_a')
         }}
         currentLanguage={currentLanguage}
+        voiceOptions={voiceOptions}
+        selectedVoiceId={selectedVoiceId}
+        onSelectVoice={async (vid) => {
+          setSelectedVoiceId(vid)
+          await api('/api/voice/config', {
+            method: 'POST',
+            body: JSON.stringify({ voice_id: vid }),
+          }).catch(() => {})
+        }}
+        elevenLabsConfigured={elevenLabsConfigured}
+        onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
       />
 
       {/* 3. Persistent 8-Stage Patient-Journey State Machine Stepper */}
@@ -538,15 +720,32 @@ export default function App() {
                 dialogue={journeyData.dialogue}
                 onSendTextTurn={(text) => handleSendTextTurn(text, 'voice')}
                 interimTranscript={interimTranscript}
-                isListening={journeyData.turnStatus === 'listening'}
+                isListening={isLiveMicActive || journeyData.turnStatus === 'listening'}
+                isLiveMicActive={isLiveMicActive}
+                onToggleLiveMic={toggleLiveMic}
+                onCommitRecordedTurn={commitRecordedTurn}
+                sttMode={sttMode}
+                isTranscribing={isTranscribing}
+                micError={sttCustomError || micError}
+                onClearMicError={() => {
+                  setSttCustomError(null)
+                  clearMicError()
+                }}
+                elevenLabsConfigured={elevenLabsConfigured}
                 onToggleWhatsApp={() => setIsWhatsAppOpen(!isWhatsAppOpen)}
                 isWhatsAppOpen={isWhatsAppOpen}
                 demoScenarios={demoScenarios}
                 onRunScenario={handleRunDemoScenario}
                 runningScenarioId={runningScenarioId}
-                onResetJourney={() => startNewBackendJourney()}
+                onResetJourney={() => {
+                  stopAllSpeech()
+                  startNewBackendJourney()
+                }}
                 ttsEnabled={ttsEnabled}
-                onToggleTts={() => setTtsEnabled(!ttsEnabled)}
+                onToggleTts={() => {
+                  if (ttsEnabled) stopAllSpeech()
+                  setTtsEnabled(!ttsEnabled)
+                }}
               />
             </div>
 
@@ -585,6 +784,118 @@ export default function App() {
         callerPhoneMasked={journeyData.callerNumberMasked}
         onCompleteTransfer={handleCompleteTransfer}
       />
+
+      {/* ElevenLabs Voice Settings Modal */}
+      {isVoiceModalOpen && (
+        <div className="fixed inset-0 z-50 bg-cove-noir/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-cove-mauve/30 rounded-2xl shadow-cove-deep max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-cove-mauve/20 pb-3">
+              <div>
+                <h3 className="font-serif font-semibold text-base text-cove-noir">ElevenLabs Voice Settings</h3>
+                <p className="text-[11px] text-cove-mauve">Configure realistic ElevenLabs speech &amp; Scribe voice recognition</p>
+              </div>
+              <button
+                onClick={() => setIsVoiceModalOpen(false)}
+                className="text-xs px-2 py-1 rounded-lg bg-cove-ivory text-cove-noir hover:bg-cove-sand/40"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-cove-noir mb-1">ElevenLabs Voice</label>
+                <select
+                  value={selectedVoiceId}
+                  onChange={(e) => setSelectedVoiceId(e.target.value)}
+                  className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
+                >
+                  {voiceOptions.map((v) => (
+                    <option key={v.voice_id} value={v.voice_id}>
+                      {v.name} {v.accent ? `(${v.accent})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-cove-noir mb-1">
+                  ElevenLabs API Key {elevenLabsConfigured && <span className="text-cove-success">(Configured)</span>}
+                </label>
+                <input
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder={elevenLabsConfigured ? '•••••••• (leave blank to keep current key)' : 'sk_...'}
+                  className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
+                />
+                <p className="text-[10px] text-cove-mauve mt-1">
+                  Saved locally in <code>.env</code> (gitignored) on this machine only.
+                </p>
+              </div>
+
+              {voiceSaveStatus && (
+                <div className="text-xs px-3 py-2 rounded-xl bg-cove-ivory border border-cove-mauve/25 text-cove-noir">
+                  {voiceSaveStatus}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-cove-mauve/20">
+              <button
+                type="button"
+                onClick={async () => {
+                  setVoiceSaveStatus('Testing ElevenLabs voice...')
+                  try {
+                    const blob = await fetchElevenLabsTts(
+                      'Namaste! I am Asha from ArogyaCare Front Desk. How may I assist you today?',
+                      selectedVoiceId,
+                      'en'
+                    )
+                    const url = URL.createObjectURL(blob)
+                    const audio = new Audio(url)
+                    audio.onended = () => URL.revokeObjectURL(url)
+                    await audio.play()
+                    setVoiceSaveStatus('ElevenLabs voice is working!')
+                  } catch (err) {
+                    setVoiceSaveStatus(err instanceof Error ? err.message : 'Test failed — check API key.')
+                  }
+                }}
+                className="btn-cove-ghost text-xs"
+              >
+                Test Voice
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setVoiceSaveStatus('Saving...')
+                  try {
+                    const payload: { voice_id: string; api_key?: string } = { voice_id: selectedVoiceId }
+                    if (apiKeyInput.trim()) payload.api_key = apiKeyInput.trim()
+                    const cfg = await api<VoiceConfig>('/api/voice/config', {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    })
+                    setElevenLabsConfigured(cfg.elevenlabs_configured)
+                    setApiKeyInput('')
+                    loadVoiceSetup()
+                    setVoiceSaveStatus(
+                      cfg.elevenlabs_configured
+                        ? 'Saved! ElevenLabs voice is active.'
+                        : 'Voice selection saved (add an API key to activate ElevenLabs).'
+                    )
+                  } catch (err) {
+                    setVoiceSaveStatus(err instanceof Error ? err.message : 'Failed to save voice settings.')
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-cove-plum text-cove-ivory text-xs font-medium hover:bg-cove-noir"
+              >
+                Save Settings
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 7. Brand Footer Ethos Bar */}
       <footer className="w-full bg-cove-noir text-cove-ivory border-t border-cove-plum/40 py-3 px-6 mt-auto">

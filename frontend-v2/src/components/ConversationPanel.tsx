@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
 import {
-  Send,
   Sparkles,
   Bot,
   User,
@@ -15,15 +14,28 @@ import {
   VolumeX,
   ChevronDown,
   ChevronUp,
+  Mic,
+  MicOff,
+  AlertCircle,
+  X,
 } from 'lucide-react'
 import type { TurnDialogue } from '../data/coveJourneys'
 import type { DemoScenario } from '../lib/api'
+import type { SttMode } from '../hooks/useVoice'
 
 interface ConversationPanelProps {
   dialogue: TurnDialogue[]
   onSendTextTurn: (text: string) => void
   interimTranscript?: string
   isListening?: boolean
+  isLiveMicActive?: boolean
+  onToggleLiveMic?: () => void
+  onCommitRecordedTurn?: () => void
+  sttMode?: SttMode
+  isTranscribing?: boolean
+  micError?: string | null
+  onClearMicError?: () => void
+  elevenLabsConfigured?: boolean
   onToggleWhatsApp?: () => void
   isWhatsAppOpen?: boolean
   demoScenarios?: DemoScenario[]
@@ -39,6 +51,14 @@ export default function ConversationPanel({
   onSendTextTurn,
   interimTranscript,
   isListening,
+  isLiveMicActive = false,
+  onToggleLiveMic,
+  onCommitRecordedTurn,
+  sttMode = 'browser_asr',
+  isTranscribing = false,
+  micError,
+  onClearMicError,
+  elevenLabsConfigured = false,
   onToggleWhatsApp,
   isWhatsAppOpen,
   demoScenarios = [],
@@ -121,10 +141,34 @@ export default function ConversationPanel({
             )}
 
             <span className="text-[10px] font-mono text-cove-mauve bg-cove-ivory px-2 py-0.5 rounded-md border border-cove-mauve/20">
+              {elevenLabsConfigured ? 'ELEVENLABS' : 'BROWSER TTS'}
+            </span>
+            <span className="text-[10px] font-mono text-cove-mauve bg-cove-ivory px-2 py-0.5 rounded-md border border-cove-mauve/20">
               {dialogue.length} TURNS
             </span>
           </div>
         </div>
+
+        {/* Mic Error / Status Banner */}
+        {micError && (
+          <div className="mt-2.5 px-3 py-2 rounded-xl bg-cove-alert/10 border border-cove-alert/30 text-cove-alert text-xs flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
+              <span>{micError}</span>
+            </div>
+            {onClearMicError && (
+              <button onClick={onClearMicError} className="text-cove-alert/70 hover:text-cove-alert" title="Dismiss">
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        )}
+
+        {isTranscribing && (
+          <div className="mt-2 px-3 py-1.5 rounded-xl bg-cove-plum/10 border border-cove-plum/20 text-cove-plum text-[11px] font-mono">
+            Transcribing your speech with ElevenLabs Scribe...
+          </div>
+        )}
 
         {/* 1-Click Flagship Scenarios Accordion Bar */}
         {demoScenarios.length > 0 && (
@@ -293,17 +337,43 @@ export default function ConversationPanel({
           ))}
         </div>
 
-        {/* Text Input Fallback Bar */}
-        <div className="flex items-center gap-2 bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-1.5 focus-within:border-cove-plum focus-within:ring-1 focus-within:ring-cove-plum">
+        {/* Text Input Fallback & Live Mic Bar */}
+        <div className="flex items-center gap-2 bg-cove-ivory border border-cove-mauve/30 rounded-xl px-2.5 py-1.5 focus-within:border-cove-plum focus-within:ring-1 focus-within:ring-cove-plum">
+          {onToggleLiveMic && (
+            <button
+              type="button"
+              onClick={onToggleLiveMic}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all flex-shrink-0 ${
+                isLiveMicActive
+                  ? 'bg-cove-alert text-white shadow-sm animate-pulse'
+                  : 'bg-cove-plum text-cove-ivory hover:bg-cove-noir'
+              }`}
+              title={isLiveMicActive ? 'Stop Microphone' : 'Start Speaking to Asha'}
+            >
+              {isLiveMicActive ? <Mic size={13} /> : <MicOff size={13} />}
+              <span>{isLiveMicActive ? (sttMode === 'elevenlabs_recorder' ? 'Listening (EL)' : 'Listening') : 'Speak'}</span>
+            </button>
+          )}
+          {isLiveMicActive && sttMode === 'elevenlabs_recorder' && onCommitRecordedTurn && (
+            <button
+              type="button"
+              onClick={onCommitRecordedTurn}
+              className="px-2 py-1 rounded-lg bg-cove-success text-white text-[11px] font-medium flex-shrink-0 hover:opacity-90"
+              title="Send recorded speech now"
+            >
+              Send Audio
+            </button>
+          )}
           <input
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder="Type voice turn fallback (e.g. 'I need to book tomorrow 10:30 AM')..."
-            className="flex-1 bg-transparent text-xs text-cove-noir placeholder-cove-mauve/70 focus:outline-none"
+            placeholder={isListening ? 'Speak into your microphone or type here...' : "Speak via Mic or type (e.g. 'I need to book tomorrow 10:30 AM')..."}
+            className="flex-1 bg-transparent text-xs text-cove-noir placeholder-cove-mauve/70 focus:outline-none min-w-0"
           />
           <button
+            type="button"
             onClick={handleSend}
             className="w-7 h-7 rounded-lg bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center justify-center transition-all flex-shrink-0"
             title="Send text turn"

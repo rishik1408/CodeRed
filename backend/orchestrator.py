@@ -101,11 +101,200 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
 }
 
 MONTH_MAP = {
-    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
-    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
-    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
-    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+    "jan": 1, "january": 1, "janvari": 1, "janvary": 1,
+    "feb": 2, "february": 2, "febuary": 2, "farvari": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "aprail": 4,
+    "may": 5, "mai": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "julai": 7,
+    "aug": 8, "august": 8, "agast": 8, "augst": 8,
+    "sep": 9, "sept": 9, "september": 9, "septmber": 9, "sitambar": 9,
+    "oct": 10, "october": 10, "aktubar": 10,
+    "nov": 11, "november": 11, "navambar": 11,
+    "dec": 12, "december": 12, "disambar": 12,
 }
+
+_CARDINALS_0_19 = {
+    "zero": 0, "oh": 0, "o": 0,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+}
+_TENS_MAP = {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_ORDINALS_MAP = {
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+    "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+    "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14, "fifteenth": 15,
+    "sixteenth": 16, "seventeenth": 17, "eighteenth": 18, "nineteenth": 19,
+    "twentieth": 20, "thirtieth": 30,
+    "twenty first": 21, "twenty-first": 21, "twenty second": 22, "twenty-second": 22,
+    "twenty third": 23, "twenty-third": 23, "twenty fourth": 24, "twenty-fourth": 24,
+    "twenty fifth": 25, "twenty-fifth": 25, "twenty sixth": 26, "twenty-sixth": 26,
+    "twenty seventh": 27, "twenty-seventh": 27, "twenty eighth": 28, "twenty-eighth": 28,
+    "twenty ninth": 29, "twenty-ninth": 29, "thirty first": 31, "thirty-first": 31,
+}
+
+
+def _valid_past_date(year: int, month: int, day: int, today: str) -> str | None:
+    if year < 1900 or month < 1 or month > 12 or day < 1 or day > 31:
+        return None
+    try:
+        iso = datetime(year, month, day).strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+    return iso if iso < today else None
+
+
+def _expand_year(year_str: str, today_year: int) -> int:
+    y = int(year_str)
+    if len(year_str) == 2:
+        return (2000 + y) if y <= (today_year % 100) else (1900 + y)
+    return y
+
+
+def _normalize_spoken_date_words(text: str) -> str:
+    """Convert spoken English/STT date words (e.g. 'fourteenth august two thousand seven') to digits."""
+    s = text.lower()
+    # Spoken 4-digit years: 'two thousand [and] seven', 'nineteen eighty eight', 'twenty oh seven'
+    two_digit_words = {**_CARDINALS_0_19}
+    for tens_w, tens_v in _TENS_MAP.items():
+        two_digit_words[tens_w] = tens_v
+        for ones_w, ones_v in _CARDINALS_0_19.items():
+            if 1 <= ones_v <= 9:
+                two_digit_words[f"{tens_w} {ones_w}"] = tens_v + ones_v
+                two_digit_words[f"{tens_w}-{ones_w}"] = tens_v + ones_v
+
+    def _repl_2k(m: re.Match[str]) -> str:
+        tail = m.group(1)
+        if not tail:
+            return "2000"
+        val = two_digit_words.get(tail.strip())
+        return str(2000 + val) if val is not None and val < 100 else m.group(0)
+
+    tail_pat = "|".join(sorted(two_digit_words.keys(), key=len, reverse=True))
+    s = re.sub(rf"\btwo\s+thousand(?:\s+and)?(?:\s+({tail_pat}))?\b", _repl_2k, s)
+
+    def _repl_century(prefix: int):
+        def _inner(m: re.Match[str]) -> str:
+            g1 = m.group(1)
+            if g1 == "hundred":
+                return str(prefix * 100)
+            if g1.startswith("oh ") or g1.startswith("o ") or g1.startswith("zero "):
+                digit = _CARDINALS_0_19.get(g1.split()[-1])
+                if digit is not None and 0 <= digit <= 9:
+                    return str(prefix * 100 + digit)
+            val = two_digit_words.get(g1)
+            if val is not None and 0 <= val <= 99:
+                return str(prefix * 100 + val)
+            return m.group(0)
+        return _inner
+
+    century_tail = rf"(?:hundred|(?:oh|o|zero)\s+(?:one|two|three|four|five|six|seven|eight|nine)|{tail_pat})"
+    s = re.sub(rf"\bnineteen\s+({century_tail})\b", _repl_century(19), s)
+    s = re.sub(rf"\btwenty\s+(hundred|(?:oh|o|zero)\s+(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:\s+(?:one|two|three|four|five|six|seven|eight|nine))?)\b", _repl_century(20), s)
+
+    # Ordinals ('fourteenth', 'twenty-second')
+    ord_pat = "|".join(sorted(_ORDINALS_MAP.keys(), key=len, reverse=True))
+    s = re.sub(rf"\b({ord_pat})\b", lambda m: str(_ORDINALS_MAP[m.group(1)]), s)
+
+    # Remaining day/month cardinals ('twenty four' -> 24, 'oh eight' -> 08, 'fourteen' -> 14)
+    s = re.sub(
+        r"\b(?:oh|o|zero)\s+(one|two|three|four|five|six|seven|eight|nine)\b",
+        lambda m: f"0{_CARDINALS_0_19[m.group(1)]}",
+        s,
+    )
+    card_pat = "|".join(sorted(two_digit_words.keys(), key=len, reverse=True))
+    s = re.sub(rf"\b({card_pat})\b", lambda m: str(two_digit_words[m.group(1)]), s)
+    return s
+
+
+def parse_flexible_dob(text: str, today: str, awaiting_dob: bool = False) -> tuple[str | None, str | None]:
+    """Flexibly parse DOB and optional future slot date from text, voice ASR, or Hinglish."""
+    lower = text.lower()
+    has_dob_cue = bool(re.search(r"\b(dob|d\.o\.b|birth|born|birthday|janam|tarikh|date of birth)\b", lower))
+    allow_relaxed = awaiting_dob or has_dob_cue
+
+    # Normalize spoken words only when useful so normal text stays fast
+    norm = _normalize_spoken_date_words(text)
+    today_year = int(today[:4])
+    month_pat = "|".join(sorted(MONTH_MAP.keys(), key=len, reverse=True))
+
+    cand_dob: str | None = None
+    slot_date: str | None = None
+
+    # 1. Year-first (YYYY-MM-DD, YYYY / MM / DD, YYYY.MM.DD, or space-separated when relaxed)
+    sep_y = r"(?:\s*[-/.]\s*|\s+)" if allow_relaxed else r"\s*[-/.]\s*"
+    for m in re.finditer(rf"(?<!\d)((?:19|20)\d{{2}}){sep_y}(\d{{1,2}}){sep_y}(\d{{1,2}})(?!\d)", norm):
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            try:
+                iso = datetime(y, mo, d).strftime("%Y-%m-%d")
+            except ValueError:
+                continue
+            if iso < today and cand_dob is None:
+                cand_dob = iso
+            elif iso >= today and slot_date is None:
+                slot_date = iso
+
+    # 2. Named Month: Day Month Year ("14th of August 2007", "14 aug 07", "14 tarikh august 2007")
+    if cand_dob is None:
+        yr_pat = r"((?:19|20)\d{2}|\d{2})" if allow_relaxed else r"((?:19|20)\d{2})"
+        nat_dmy = re.search(
+            rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?(?:\s+(?:of|tarikh))?[\s,/-]+({month_pat})\b[\s,/-]+{yr_pat}(?!\d)",
+            norm,
+        )
+        if nat_dmy:
+            d = int(nat_dmy.group(1))
+            mo = MONTH_MAP[nat_dmy.group(2)]
+            y = _expand_year(nat_dmy.group(3), today_year)
+            cand_dob = _valid_past_date(y, mo, d, today)
+
+    # 3. Named Month first: Month Day Year ("August 14th, 2007", "May 14 1988")
+    if cand_dob is None:
+        yr_pat = r"((?:19|20)\d{2}|\d{2})" if allow_relaxed else r"((?:19|20)\d{2})"
+        nat_mdy = re.search(
+            rf"\b({month_pat})\b[\s,/-]+(\d{{1,2}})(?:st|nd|rd|th)?[\s,/-]+{yr_pat}(?!\d)",
+            norm,
+        )
+        if nat_mdy:
+            mo = MONTH_MAP[nat_mdy.group(1)]
+            d = int(nat_mdy.group(2))
+            y = _expand_year(nat_mdy.group(3), today_year)
+            cand_dob = _valid_past_date(y, mo, d, today)
+
+    # 4. Numeric DMY or MDY with flexible spacing around '/', '-', '.', or spaces
+    if cand_dob is None:
+        sep_d = r"(?:\s*[-/.]\s*|\s+)" if allow_relaxed else r"\s*[-/.]\s*"
+        yr_pat = r"((?:19|20)\d{2}|\d{2})" if allow_relaxed else r"((?:19|20)\d{2})"
+        for m in re.finditer(rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?{sep_d}(\d{{1,2}}){sep_d}{yr_pat}(?!\d)", norm):
+            a, b = int(m.group(1)), int(m.group(2))
+            y = _expand_year(m.group(3), today_year)
+            # Prefer DD/MM/YYYY (Indian standard), fall back to MM/DD/YYYY if b > 12 and a <= 12
+            cand = _valid_past_date(y, b, a, today)
+            if cand is None and a <= 12 and b > 12:
+                cand = _valid_past_date(y, a, b, today)
+            if cand is not None:
+                cand_dob = cand
+                break
+
+    # 5. Compact 8-digit DOB (e.g. '14082007' or '20070814') when explicitly expecting DOB
+    if cand_dob is None and allow_relaxed:
+        for m in re.finditer(r"(?<!\d)(\d{8})(?!\d)", norm):
+            digits = m.group(1)
+            # Try DDMMYYYY first, then YYYYMMDD
+            cand = _valid_past_date(int(digits[4:8]), int(digits[2:4]), int(digits[0:2]), today)
+            if cand is None and digits[:2] in {"19", "20"}:
+                cand = _valid_past_date(int(digits[0:4]), int(digits[4:6]), int(digits[6:8]), today)
+            if cand is not None:
+                cand_dob = cand
+                break
+
+    return cand_dob, slot_date
 
 
 def detect_language(text: str, current_lang: str = "en") -> str:
@@ -152,34 +341,12 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
     if apt_m:
         entities["appointment_id"] = apt_m.group(1).upper()
 
-    # DOB & future ISO date extraction (iterate all dates so future slot_date never shadows past DOB)
+    # DOB & future ISO date extraction (flexible separators, spoken words, DMY/MDY, compact digits)
     today = today_str(0)
-    cand_dob = None
-    for m in re.finditer(r"\b((?:19|20)\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", text):
-        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        iso = f"{y:04d}-{mo:02d}-{d:02d}"
-        if iso < today and cand_dob is None:
-            cand_dob = iso
-        elif iso >= today and "slot_date" not in entities:
-            entities["slot_date"] = iso
-
-    if cand_dob is None:
-        dmy_dob = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/]((?:19|20)\d{2})\b", text)
-        nat_dob = re.search(
-            r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-            r"jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+((?:19|20)\d{2})\b",
-            lower,
-        )
-        if dmy_dob:
-            d, mo, y = int(dmy_dob.group(1)), int(dmy_dob.group(2)), int(dmy_dob.group(3))
-            cand_dob = f"{y:04d}-{mo:02d}-{d:02d}"
-        elif nat_dob:
-            d = int(nat_dob.group(1))
-            mo = MONTH_MAP[nat_dob.group(2)]
-            y = int(nat_dob.group(3))
-            cand_dob = f"{y:04d}-{mo:02d}-{d:02d}"
-
-    if cand_dob and cand_dob < today:
+    cand_dob, parsed_slot_date = parse_flexible_dob(text, today, awaiting_dob=(awaiting_field == "dob"))
+    if parsed_slot_date and "slot_date" not in entities:
+        entities["slot_date"] = parsed_slot_date
+    if cand_dob:
         entities["dob"] = cand_dob
 
     # Name extraction (avoid mistaking verbs/phrases after "I am" for a person's name)
@@ -741,6 +908,7 @@ class PatientJourneyOrchestrator:
             tool_events.append({"tool": "verify_patient_identity", "result": ver_res})
             if ver_res.get("verified"):
                 verified = True
+                slots.pop("awaiting_field", None)
                 with db_session() as conn:
                     conn.execute("UPDATE journeys SET verified = 1 WHERE journey_id = ?", (journey_id,))
                 log_audit(journey_id, "IDENTITY_VERIFIED", "orchestrator", "INFO", {"patient_id": patient_id})
@@ -748,10 +916,10 @@ class PatientJourneyOrchestrator:
                 slots.pop("dob", None)
                 slots["awaiting_field"] = "dob"
                 reply = (
-                    "Maaf kijiye, yeh date of birth hamare record se match nahi hui. Kripya apni sahi date of birth (DD/MM/YYYY) batayein taaki main aapki details access kar sakoon."
+                    "Maaf kijiye, yeh date of birth hamare record se match nahi hui. Kripya apni sahi date of birth batayein taaki main aapki details access kar sakoon."
                     if hindi
                     else
-                    "That date of birth didn't match our record. Could you please confirm your date of birth (e.g., DD/MM/YYYY) so I can verify your profile?"
+                    "That date of birth didn't match our record. Could you please confirm your date of birth so I can verify your profile?"
                 )
                 return self._finalize_turn(
                     journey_id, active_channel, lang, reply, current_state, safety,
@@ -1054,10 +1222,10 @@ class PatientJourneyOrchestrator:
                     )
                 elif missing[0] == "dob":
                     reply = (
-                        "Ab registration complete karne ke liye apni date of birth (DD/MM/YYYY) batayein."
+                        "Ab registration complete karne ke liye apni date of birth batayein."
                         if hindi
                         else
-                        "Great, and what is your date of birth (DD/MM/YYYY) to complete registration?"
+                        "Great, and what is your date of birth to complete registration?"
                     )
                 else:
                     reply = (
@@ -1094,6 +1262,7 @@ class PatientJourneyOrchestrator:
             p = reg_res["patient"]
             patient_id = p["patient_id"]
             slots["patient_id"] = patient_id
+            slots.pop("awaiting_field", None)
             verified = True
             with db_session() as conn:
                 conn.execute("UPDATE journeys SET patient_id = ?, verified = 1 WHERE journey_id = ?", (patient_id, journey_id))
@@ -1103,10 +1272,10 @@ class PatientJourneyOrchestrator:
             current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Verifying returning patient DOB before booking")
             slots["awaiting_field"] = "dob"
             reply = (
-                f"Namaste {slots.get('full_name', '')} ji, aapka profile mil gaya hai. Booking confirm karne se pehle kripya apni date of birth (DD/MM/YYYY) verify karein."
+                f"Namaste {slots.get('full_name', '')} ji, aapka profile mil gaya hai. Booking confirm karne se pehle kripya apni date of birth verify karein."
                 if hindi
                 else
-                f"Welcome back, {slots.get('full_name', '')}! Before I book under your existing profile, could you please confirm your date of birth (DD/MM/YYYY)?"
+                f"Welcome back, {slots.get('full_name', '')}! Before I book under your existing profile, could you please confirm your date of birth?"
             )
             return self._finalize_turn(
                 journey_id, active_channel, lang, reply, current_state, safety,

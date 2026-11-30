@@ -91,6 +91,74 @@ def test_transient_retry_ambiguous_prep_and_post_visit_followup():
     assert "follow-up" in r3["reply"].lower()
 
 
+def test_voice_config_and_elevenlabs_endpoints(monkeypatch):
+    from backend import main as main_mod
+    from backend.config import settings
+
+    orig_key = settings.elevenlabs_api_key
+    orig_voice = settings.elevenlabs_voice_id
+    monkeypatch.setattr(main_mod, "persist_voice_env", lambda **kwargs: None)
+
+    try:
+        settings.elevenlabs_api_key = None
+        with TestClient(app) as client:
+            cfg = client.get("/api/voice/config")
+            assert cfg.status_code == 200
+            assert cfg.json()["elevenlabs_configured"] is False
+            assert len(cfg.json()["presets"]) >= 4
+
+            # Unconfigured TTS cleanly returns 503 for graceful browser fallback
+            tts_unconf = client.post("/api/voice/tts", json={"text": "Hello"})
+            assert tts_unconf.status_code == 503
+
+            # Mock ElevenLabs upstream TTS and verify audio/mpeg streaming
+            async def fake_tts(**kwargs):
+                return b"ID3-fake-mp3-audio"
+
+            monkeypatch.setattr(main_mod, "synthesize_elevenlabs_tts", fake_tts)
+            upd = client.post("/api/voice/config", json={"api_key": "sk_test_dummy", "voice_id": "21m00Tcm4TlvDq8ikWAM"})
+            assert upd.status_code == 200
+            assert upd.json()["elevenlabs_configured"] is True
+            assert "api_key" not in upd.json()
+
+            tts_ok = client.post("/api/voice/tts", json={"text": "Namaste from ArogyaCare"})
+            assert tts_ok.status_code == 200
+            assert tts_ok.headers["content-type"].startswith("audio/mpeg")
+            assert tts_ok.content == b"ID3-fake-mp3-audio"
+    finally:
+        settings.elevenlabs_api_key = orig_key
+        settings.elevenlabs_voice_id = orig_voice
+
+
+def test_flexible_dob_parsing_and_registration():
+    from backend.orchestrator import extract_entities, orchestrator
+
+    cases = [
+        ("14 / 08/2007", "dob", "2007-08-14"),
+        ("14 08 2007", "dob", "2007-08-14"),
+        ("14.08.2007", None, "2007-08-14"),
+        ("August 14th, 2007", None, "2007-08-14"),
+        ("14th of August 2007", None, "2007-08-14"),
+        ("08/14/2007", None, "2007-08-14"),
+        ("14/08/07", "dob", "2007-08-14"),
+        ("fourteenth august two thousand seven", "dob", "2007-08-14"),
+        ("May fourteen nineteen eighty eight", "dob", "1988-05-14"),
+        ("14082007", "dob", "2007-08-14"),
+    ]
+    for text, awaiting, expected in cases:
+        ent = extract_entities(text, awaiting_field=awaiting)
+        assert ent.get("dob") == expected, f"Failed for {text!r}: got {ent}"
+
+    # Verify end-to-end registration flow accepts '14 / 08/2007'
+    j = orchestrator.create_journey(channel="voice", language="en")
+    orchestrator.process_turn(j["journey_id"], "I want to book an Orthopedics appointment.")
+    orchestrator.process_turn(j["journey_id"], "My name is Aarav Sharma, phone 9812345678.")
+    r = orchestrator.process_turn(j["journey_id"], "14 / 08/2007")
+    assert r["verified"] is True
+    assert r["patient_id"] is not None
+    assert "date of birth" not in r["reply"].lower()
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50

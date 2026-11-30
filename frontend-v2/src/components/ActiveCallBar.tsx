@@ -8,31 +8,44 @@ import {
   Radio,
   PhoneOff,
   AlertTriangle,
-  Volume2,
+  Sliders,
 } from 'lucide-react'
 import type { CoveJourneyData } from '../data/coveJourneys'
+import type { VoiceOption } from '../lib/api'
 
 interface ActiveCallBarProps {
   journey: CoveJourneyData
   onBargeIn: () => void
-  isMicMuted: boolean
-  onToggleMute: () => void
+  isLiveMicActive: boolean
+  onToggleMic: () => void
+  micEnergy?: number
   onEndCall: () => void
   onSelectLanguage: (lang: 'en' | 'hi' | 'auto') => void
   currentLanguage: string
+  voiceOptions?: VoiceOption[]
+  selectedVoiceId?: string
+  onSelectVoice?: (voiceId: string) => void
+  elevenLabsConfigured?: boolean
+  onOpenVoiceSettings?: () => void
 }
 
 export default function ActiveCallBar({
   journey,
   onBargeIn,
-  isMicMuted,
-  onToggleMute,
+  isLiveMicActive,
+  onToggleMic,
+  micEnergy = 0,
   onEndCall,
   onSelectLanguage,
   currentLanguage,
+  voiceOptions = [],
+  selectedVoiceId = '',
+  onSelectVoice,
+  elevenLabsConfigured = false,
+  onOpenVoiceSettings,
 }: ActiveCallBarProps) {
   const isEscalated = journey.activeStageId === 'HUMAN_TRIAGE_ESCALATION' || journey.turnStatus === 'escalated'
-  const isListening = journey.turnStatus === 'listening' && !isMicMuted
+  const isListening = isLiveMicActive || journey.turnStatus === 'listening'
   const isSpeaking = journey.turnStatus === 'speaking'
   const isThinking = journey.turnStatus === 'thinking'
   const isBargeIn = journey.turnStatus === 'barge_in'
@@ -123,7 +136,7 @@ export default function ActiveCallBar({
                 }`}
                 style={{
                   height: isListening
-                    ? `${Math.max(20, Math.sin(i * 0.7) * 80 + 30)}%`
+                    ? `${Math.min(100, Math.max(20, (micEnergy > 0.01 ? micEnergy * 450 : 30) * (0.6 + Math.abs(Math.sin(i * 0.7))))) }%`
                     : isSpeaking
                     ? `${Math.max(15, Math.cos(i * 0.8) * 70 + 35)}%`
                     : '20%',
@@ -157,7 +170,7 @@ export default function ActiveCallBar({
         </div>
 
         {/* Call Operations Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* Barge-In Interrupt Button */}
           <button
             onClick={onBargeIn}
@@ -169,17 +182,50 @@ export default function ActiveCallBar({
             <span className="hidden sm:inline">Barge-In</span>
           </button>
 
-          {/* Mute / Pause Mic */}
+          {/* Live Mic Toggle Button */}
           <button
-            onClick={onToggleMute}
+            onClick={onToggleMic}
             className={`btn-cove-ghost ${
-              isMicMuted ? 'bg-cove-alert-bg text-cove-alert border-cove-alert/40' : ''
+              isLiveMicActive
+                ? 'bg-cove-success/15 text-cove-success border-cove-success/40 font-semibold'
+                : 'bg-cove-plum/5 text-cove-plum border-cove-plum/30'
             }`}
-            title={isMicMuted ? 'Unmute Microphone' : 'Mute Microphone'}
+            title={isLiveMicActive ? 'Stop Microphone' : 'Start Speaking via Microphone'}
           >
-            {isMicMuted ? <MicOff size={13} /> : <Mic size={13} />}
-            <span className="hidden sm:inline">{isMicMuted ? 'Unmute' : 'Mute'}</span>
+            {isLiveMicActive ? <Mic size={13} className="animate-pulse" /> : <MicOff size={13} />}
+            <span className="hidden sm:inline">{isLiveMicActive ? 'Mic On' : 'Speak'}</span>
           </button>
+
+          {/* ElevenLabs Voice Picker */}
+          {voiceOptions.length > 0 && onSelectVoice && (
+            <select
+              value={selectedVoiceId}
+              onChange={(e) => onSelectVoice(e.target.value)}
+              title={elevenLabsConfigured ? 'ElevenLabs AI Voice' : 'ElevenLabs Voice (configure API key to activate)'}
+              className="bg-cove-ivory border border-cove-mauve/30 text-xs text-cove-noir rounded-xl px-2.5 py-1.5 max-w-[165px] focus:outline-none focus:border-cove-plum"
+            >
+              {voiceOptions.map((v) => (
+                <option key={v.voice_id} value={v.voice_id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {onOpenVoiceSettings && (
+            <button
+              onClick={onOpenVoiceSettings}
+              className={`btn-cove-ghost !px-2.5 !py-1.5 text-xs ${
+                elevenLabsConfigured
+                  ? 'border-cove-success/40 text-cove-success bg-cove-success/5'
+                  : 'border-cove-sand text-cove-plum bg-cove-sand/20'
+              }`}
+              title="Configure ElevenLabs API Key & Voice"
+            >
+              <Sliders size={12} />
+              <span className="hidden lg:inline">{elevenLabsConfigured ? 'ElevenLabs' : 'Set Voice Key'}</span>
+            </button>
+          )}
 
           {/* Language Selector Dropdown */}
           <select

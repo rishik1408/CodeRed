@@ -8,9 +8,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -21,6 +21,15 @@ from backend.orchestrator import orchestrator
 from backend.privacy import mask_dict_values, mask_patient_record
 from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
 from backend.tools import fault_injector, log_audit, send_patient_notification
+from backend.voice import (
+    PRESET_VOICES,
+    VoiceNotConfiguredError,
+    VoiceUpstreamError,
+    fetch_elevenlabs_voices,
+    persist_voice_env,
+    synthesize_elevenlabs_tts,
+    transcribe_elevenlabs_stt,
+)
 from backend.ws_hub import ws_hub
 
 
@@ -76,6 +85,19 @@ class FaultInjectionReq(BaseModel):
 class OutreachReq(BaseModel):
     patient_id: str = "PAT-1003"
     reason: str = "no_show_recovery"  # no_show_recovery | prep_reminder
+
+
+class VoiceConfigReq(BaseModel):
+    api_key: str | None = None
+    voice_id: str | None = None
+    model_id: str | None = None
+
+
+class VoiceTtsReq(BaseModel):
+    text: str
+    voice_id: str | None = None
+    model_id: str | None = None
+    language: str | None = None
 
 
 def _split_tts_chunks(text: str) -> list[str]:
@@ -482,6 +504,84 @@ def get_latest_evals() -> dict[str, Any]:
         return {"available": False}
     with EVALS_RESULTS_PATH.open("r", encoding="utf-8") as f:
         return {"available": True, "results": json.load(f)}
+
+
+@app.get("/api/voice/config")
+def get_voice_config() -> dict[str, Any]:
+    configured = bool((settings.elevenlabs_api_key or "").strip())
+    return {
+        "provider": "elevenlabs" if configured else "browser",
+        "elevenlabs_configured": configured,
+        "voice_id": settings.elevenlabs_voice_id,
+        "model_id": settings.elevenlabs_model_id,
+        "stt_model_id": settings.elevenlabs_stt_model_id,
+        "presets": PRESET_VOICES,
+    }
+
+
+@app.post("/api/voice/config")
+def update_voice_config(req: VoiceConfigReq) -> dict[str, Any]:
+    if req.api_key is not None:
+        settings.elevenlabs_api_key = req.api_key.strip() or None
+    if req.voice_id is not None and req.voice_id.strip():
+        settings.elevenlabs_voice_id = req.voice_id.strip()
+    if req.model_id is not None and req.model_id.strip():
+        settings.elevenlabs_model_id = req.model_id.strip()
+
+    persist_voice_env(
+        api_key=req.api_key,
+        voice_id=req.voice_id,
+        model_id=req.model_id,
+    )
+    return get_voice_config()
+
+
+@app.get("/api/voice/voices")
+async def list_voices() -> dict[str, Any]:
+    voices = await fetch_elevenlabs_voices()
+    return {
+        "elevenlabs_configured": bool((settings.elevenlabs_api_key or "").strip()),
+        "active_voice_id": settings.elevenlabs_voice_id,
+        "voices": voices,
+    }
+
+
+@app.post("/api/voice/tts")
+async def voice_tts(req: VoiceTtsReq) -> Response:
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="Text must not be empty")
+    try:
+        audio_bytes = await synthesize_elevenlabs_tts(
+            text=req.text,
+            voice_id=req.voice_id,
+            model_id=req.model_id,
+        )
+    except VoiceNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except VoiceUpstreamError as exc:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs TTS error ({exc.status_code}): {exc.detail}")
+    return Response(content=audio_bytes, media_type="audio/mpeg")
+
+
+@app.post("/api/voice/stt")
+async def voice_stt(
+    audio: UploadFile = File(...),
+    language: str | None = Form(None),
+) -> dict[str, Any]:
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Audio file is empty")
+    try:
+        return await transcribe_elevenlabs_stt(
+            audio_bytes=audio_bytes,
+            filename=audio.filename or "recording.webm",
+            content_type=audio.content_type or "audio/webm",
+            language=language,
+        )
+    except VoiceNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except VoiceUpstreamError as exc:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs STT error ({exc.status_code}): {exc.detail}")
 
 
 @app.websocket("/ws/supervisor")

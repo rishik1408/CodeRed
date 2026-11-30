@@ -167,3 +167,70 @@ export interface TurnResponse {
   tool_calls?: { tool_name?: string; tool?: string; result?: unknown; latency_ms?: number; status?: string }[]
   latency?: { total_ms?: number; orchestration_ms?: number; budget_ms?: number }
 }
+
+export interface VoiceOption {
+  voice_id: string
+  name: string
+  accent?: string
+  description?: string
+  category?: string
+}
+
+export interface VoiceConfig {
+  provider: 'elevenlabs' | 'browser'
+  elevenlabs_configured: boolean
+  voice_id: string
+  model_id: string
+  stt_model_id?: string
+  presets: VoiceOption[]
+}
+
+export async function fetchElevenLabsTts(
+  text: string,
+  voiceId?: string,
+  language?: string,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const r = await fetch(BASE + '/api/voice/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, voice_id: voiceId, language }),
+    signal,
+  })
+  if (!r.ok) {
+    let err = `${r.status} ${r.statusText}`
+    try {
+      const errJson = await r.json()
+      if (errJson?.detail) err = String(errJson.detail)
+    } catch {}
+    const error = new Error(err) as Error & { status?: number }
+    error.status = r.status
+    throw error
+  }
+  return r.blob()
+}
+
+export async function transcribeWithBackendStt(
+  audioBlob: Blob,
+  language?: string
+): Promise<{ text: string; language_code?: string; provider: string }> {
+  const form = new FormData()
+  const ext = audioBlob.type.includes('mp4') ? 'm4a' : audioBlob.type.includes('ogg') ? 'ogg' : 'webm'
+  form.append('audio', audioBlob, `speech.${ext}`)
+  if (language && language !== 'auto') {
+    form.append('language', language)
+  }
+  const r = await fetch(BASE + '/api/voice/stt', {
+    method: 'POST',
+    body: form,
+  })
+  if (!r.ok) {
+    let err = `${r.status} ${r.statusText}`
+    try {
+      const errJson = await r.json()
+      if (errJson?.detail) err = String(errJson.detail)
+    } catch {}
+    throw new Error(err)
+  }
+  return r.json()
+}
