@@ -14,6 +14,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import CoveLogo from '../components/CoveLogo'
+import ShapeGrid from '../components/ShapeGrid'
 import { DsButton, DsCard, DsInput, DsTag } from '../components/ds'
 import { useAuth } from '../context/AuthContext'
 import { AuthUser } from '../lib/api'
@@ -102,36 +103,56 @@ export const LandingPage: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-cove-ivory text-cove-noir">
-      {/* Floating Rounded Navigation Bar (Figma Navigation Bars 70:7776) */}
-      <div className="sticky top-4 z-40 px-4 sm:px-8 pt-4">
-        <nav className="max-w-[1320px] mx-auto bg-white/95 backdrop-blur-md border border-cove-mauve/20 rounded-full px-6 py-3 shadow-[0px_8px_36px_-8px_rgba(76,50,75,0.14)] flex items-center justify-between gap-4">
-          <CoveLogo theme="light" size="sm" showTagline={false} />
+      {/* Interactive ShapeGrid Authentication & Hero Backdrop */}
+      <div className="relative overflow-hidden">
+        <div className="absolute inset-0 pointer-events-none z-0">
+          <ShapeGrid
+            shape="hexagon"
+            direction="diagonal"
+            lineColor="rgba(138, 108, 134, 0.22)"
+            hoverColor="#4C324B"
+            hoverFillColor="#E6C8B2"
+            fillOpacity={0.25}
+            cellSize={44}
+            lineWidth={1}
+            speed={0.45}
+            glow={0.35}
+            twinkle={0.12}
+            fade={0.95}
+            clickCascade={true}
+          />
+        </div>
 
-          <div className="hidden md:flex items-center gap-8 text-[14px] font-medium text-cove-noir/80">
-            <a href="#platform" className="hover:text-cove-plum transition-colors">
-              Operations Console
-            </a>
-            <a href="#journeys" className="hover:text-cove-plum transition-colors">
-              Patient Journeys
-            </a>
-            <a href="#safety" className="hover:text-cove-plum transition-colors">
-              Clinical Safety Gate
-            </a>
-          </div>
+        {/* Floating Rounded Navigation Bar (Figma Navigation Bars 70:7776) */}
+        <div className="sticky top-4 z-40 px-4 sm:px-8 pt-4">
+          <nav className="max-w-[1320px] mx-auto bg-white/95 backdrop-blur-md border border-cove-mauve/20 rounded-full px-6 py-3 shadow-[0px_8px_36px_-8px_rgba(76,50,75,0.14)] flex items-center justify-between gap-4">
+            <CoveLogo theme="light" size="sm" showTagline={false} />
 
-          <div className="flex items-center gap-2.5">
-            <DsTag variant="success" dot className="hidden sm:inline-flex">
-              System Online
-            </DsTag>
-            <DsButton shape="rounded" size="md" onClick={scrollToLogin} rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
-              Staff Sign In
-            </DsButton>
-          </div>
-        </nav>
-      </div>
+            <div className="hidden md:flex items-center gap-8 text-[14px] font-medium text-cove-noir/80">
+              <a href="#platform" className="hover:text-cove-plum transition-colors">
+                Operations Console
+              </a>
+              <a href="#journeys" className="hover:text-cove-plum transition-colors">
+                Patient Journeys
+              </a>
+              <a href="#safety" className="hover:text-cove-plum transition-colors">
+                Clinical Safety Gate
+              </a>
+            </div>
 
-      {/* Hero Section (Figma Hero 301:8692 + Cove Brand Treatment) */}
-      <section className="max-w-[1320px] w-full mx-auto px-4 sm:px-8 pt-10 pb-14 lg:pt-14 lg:pb-20">
+            <div className="flex items-center gap-2.5">
+              <DsTag variant="success" dot className="hidden sm:inline-flex">
+                System Online
+              </DsTag>
+              <DsButton shape="rounded" size="md" onClick={scrollToLogin} rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+                Staff Sign In
+              </DsButton>
+            </div>
+          </nav>
+        </div>
+
+        {/* Hero Section (Figma Hero 301:8692 + Cove Brand Treatment) */}
+        <section className="relative z-10 max-w-[1320px] w-full mx-auto px-4 sm:px-8 pt-10 pb-14 lg:pt-14 lg:pb-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           {/* Left Column: Editorial Hero */}
           <div className="lg:col-span-7 space-y-7">
@@ -288,6 +309,7 @@ export const LandingPage: React.FC = () => {
           </div>
         </div>
       </section>
+      </div>
 
       {/* Platform & Journeys Showcase */}
       <section id="platform" className="bg-cove-noir text-cove-ivory py-16 px-4 sm:px-8 border-t border-cove-plum/40">
