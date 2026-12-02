@@ -7,7 +7,7 @@ from typing import Any, AsyncIterator
 
 import httpx
 
-from backend.config import BASE_DIR, settings
+from backend.config import settings, update_env_vars
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io/v1"
 
@@ -200,36 +200,11 @@ def persist_voice_env(
     model_id: str | None = None,
 ) -> None:
     """Persist ElevenLabs voice settings into local .env (gitignored)."""
-    env_path = BASE_DIR / ".env"
-    lines: list[str] = []
-    if env_path.exists():
-        lines = env_path.read_text(encoding="utf-8").splitlines()
-
     updates: dict[str, str] = {}
     if api_key is not None:
-        updates["ELEVENLABS_API_KEY"] = api_key.strip()
+        updates["ELEVENLABS_API_KEY"] = api_key
     if voice_id is not None:
-        updates["ELEVENLABS_VOICE_ID"] = voice_id.strip()
+        updates["ELEVENLABS_VOICE_ID"] = voice_id
     if model_id is not None:
-        updates["ELEVENLABS_MODEL_ID"] = model_id.strip()
-
-    seen_keys: set[str] = set()
-    new_lines: list[str] = []
-    for line in lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in line:
-            new_lines.append(line)
-            continue
-        k, _ = line.split("=", 1)
-        key_name = k.strip()
-        if key_name in updates:
-            new_lines.append(f"{key_name}={updates[key_name]}")
-            seen_keys.add(key_name)
-        else:
-            new_lines.append(line)
-
-    for k, v in updates.items():
-        if k not in seen_keys:
-            new_lines.append(f"{k}={v}")
-
-    env_path.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")
+        updates["ELEVENLABS_MODEL_ID"] = model_id
+    update_env_vars(updates)

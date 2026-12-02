@@ -24,7 +24,8 @@ import {
   Send,
   Building2,
 } from 'lucide-react'
-import { api, wsUrl, type Escalation, type Journey, type AuditLog, type HospitalOverview } from '../lib/api'
+import { api, wsUrl, isStaticPagesHost, type Escalation, type Journey, type AuditLog, type HospitalOverview } from '../lib/api'
+import { STATIC_SUPERVISOR_SNAPSHOT } from '../lib/localDemoEngine'
 import { useWebSocket } from '../hooks/useWebSocket'
 
 interface SupervisorAnalyticsViewProps {
@@ -124,6 +125,13 @@ export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorA
   const [staffNotes, setStaffNotes] = useState('')
 
   const loadAllData = useCallback(async () => {
+    if (isStaticPagesHost()) {
+      setJourneys(STATIC_SUPERVISOR_SNAPSHOT.journeys)
+      setEscalations(STATIC_SUPERVISOR_SNAPSHOT.escalations)
+      setAnalytics(STATIC_SUPERVISOR_SNAPSHOT.analytics)
+      setAuditLogs(STATIC_SUPERVISOR_SNAPSHOT.audit_logs)
+      return
+    }
     try {
       const [jData, eData, aData, hData, logData] = await Promise.all([
         api<{ journeys: Journey[] }>('/api/journeys?limit=25').catch(() => ({ journeys: [] })),
@@ -133,14 +141,21 @@ export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorA
         api<{ audit_logs: AuditLog[] }>('/api/audit-logs?limit=30').catch(() => ({ audit_logs: [] })),
       ])
 
-      if (jData?.journeys) setJourneys(jData.journeys)
-      if (eData?.escalations) setEscalations(eData.escalations)
+      if (jData?.journeys?.length) setJourneys(jData.journeys)
+      else setJourneys(STATIC_SUPERVISOR_SNAPSHOT.journeys)
+
+      if (eData?.escalations?.length) setEscalations(eData.escalations)
+      else setEscalations(STATIC_SUPERVISOR_SNAPSHOT.escalations)
+
       if (aData) setAnalytics(aData)
+      else setAnalytics(STATIC_SUPERVISOR_SNAPSHOT.analytics)
+
       if (hData) {
         setHospital(hData)
         if (hData.failing_tools) setFailingTools(hData.failing_tools)
       }
-      if (logData?.audit_logs) setAuditLogs(logData.audit_logs)
+      if (logData?.audit_logs?.length) setAuditLogs(logData.audit_logs)
+      else setAuditLogs(STATIC_SUPERVISOR_SNAPSHOT.audit_logs)
     } catch {}
   }, [])
 

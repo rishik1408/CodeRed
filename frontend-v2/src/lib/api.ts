@@ -1,9 +1,34 @@
-// API + WebSocket helpers — fully aligned with FastAPI backend endpoints
+// API + WebSocket helpers — aligned with FastAPI backend, with static GitHub Pages detection
 
-const BASE = ''
+export function getApiBase(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const qBackend = params.get('backend')
+    if (qBackend) {
+      const clean = qBackend.trim().replace(/\/+$/, '')
+      window.localStorage.setItem('arogya_backend_url', clean)
+      return clean
+    }
+    const stored = window.localStorage.getItem('arogya_backend_url')
+    if (stored) return stored.trim().replace(/\/+$/, '')
+  } catch {}
+  return ''
+}
+
+export function isStaticPagesHost(): boolean {
+  if (typeof window === 'undefined') return false
+  if (getApiBase()) return false
+  const h = window.location.hostname.toLowerCase()
+  return h.endsWith('.github.io') || window.location.protocol === 'file:'
+}
 
 export async function api<T = unknown>(path: string, opts: RequestInit = {}): Promise<T> {
-  const r = await fetch(BASE + path, {
+  const base = getApiBase()
+  if (isStaticPagesHost()) {
+    throw new Error('Static GitHub Pages demo mode (no backend configured)')
+  }
+  const r = await fetch(base + path, {
     headers: { 'Content-Type': 'application/json', ...((opts.headers as Record<string, string>) ?? {}) },
     ...opts,
   })
@@ -19,6 +44,12 @@ export async function api<T = unknown>(path: string, opts: RequestInit = {}): Pr
 }
 
 export function wsUrl(path: string) {
+  const base = getApiBase()
+  if (base) {
+    const u = new URL(base)
+    const proto = u.protocol === 'https:' ? 'wss' : 'ws'
+    return `${proto}://${u.host}${path}`
+  }
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   return `${proto}://${location.host}${path}`
 }
@@ -191,7 +222,7 @@ export async function fetchElevenLabsTts(
   language?: string,
   signal?: AbortSignal
 ): Promise<Blob> {
-  const r = await fetch(BASE + '/api/voice/tts', {
+  const r = await fetch(getApiBase() + '/api/voice/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice_id: voiceId, language }),
@@ -220,7 +251,7 @@ export async function transcribeWithBackendStt(
   if (language && language !== 'auto') {
     form.append('language', language)
   }
-  const r = await fetch(BASE + '/api/voice/stt', {
+  const r = await fetch(getApiBase() + '/api/voice/stt', {
     method: 'POST',
     body: form,
   })

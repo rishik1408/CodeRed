@@ -41,3 +41,30 @@ class Settings(BaseModel):
 
 
 settings = Settings()
+
+
+def update_env_vars(updates: dict[str, str]) -> None:
+    """Persist specific non-None configuration keys into local .env (gitignored)."""
+    clean = {k: v.strip() for k, v in updates.items() if v is not None}
+    if not clean:
+        return
+    env_path = BASE_DIR / ".env"
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    seen: set[str] = set()
+    new_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in line:
+            new_lines.append(line)
+            continue
+        k, _ = line.split("=", 1)
+        key_name = k.strip()
+        if key_name in clean:
+            new_lines.append(f"{key_name}={clean[key_name]}")
+            seen.add(key_name)
+        else:
+            new_lines.append(line)
+    for k, v in clean.items():
+        if k not in seen:
+            new_lines.append(f"{k}={v}")
+    env_path.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")

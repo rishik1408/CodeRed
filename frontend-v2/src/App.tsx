@@ -20,11 +20,17 @@ import {
   wsUrl,
   fetchElevenLabsTts,
   transcribeWithBackendStt,
+  isStaticPagesHost,
   type TurnResponse,
   type DemoScenario,
   type VoiceConfig,
   type VoiceOption,
 } from './lib/api'
+import {
+  FALLBACK_DEMO_SCENARIOS,
+  FALLBACK_VOICE_PRESETS,
+  processLocalDemoTurn,
+} from './lib/localDemoEngine'
 import { useVoice } from './hooks/useVoice'
 import { useWebSocket } from './hooks/useWebSocket'
 
@@ -41,7 +47,7 @@ export default function App() {
   const [ttsEnabled, setTtsEnabled] = useState(true)
 
   // ElevenLabs Voice State
-  const [voiceOptions, setVoiceOptions] = useState<VoiceOption[]>([])
+  const [voiceOptions, setVoiceOptions] = useState<VoiceOption[]>(FALLBACK_VOICE_PRESETS)
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>('EXAVITQu4vr4xnSDxMaL')
   const [elevenLabsConfigured, setElevenLabsConfigured] = useState(false)
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false)
@@ -61,7 +67,7 @@ export default function App() {
   ])
 
   // Flagship Demo Scenarios
-  const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>([])
+  const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>(FALLBACK_DEMO_SCENARIOS)
   const [runningScenarioId, setRunningScenarioId] = useState<string | null>(null)
 
   // Active WebSocket & Audio playback refs
@@ -107,7 +113,7 @@ export default function App() {
       .catch(() => {})
   }, [])
 
-  // Load demo scenarios & voice config from backend
+  // Load demo scenarios & voice config from backend (or keep static GitHub Pages fallbacks)
   useEffect(() => {
     api<{ scenarios: DemoScenario[] }>('/api/demo/scenarios')
       .then((data) => {
@@ -236,6 +242,7 @@ export default function App() {
   // Connect WebSocket to active voice journey
   const connectVoiceWs = useCallback(
     (journeyId: string) => {
+      if (isStaticPagesHost()) return
       if (voiceWsRef.current) {
         try {
           voiceWsRef.current.close()
@@ -368,7 +375,37 @@ export default function App() {
       connectVoiceWs(res.journey_id)
       return res.journey_id
     } catch {
-      return null
+      const localId = `JRN-LOCAL-${Date.now().toString(36).toUpperCase()}`
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      setJourneyData((prev) => ({
+        ...prev,
+        id: localId,
+        journeyTag: 'Interactive Demo Session',
+        title: 'Interactive Voice Session (Standalone Mode)',
+        subtitle: `Client-side journey simulation ${localId}.`,
+        activeStageId: 'INTENT_CLASSIFICATION',
+        turnStatus: 'listening',
+        dialogue: [
+          {
+            id: `sys-${Date.now()}`,
+            speaker: 'system',
+            speakerName: 'Cove Orchestrator',
+            text: `Voice session ${localId} started. Speak using your mic or type below.`,
+            timestamp: now,
+          },
+        ],
+        escalation: {
+          isActive: false,
+          urgency: 'STANDARD',
+          triggerPhrase: 'None',
+          triggerCategory: 'Operational Intake',
+          detectionLatencyMs: 0,
+          suggestedAction: 'Active demo session.',
+          assignedTo: 'Automated Operations Desk',
+          triageNotes: 'Standalone interactive session.',
+        },
+      }))
+      return localId
     }
   }
 
@@ -592,25 +629,8 @@ export default function App() {
       })
       handleProcessBackendTurnResponse(res)
     } catch {
-      // Offline fallback simulation
-      setTimeout(() => {
-        setJourneyData((prev) => ({
-          ...prev,
-          turnStatus: 'speaking',
-          measuredLatencyMs: 310,
-          dialogue: [
-            ...prev.dialogue,
-            {
-              id: `ai-${Date.now()}`,
-              speaker: 'cove',
-              speakerName: 'Cove Voice',
-              text: `I have noted that for you, ${prev.callerName}. Your schedule and hospital intake record have been updated successfully.`,
-              timestamp: now,
-              toolCall: 'book_appointment_slot',
-            },
-          ],
-        }))
-      }, 500)
+      const localRes = processLocalDemoTurn(activeId, text, channel, currentLanguage)
+      handleProcessBackendTurnResponse(localRes)
     }
   }
 
