@@ -3,12 +3,10 @@ import {
   Mic,
   MicOff,
   Zap,
-  Clock,
-  Globe,
   Radio,
-  PhoneOff,
+  RotateCcw,
   AlertTriangle,
-  Sliders,
+  Settings,
 } from 'lucide-react'
 import type { CoveJourneyData } from '../data/coveJourneys'
 import type { VoiceOption } from '../lib/api'
@@ -38,10 +36,6 @@ export default function ActiveCallBar({
   onEndCall,
   onSelectLanguage,
   currentLanguage,
-  voiceOptions = [],
-  selectedVoiceId = '',
-  onSelectVoice,
-  elevenLabsConfigured = false,
   onOpenVoiceSettings,
 }: ActiveCallBarProps) {
   const isEscalated = journey.activeStageId === 'HUMAN_TRIAGE_ESCALATION' || journey.turnStatus === 'escalated'
@@ -51,78 +45,73 @@ export default function ActiveCallBar({
   const isBargeIn = journey.turnStatus === 'barge_in'
 
   return (
-    <div className="w-full bg-white border-y border-cove-mauve/25 shadow-sm px-4 sm:px-6 py-3.5 transition-colors">
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        {/* Caller Identity & Call Channel */}
-        <div className="flex items-center gap-3">
+    <div className="px-5 sm:px-8 pt-3 flex-shrink-0">
+      <div className="max-w-[1680px] mx-auto bg-white/90 backdrop-blur-md border border-cove-mauve/20 rounded-2xl shadow-[0px_4px_20px_-4px_rgba(27,11,30,0.06)] px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Caller Identity */}
+        <div className="flex items-center gap-3.5 min-w-0">
           <div
-            className={`w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-semibold transition-all ${
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0 transition-all ${
               isEscalated
                 ? 'bg-cove-alert text-white shadow-alert-glow animate-pulse'
-                : 'bg-cove-plum text-cove-sand'
+                : 'bg-cove-plum/10 text-cove-plum'
             }`}
           >
             {isEscalated ? <AlertTriangle size={18} /> : <Radio size={18} />}
           </div>
 
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-serif font-semibold text-cove-noir text-sm">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <span className="font-serif font-semibold text-cove-noir text-base truncate">
                 {journey.callerName}
               </span>
-              <span className="text-[11px] font-mono text-cove-mauve">
+              <span className="text-xs font-mono text-cove-mauve">
                 {journey.callerNumberMasked}
               </span>
               {isEscalated && (
-                <span className="badge-cove-urgent flex items-center gap-1 font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-cove-alert animate-ping" />
-                  SAFETY GATE HALT
+                <span className="badge-cove-urgent text-[11px] font-semibold">
+                  Safety Triage
                 </span>
               )}
             </div>
-
-            <p className="text-[11px] text-cove-plum/70 font-sans">
-              Channel: <span className="font-medium text-cove-noir">{journey.activeChannel}</span> &bull; UHID:{' '}
-              <span className="font-mono text-cove-mauve font-medium">{journey.patient.uhid}</span>
+            <p className="text-xs text-cove-mauve truncate">
+              {journey.activeChannel} &bull; {journey.patient.uhid}
             </p>
           </div>
         </div>
 
-        {/* Live Audio Waveform & Turn State HUD */}
-        <div className="flex items-center gap-4 bg-cove-ivory/80 border border-cove-mauve/20 px-4 py-2 rounded-2xl">
-          {/* Turn status pill */}
+        {/* Center: Clean Voice HUD Pill */}
+        <div className="flex items-center gap-4 bg-cove-ivory/90 border border-cove-mauve/20 px-4 py-2 rounded-full">
           <div className="flex items-center gap-2">
             <span
-              className={`w-2 h-2 rounded-full ${
+              className={`w-2.5 h-2.5 rounded-full ${
                 isEscalated
                   ? 'bg-cove-alert animate-ping'
                   : isListening
                   ? 'bg-cove-success animate-pulse'
                   : isSpeaking
-                  ? 'bg-cove-sand animate-pulse'
-                  : isThinking
                   ? 'bg-cove-plum animate-pulse'
+                  : isThinking
+                  ? 'bg-cove-warning animate-pulse'
                   : 'bg-cove-mauve'
               }`}
             />
             <span className="text-xs font-mono font-medium uppercase text-cove-noir">
               {isEscalated
-                ? 'Clinical Transfer'
+                ? 'Triage'
                 : isListening
                 ? 'Listening'
                 : isSpeaking
-                ? 'AI Speaking'
+                ? 'Speaking'
                 : isThinking
-                ? 'Orchestrating'
+                ? 'Thinking'
                 : isBargeIn
                 ? 'Interrupted'
-                : 'Connected'}
+                : 'Ready'}
             </span>
           </div>
 
-          {/* Audio Waveform Bars */}
-          <div className="flex items-end gap-1 h-6 w-24">
-            {Array.from({ length: 12 }).map((_, i) => (
+          <div className="flex items-end gap-1 h-5 w-24">
+            {Array.from({ length: 10 }).map((_, i) => (
               <div
                 key={i}
                 className={`w-1 rounded-full transition-all duration-150 ${
@@ -136,10 +125,10 @@ export default function ActiveCallBar({
                 }`}
                 style={{
                   height: isListening
-                    ? `${Math.min(100, Math.max(20, (micEnergy > 0.01 ? micEnergy * 450 : 30) * (0.6 + Math.abs(Math.sin(i * 0.7))))) }%`
+                    ? `${Math.min(100, Math.max(22, (micEnergy > 0.01 ? micEnergy * 450 : 30) * (0.6 + Math.abs(Math.sin(i * 0.7))))) }%`
                     : isSpeaking
-                    ? `${Math.max(15, Math.cos(i * 0.8) * 70 + 35)}%`
-                    : '20%',
+                    ? `${Math.max(20, Math.cos(i * 0.8) * 65 + 35)}%`
+                    : '24%',
                   animation:
                     isListening || isSpeaking
                       ? `coveWave ${0.5 + i * 0.05}s ease-in-out infinite alternate`
@@ -149,103 +138,68 @@ export default function ActiveCallBar({
             ))}
           </div>
 
-          {/* Latency Readout */}
-          <div className="hidden sm:flex items-center gap-2 pl-3 border-l border-cove-mauve/30 text-xs font-mono">
-            <Clock size={12} className="text-cove-mauve" />
-            <span
-              className={`font-semibold ${
-                journey.measuredLatencyMs <= 800 ? 'text-cove-success' : 'text-cove-alert'
-              }`}
-            >
-              {journey.measuredLatencyMs}ms
-            </span>
-            <span className="text-[10px] text-cove-mauve">/ &lt;800ms</span>
-          </div>
-
-          {/* Language Badge */}
-          <div className="hidden md:flex items-center gap-1.5 pl-3 border-l border-cove-mauve/30 text-xs font-sans text-cove-noir font-medium">
-            <Globe size={12} className="text-cove-mauve" />
-            <span>{journey.language}</span>
-          </div>
+          <span
+            className={`hidden sm:inline text-xs font-mono font-medium pl-3 border-l border-cove-mauve/25 ${
+              journey.measuredLatencyMs <= 800 ? 'text-cove-success' : 'text-cove-alert'
+            }`}
+          >
+            {journey.measuredLatencyMs}ms
+          </span>
         </div>
 
-        {/* Call Operations Controls */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Barge-In Interrupt Button */}
-          <button
-            onClick={onBargeIn}
-            disabled={isEscalated}
-            className="btn-cove-ghost hover:border-cove-alert/40 text-cove-noir disabled:opacity-40"
-            title="Interrupt AI speaking immediately (energy-based or manual VAD barge-in)"
-          >
-            <Zap size={13} className="text-cove-alert" />
-            <span className="hidden sm:inline">Barge-In</span>
-          </button>
-
-          {/* Live Mic Toggle Button */}
+        {/* Right: Essential Controls Only */}
+        <div className="flex items-center gap-2.5">
           <button
             onClick={onToggleMic}
-            className={`btn-cove-ghost ${
+            className={`px-4 py-2 rounded-full text-[13px] font-medium inline-flex items-center gap-2 transition-all border ${
               isLiveMicActive
-                ? 'bg-cove-success/15 text-cove-success border-cove-success/40 font-semibold'
-                : 'bg-cove-plum/5 text-cove-plum border-cove-plum/30'
+                ? 'bg-cove-alert text-white border-cove-alert shadow-sm'
+                : 'bg-cove-noir text-cove-ivory border-cove-noir hover:bg-cove-plum'
             }`}
-            title={isLiveMicActive ? 'Stop Microphone' : 'Start Speaking via Microphone'}
           >
-            {isLiveMicActive ? <Mic size={13} className="animate-pulse" /> : <MicOff size={13} />}
-            <span className="hidden sm:inline">{isLiveMicActive ? 'Mic On' : 'Speak'}</span>
+            {isLiveMicActive ? <Mic size={15} className="animate-pulse" /> : <MicOff size={15} />}
+            <span>{isLiveMicActive ? 'Mic Live' : 'Speak'}</span>
           </button>
 
-          {/* ElevenLabs Voice Picker */}
-          {voiceOptions.length > 0 && onSelectVoice && (
-            <select
-              value={selectedVoiceId}
-              onChange={(e) => onSelectVoice(e.target.value)}
-              title={elevenLabsConfigured ? 'ElevenLabs AI Voice' : 'ElevenLabs Voice (configure API key to activate)'}
-              className="bg-cove-ivory border border-cove-mauve/30 text-xs text-cove-noir rounded-xl px-2.5 py-1.5 max-w-[165px] focus:outline-none focus:border-cove-plum"
+          {isSpeaking && !isEscalated && (
+            <button
+              onClick={onBargeIn}
+              className="px-3.5 py-2 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 bg-cove-alert/10 text-cove-alert border border-cove-alert/30 hover:bg-cove-alert/20 transition-all"
+              title="Interrupt AI response"
             >
-              {voiceOptions.map((v) => (
-                <option key={v.voice_id} value={v.voice_id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
+              <Zap size={14} />
+              <span>Interrupt</span>
+            </button>
           )}
+
+          <select
+            value={currentLanguage}
+            onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'auto')}
+            aria-label="Conversation Language"
+            className="bg-cove-ivory/90 border border-cove-mauve/25 text-[13px] text-cove-noir rounded-full px-3.5 py-2 focus:outline-none focus:border-cove-plum"
+          >
+            <option value="en">English</option>
+            <option value="hi">Hindi / Hinglish</option>
+            <option value="auto">Auto</option>
+          </select>
 
           {onOpenVoiceSettings && (
             <button
               onClick={onOpenVoiceSettings}
-              className={`btn-cove-ghost !px-2.5 !py-1.5 text-xs ${
-                elevenLabsConfigured
-                  ? 'border-cove-success/40 text-cove-success bg-cove-success/5'
-                  : 'border-cove-sand text-cove-plum bg-cove-sand/20'
-              }`}
-              title="Configure ElevenLabs API Key & Voice"
+              className="p-2.5 rounded-full bg-cove-ivory/90 hover:bg-cove-sand/40 text-cove-noir/70 hover:text-cove-noir border border-cove-mauve/25 transition-colors"
+              title="Voice & Audio Settings"
             >
-              <Sliders size={12} />
-              <span className="hidden lg:inline">{elevenLabsConfigured ? 'ElevenLabs' : 'Set Voice Key'}</span>
+              <Settings size={15} />
             </button>
           )}
 
-          {/* Language Selector Dropdown */}
-          <select
-            value={currentLanguage}
-            onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'auto')}
-            className="bg-cove-ivory border border-cove-mauve/30 text-xs text-cove-noir rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-cove-plum"
-          >
-            <option value="en">English (en-IN)</option>
-            <option value="hi">Hindi (hi-IN)</option>
-            <option value="auto">Auto-Detect</option>
-          </select>
-
-          {/* End Call Button */}
           <button
             onClick={onEndCall}
-            className="btn-cove-danger !py-1.5 !px-3"
-            title="End active call and archive journey"
+            className="px-3.5 py-2 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 bg-white hover:bg-cove-ivory text-cove-noir/80 border border-cove-mauve/25 transition-colors"
+            title="Start a fresh call session"
           >
-            <PhoneOff size={13} />
-            <span className="hidden sm:inline">End</span>
+            <RotateCcw size={14} />
+            <span className="hidden sm:inline">New Call</span>
           </button>
         </div>
       </div>

@@ -189,6 +189,8 @@ CREATE TABLE IF NOT EXISTS users (
     full_name TEXT NOT NULL,
     role TEXT NOT NULL,
     department TEXT NOT NULL DEFAULT 'Front Desk',
+    patient_id TEXT,
+    phone TEXT,
     hashed_password TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -224,12 +226,17 @@ def init_db(db_path: Path | None = None, reset: bool = False) -> None:
 
     with db_session(target) as conn:
         conn.executescript(SCHEMA_SQL)
+        # Safe additive migration for existing SQLite DBs created before patient_id/phone columns
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "patient_id" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN patient_id TEXT")
+        if "phone" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+
         existing_doctors = conn.execute("SELECT COUNT(*) FROM doctors").fetchone()[0]
         if existing_doctors == 0:
             _seed_data(conn)
-        existing_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        if existing_users == 0:
-            _seed_demo_users(conn)
+        _seed_demo_users(conn)
 
 
 def _seed_demo_users(conn: sqlite3.Connection) -> None:
@@ -237,18 +244,25 @@ def _seed_demo_users(conn: sqlite3.Connection) -> None:
 
     now = utc_now_iso()
     demo_accounts = [
-        ("USR-001", "reception@covehospital.in", "Ananya Sharma", "staff", "Front Desk Operations", "cove-demo-2026"),
-        ("USR-002", "triage@covehospital.in", "Nurse Priya Nair", "nurse", "Clinical Triage & Handoff", "cove-demo-2026"),
-        ("USR-003", "admin@covehospital.in", "Dr. Vikram Mehta", "admin", "Hospital Operations Command", "cove-demo-2026"),
+        ("USR-001", "reception@covehospital.in", "Ananya Sharma", "staff", "Front Desk Operations", None, None, "cove-demo-2026"),
+        ("USR-002", "triage@covehospital.in", "Nurse Priya Nair", "nurse", "Clinical Triage & Handoff", None, None, "cove-demo-2026"),
+        ("USR-003", "admin@covehospital.in", "Dr. Vikram Mehta", "admin", "Hospital Operations Command", None, None, "cove-demo-2026"),
+        ("USR-P01", "rohan@patient.cove.in", "Rohan Verma", "patient", "Patient Portal", "PAT-1001", "9876543210", "cove-demo-2026"),
+        ("USR-P02", "lakshmi@patient.cove.in", "Lakshmi Narayanan", "patient", "Patient Portal", "PAT-1002", "9845012345", "cove-demo-2026"),
     ]
+    existing_ids = {r[0] for r in conn.execute("SELECT user_id FROM users").fetchall()}
     rows = []
-    for uid, email, name, role, dept, raw_pw in demo_accounts:
+    for uid, email, name, role, dept, pat_id, phone, raw_pw in demo_accounts:
+        if uid in existing_ids:
+            continue
         hashed = bcrypt.hashpw(raw_pw.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-        rows.append((uid, email, name, role, dept, hashed, now))
-    conn.executemany(
-        "INSERT INTO users (user_id, email, full_name, role, department, hashed_password, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        rows,
-    )
+        rows.append((uid, email, name, role, dept, pat_id, phone, hashed, now))
+    if rows:
+        conn.executemany(
+            "INSERT OR IGNORE INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
 
 
 def _seed_data(conn: sqlite3.Connection) -> None:

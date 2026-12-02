@@ -93,10 +93,19 @@ export function processLocalDemoTurn(
   journeyId: string,
   text: string,
   channel: 'voice' | 'whatsapp' = 'voice',
-  language: string = 'en'
+  language: string = 'en',
+  knownPatient?: { fullName?: string; phone?: string | null; patientId?: string | null }
 ): TurnResponse {
   const lower = text.toLowerCase()
-  const session = localSessions.get(journeyId) || { slots: {}, verified: false }
+  const existing = localSessions.get(journeyId)
+  const session: LocalSession = existing || {
+    slots: {
+      ...(knownPatient?.fullName ? { full_name: knownPatient.fullName } : {}),
+      ...(knownPatient?.phone ? { phone: knownPatient.phone } : {}),
+      ...(knownPatient?.patientId ? { dob: 'verified' } : {}),
+    },
+    verified: Boolean(knownPatient?.patientId),
+  }
   localSessions.set(journeyId, session)
 
   const isHindi =

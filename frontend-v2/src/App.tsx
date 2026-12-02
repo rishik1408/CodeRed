@@ -6,8 +6,10 @@ import ConversationPanel from './components/ConversationPanel'
 import ExtractedContextPanel from './components/ExtractedContextPanel'
 import ClinicalSafetyDrawer from './components/ClinicalSafetyDrawer'
 import SupervisorAnalyticsView from './components/SupervisorAnalyticsView'
+import PatientPortalView from './views/PatientPortalView'
 import WhatsAppCompanion, { type WhatsAppMessage } from './components/WhatsAppCompanion'
 import CoveLogo from './components/CoveLogo'
+import ShapeGrid from './components/ShapeGrid'
 import { LandingPage } from './pages/LandingPage'
 import { useAuth } from './context/AuthContext'
 import {
@@ -24,6 +26,7 @@ import {
   fetchElevenLabsTts,
   transcribeWithBackendStt,
   isStaticPagesHost,
+  type AuthUser,
   type TurnResponse,
   type DemoScenario,
   type VoiceConfig,
@@ -38,7 +41,7 @@ import { useVoice } from './hooks/useVoice'
 import { useWebSocket } from './hooks/useWebSocket'
 
 export default function App() {
-  const { user, loading } = useAuth()
+  const { user, loading, logout } = useAuth()
 
   if (loading) {
     return (
@@ -56,11 +59,12 @@ export default function App() {
     return <LandingPage />
   }
 
-  return <CoveConsole />
+  return <CoveConsole user={user} onLogout={logout} />
 }
 
-function CoveConsole() {
-  const [currentTab, setCurrentTab] = useState<'operations' | 'supervisor'>('operations')
+function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
+  const isPatient = user.role === 'patient'
+  const [currentTab, setCurrentTab] = useState<'operations' | 'supervisor'>(isPatient ? 'operations' : 'supervisor')
   const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('journey_a')
   const [journeyData, setJourneyData] = useState<CoveJourneyData>(SAMPLE_JOURNEYS.journey_a)
   const [isSafetyDrawerOpen, setIsSafetyDrawerOpen] = useState(false)
@@ -68,7 +72,7 @@ function CoveConsole() {
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [sttCustomError, setSttCustomError] = useState<string | null>(null)
-  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'auto'>('en')
+  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'auto'>('auto')
   const [ttsEnabled, setTtsEnabled] = useState(true)
 
   // ElevenLabs Voice State
@@ -353,15 +357,18 @@ function CoveConsole() {
     }
   }
 
-  // Create real backend journey
-  const startNewBackendJourney = async (forcedLang?: 'en' | 'hi' | 'auto') => {
+  // Create real backend journey (auto-links logged-in patient profile so Asha never asks name/phone again)
+  const startNewBackendJourney = useCallback(async (forcedLang?: 'en' | 'hi' | 'auto') => {
     const lang = forcedLang || currentLanguage
+    const firstName = user.full_name.split(' ')[0] || user.full_name
+    const maskedPhone = user.phone ? `+91 ••••••${user.phone.slice(-4)}` : 'Verified'
     try {
       const res = await api<{ journey_id: string; current_state: string; active_channel: string }>('/api/journeys', {
         method: 'POST',
         body: JSON.stringify({
           channel: 'voice',
           language: lang === 'auto' ? 'en' : lang,
+          patient_id: isPatient ? user.patient_id : undefined,
         }),
       })
 
@@ -369,9 +376,11 @@ function CoveConsole() {
       const initialDialogue: TurnDialogue[] = [
         {
           id: `sys-${Date.now()}`,
-          speaker: 'system',
-          speakerName: 'Cove Orchestrator',
-          text: `Inbound voice call initiated. Session ID: ${res.journey_id}. Listening for caller intent...`,
+          speaker: 'cove',
+          speakerName: 'Asha (Cove Voice)',
+          text: isPatient
+            ? `Namaste ${firstName}! Your profile is already verified (${maskedPhone}), so you don't need to repeat your name or phone number. Tap Speak and tell me how I can help today.`
+            : `Inbound voice call initiated. Session ID: ${res.journey_id}. Listening for caller intent...`,
           timestamp: now,
         },
       ]
@@ -379,10 +388,20 @@ function CoveConsole() {
       setJourneyData((prev) => ({
         ...prev,
         id: res.journey_id,
-        journeyTag: 'Live Active Inbound Call',
-        title: 'Live Voice Session (Inbound Reception)',
-        subtitle: `Real-time patient intake session on session ${res.journey_id}.`,
-        activeStageId: 'INTENT_CLASSIFICATION',
+        journeyTag: isPatient ? 'Personal Voice Session' : 'Live Active Inbound Call',
+        title: isPatient ? `Voice Care for ${user.full_name}` : 'Live Voice Session (Inbound Reception)',
+        subtitle: `Session ${res.journey_id}`,
+        callerName: isPatient ? user.full_name : prev.callerName,
+        callerNumberMasked: isPatient ? maskedPhone : prev.callerNumberMasked,
+        patient: isPatient
+          ? {
+              ...prev.patient,
+              uhid: user.patient_id || prev.patient.uhid,
+              fullName: user.full_name,
+              phoneMasked: maskedPhone,
+            }
+          : prev.patient,
+        activeStageId: isPatient ? 'PRE_VISIT_INTAKE' : 'INTENT_CLASSIFICATION',
         turnStatus: 'listening',
         dialogue: initialDialogue,
         escalation: {
@@ -405,17 +424,29 @@ function CoveConsole() {
       setJourneyData((prev) => ({
         ...prev,
         id: localId,
-        journeyTag: 'Interactive Demo Session',
-        title: 'Interactive Voice Session (Standalone Mode)',
-        subtitle: `Client-side journey simulation ${localId}.`,
-        activeStageId: 'INTENT_CLASSIFICATION',
+        journeyTag: 'Interactive Voice Session',
+        title: isPatient ? `Voice Care for ${user.full_name}` : 'Interactive Voice Session (Standalone Mode)',
+        subtitle: `Session ${localId}.`,
+        callerName: isPatient ? user.full_name : prev.callerName,
+        callerNumberMasked: isPatient ? maskedPhone : prev.callerNumberMasked,
+        patient: isPatient
+          ? {
+              ...prev.patient,
+              uhid: user.patient_id || prev.patient.uhid,
+              fullName: user.full_name,
+              phoneMasked: maskedPhone,
+            }
+          : prev.patient,
+        activeStageId: isPatient ? 'PRE_VISIT_INTAKE' : 'INTENT_CLASSIFICATION',
         turnStatus: 'listening',
         dialogue: [
           {
             id: `sys-${Date.now()}`,
-            speaker: 'system',
-            speakerName: 'Cove Orchestrator',
-            text: `Voice session ${localId} started. Speak using your mic or type below.`,
+            speaker: 'cove',
+            speakerName: 'Asha (Cove Voice)',
+            text: isPatient
+              ? `Namaste ${firstName}! Your profile is recognized (${maskedPhone}). Just tap Speak and tell me what you need.`
+              : `Voice session ${localId} started. Speak using your mic or type below.`,
             timestamp: now,
           },
         ],
@@ -432,7 +463,14 @@ function CoveConsole() {
       }))
       return localId
     }
-  }
+  }, [connectVoiceWs, currentLanguage, isPatient, user.full_name, user.patient_id, user.phone])
+
+  // Auto-start a pre-authenticated voice session whenever a patient signs in
+  useEffect(() => {
+    if (isPatient) {
+      startNewBackendJourney()
+    }
+  }, [isPatient, user.user_id])
 
   // Switch between sample journeys or live call
   const handleSelectJourney = (key: string, liveJourneyId?: string) => {
@@ -654,7 +692,15 @@ function CoveConsole() {
       })
       handleProcessBackendTurnResponse(res)
     } catch {
-      const localRes = processLocalDemoTurn(activeId, text, channel, currentLanguage)
+      const localRes = processLocalDemoTurn(
+        activeId,
+        text,
+        channel,
+        currentLanguage,
+        isPatient
+          ? { fullName: user.full_name, phone: user.phone, patientId: user.patient_id }
+          : undefined
+      )
       handleProcessBackendTurnResponse(localRes)
     }
   }
@@ -702,65 +748,267 @@ function CoveConsole() {
     setIsSafetyDrawerOpen(false)
   }
 
+  const voiceSettingsModal = isVoiceModalOpen ? (
+    <div className="fixed inset-0 z-50 bg-cove-noir/50 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white border border-cove-mauve/30 rounded-2xl shadow-cove-deep max-w-md w-full p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-cove-mauve/20 pb-3">
+          <div>
+            <h3 className="font-serif font-semibold text-base text-cove-noir">ElevenLabs Voice Settings</h3>
+            <p className="text-[11px] text-cove-mauve">Select Asha&apos;s voice or test speech playback</p>
+          </div>
+          <button
+            onClick={() => setIsVoiceModalOpen(false)}
+            className="text-xs px-2 py-1 rounded-lg bg-cove-ivory text-cove-noir hover:bg-cove-sand/40"
+          >
+            Close
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-cove-noir mb-1">ElevenLabs Voice</label>
+            <select
+              value={selectedVoiceId}
+              onChange={(e) => setSelectedVoiceId(e.target.value)}
+              className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
+            >
+              {voiceOptions.map((v) => (
+                <option key={v.voice_id} value={v.voice_id}>
+                  {v.name} {v.accent ? `(${v.accent})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {!isPatient && (
+            <div>
+              <label className="block text-xs font-medium text-cove-noir mb-1">
+                ElevenLabs API Key {elevenLabsConfigured && <span className="text-cove-success">(Configured)</span>}
+              </label>
+              <input
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder={elevenLabsConfigured ? '•••••••• (leave blank to keep current key)' : 'sk_...'}
+                className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
+              />
+              <p className="text-[10px] text-cove-mauve mt-1">
+                Saved on the backend server only.
+              </p>
+            </div>
+          )}
+
+          {voiceSaveStatus && (
+            <div className="text-xs px-3 py-2 rounded-xl bg-cove-ivory border border-cove-mauve/25 text-cove-noir">
+              {voiceSaveStatus}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-2 border-t border-cove-mauve/20">
+          <button
+            type="button"
+            onClick={async () => {
+              setVoiceSaveStatus('Testing ElevenLabs voice...')
+              try {
+                const blob = await fetchElevenLabsTts(
+                  'Namaste! I am Asha from ArogyaCare Front Desk. How may I assist you today?',
+                  selectedVoiceId,
+                  'en'
+                )
+                const url = URL.createObjectURL(blob)
+                const audio = new Audio(url)
+                audio.onended = () => URL.revokeObjectURL(url)
+                await audio.play()
+                setVoiceSaveStatus('ElevenLabs voice is working!')
+              } catch (err) {
+                setVoiceSaveStatus(err instanceof Error ? err.message : 'Test failed — check API key.')
+              }
+            }}
+            className="btn-cove-ghost text-xs"
+          >
+            Test Voice
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              setVoiceSaveStatus('Saving...')
+              try {
+                const payload: { voice_id: string; api_key?: string } = { voice_id: selectedVoiceId }
+                if (!isPatient && apiKeyInput.trim()) payload.api_key = apiKeyInput.trim()
+                const cfg = await api<VoiceConfig>('/api/voice/config', {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                })
+                setElevenLabsConfigured(cfg.elevenlabs_configured)
+                setApiKeyInput('')
+                loadVoiceSetup()
+                setVoiceSaveStatus(
+                  cfg.elevenlabs_configured
+                    ? 'Saved! ElevenLabs voice is active.'
+                    : 'Voice selection saved.'
+                )
+              } catch (err) {
+                setVoiceSaveStatus(err instanceof Error ? err.message : 'Failed to save voice settings.')
+              }
+            }}
+            className="px-4 py-2 rounded-xl bg-cove-plum text-cove-ivory text-xs font-medium hover:bg-cove-noir"
+          >
+            Save Settings
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null
+
+  if (isPatient) {
+    return (
+      <>
+        <PatientPortalView
+          user={user}
+          onLogout={() => {
+            stopAllSpeech()
+            if (isLiveMicActive) {
+              stopListening()
+              setIsLiveMicActive(false)
+            }
+            onLogout()
+          }}
+          journey={journeyData}
+          isLiveMicActive={isLiveMicActive}
+          onToggleLiveMic={toggleLiveMic}
+          onCommitRecordedTurn={commitRecordedTurn}
+          onBargeIn={handleBargeIn}
+          micEnergy={energy}
+          sttMode={sttMode}
+          isTranscribing={isTranscribing}
+          interimTranscript={interimTranscript}
+          micError={sttCustomError || micError}
+          onClearMicError={() => {
+            setSttCustomError(null)
+            clearMicError()
+          }}
+          onSendTextTurn={handleSendTextTurn}
+          onResetCall={() => {
+            stopAllSpeech()
+            startNewBackendJourney()
+          }}
+          currentLanguage={currentLanguage}
+          onSelectLanguage={setCurrentLanguage}
+          ttsEnabled={ttsEnabled}
+          onToggleTts={() => {
+            if (ttsEnabled) stopAllSpeech()
+            setTtsEnabled(!ttsEnabled)
+          }}
+          voiceOptions={voiceOptions}
+          selectedVoiceId={selectedVoiceId}
+          onSelectVoice={async (vid) => {
+            setSelectedVoiceId(vid)
+            await api('/api/voice/config', {
+              method: 'POST',
+              body: JSON.stringify({ voice_id: vid }),
+            }).catch(() => {})
+          }}
+          elevenLabsConfigured={elevenLabsConfigured}
+          onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
+          whatsAppMessages={whatsAppMessages}
+        />
+        {voiceSettingsModal}
+      </>
+    )
+  }
+
   return (
-    <div className="min-h-screen bg-cove-ivory text-cove-noir flex flex-col font-sans selection:bg-cove-sand selection:text-cove-noir">
-      {/* 1. Cove Brand Top Header */}
-      <CoveHeader
-        currentTab={currentTab}
-        onTabChange={setCurrentTab}
-        selectedJourneyKey={selectedJourneyKey}
-        onJourneyChange={handleSelectJourney}
-        isLiveMicActive={isLiveMicActive}
-        onToggleLiveMic={toggleLiveMic}
-        hasCriticalAlert={journeyData.escalation.isActive}
-      />
+    <div
+      className={`relative bg-cove-ivory text-cove-noir flex flex-col font-sans selection:bg-cove-sand selection:text-cove-noir overflow-x-hidden ${
+        currentTab === 'operations' ? 'min-h-screen lg:h-screen lg:overflow-hidden' : 'min-h-screen'
+      }`}
+    >
+      {/* Same Interactive ShapeGrid Backdrop as Landing Page */}
+      <div className="fixed inset-0 pointer-events-none z-0">
+        <ShapeGrid
+          shape="hexagon"
+          direction="diagonal"
+          lineColor="rgba(138, 108, 134, 0.22)"
+          hoverColor="#4C324B"
+          hoverFillColor="#E6C8B2"
+          fillOpacity={0.25}
+          cellSize={44}
+          lineWidth={1}
+          speed={0.45}
+          glow={0.35}
+          twinkle={0.12}
+          fade={0.95}
+          clickCascade={true}
+        />
+      </div>
 
-      {/* 2. Active Voice Call Monitor Bar */}
-      <ActiveCallBar
-        journey={journeyData}
-        onBargeIn={handleBargeIn}
-        isLiveMicActive={isLiveMicActive}
-        onToggleMic={toggleLiveMic}
-        micEnergy={energy}
-        onEndCall={() => {
-          stopAllSpeech()
-          if (isLiveMicActive) {
-            stopListening()
-            setIsLiveMicActive(false)
-          }
-          startNewBackendJourney()
-        }}
-        onSelectLanguage={(l) => {
-          setCurrentLanguage(l)
-          if (l === 'hi') handleSelectJourney('journey_b')
-          else handleSelectJourney('journey_a')
-        }}
-        currentLanguage={currentLanguage}
-        voiceOptions={voiceOptions}
-        selectedVoiceId={selectedVoiceId}
-        onSelectVoice={async (vid) => {
-          setSelectedVoiceId(vid)
-          await api('/api/voice/config', {
-            method: 'POST',
-            body: JSON.stringify({ voice_id: vid }),
-          }).catch(() => {})
-        }}
-        elevenLabsConfigured={elevenLabsConfigured}
-        onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
-      />
+      <div className="relative z-10 flex-1 flex flex-col min-h-0">
+        {/* 1. Clean Floating Brand Top Header */}
+        <CoveHeader
+          currentTab={currentTab}
+          onTabChange={setCurrentTab}
+          selectedJourneyKey={selectedJourneyKey}
+          onJourneyChange={handleSelectJourney}
+          isLiveMicActive={isLiveMicActive}
+          onToggleLiveMic={toggleLiveMic}
+          hasCriticalAlert={journeyData.escalation.isActive}
+        />
 
-      {/* 3. Persistent 8-Stage Patient-Journey State Machine Stepper */}
-      <JourneyStepper
-        activeStageId={journeyData.activeStageId}
-        onSelectStage={handleSelectStage}
-      />
+        {/* 2. Sleek Active Voice Call Monitor Bar (Operations only) */}
+        {currentTab === 'operations' && (
+          <>
+            <ActiveCallBar
+              journey={journeyData}
+              onBargeIn={handleBargeIn}
+              isLiveMicActive={isLiveMicActive}
+              onToggleMic={toggleLiveMic}
+              micEnergy={energy}
+              onEndCall={() => {
+                stopAllSpeech()
+                if (isLiveMicActive) {
+                  stopListening()
+                  setIsLiveMicActive(false)
+                }
+                startNewBackendJourney()
+              }}
+              onSelectLanguage={(l) => {
+                setCurrentLanguage(l)
+                if (l === 'hi') handleSelectJourney('journey_b')
+                else handleSelectJourney('journey_a')
+              }}
+              currentLanguage={currentLanguage}
+              voiceOptions={voiceOptions}
+              selectedVoiceId={selectedVoiceId}
+              onSelectVoice={async (vid) => {
+                setSelectedVoiceId(vid)
+                await api('/api/voice/config', {
+                  method: 'POST',
+                  body: JSON.stringify({ voice_id: vid }),
+                }).catch(() => {})
+              }}
+              elevenLabsConfigured={elevenLabsConfigured}
+              onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
+            />
 
-      {/* 4. Main Views Canvas */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+            {/* 3. Clean Patient-Journey Stepper */}
+            <JourneyStepper
+              activeStageId={journeyData.activeStageId}
+              onSelectStage={handleSelectStage}
+            />
+          </>
+        )}
+
+        {/* 4. Main Views Canvas */}
+        <main
+          className={`flex-1 max-w-[1680px] w-full mx-auto px-5 sm:px-8 ${
+            currentTab === 'operations' ? 'py-3.5 min-h-0 lg:overflow-hidden' : 'py-6'
+          }`}
+        >
         {currentTab === 'operations' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-full lg:min-h-0">
             {/* Left Column: Live Conversation & Voice Stream (6 cols) */}
-            <div className="lg:col-span-6">
+            <div className="lg:col-span-6 lg:h-full lg:min-h-0">
               <ConversationPanel
                 dialogue={journeyData.dialogue}
                 onSendTextTurn={(text) => handleSendTextTurn(text, 'voice')}
@@ -795,7 +1043,7 @@ function CoveConsole() {
             </div>
 
             {/* Right Column: Extracted Context & Hospital Tool Actions (6 cols) */}
-            <div className="lg:col-span-6">
+            <div className="lg:col-span-6 lg:h-full lg:min-h-0">
               <ExtractedContextPanel journey={journeyData} />
             </div>
           </div>
@@ -831,142 +1079,9 @@ function CoveConsole() {
       />
 
       {/* ElevenLabs Voice Settings Modal */}
-      {isVoiceModalOpen && (
-        <div className="fixed inset-0 z-50 bg-cove-noir/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-cove-mauve/30 rounded-2xl shadow-cove-deep max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-cove-mauve/20 pb-3">
-              <div>
-                <h3 className="font-serif font-semibold text-base text-cove-noir">ElevenLabs Voice Settings</h3>
-                <p className="text-[11px] text-cove-mauve">Configure realistic ElevenLabs speech &amp; Scribe voice recognition</p>
-              </div>
-              <button
-                onClick={() => setIsVoiceModalOpen(false)}
-                className="text-xs px-2 py-1 rounded-lg bg-cove-ivory text-cove-noir hover:bg-cove-sand/40"
-              >
-                Close
-              </button>
-            </div>
+      {voiceSettingsModal}
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-cove-noir mb-1">ElevenLabs Voice</label>
-                <select
-                  value={selectedVoiceId}
-                  onChange={(e) => setSelectedVoiceId(e.target.value)}
-                  className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
-                >
-                  {voiceOptions.map((v) => (
-                    <option key={v.voice_id} value={v.voice_id}>
-                      {v.name} {v.accent ? `(${v.accent})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-cove-noir mb-1">
-                  ElevenLabs API Key {elevenLabsConfigured && <span className="text-cove-success">(Configured)</span>}
-                </label>
-                <input
-                  type="password"
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder={elevenLabsConfigured ? '•••••••• (leave blank to keep current key)' : 'sk_...'}
-                  className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
-                />
-                <p className="text-[10px] text-cove-mauve mt-1">
-                  Saved locally in <code>.env</code> (gitignored) on this machine only.
-                </p>
-              </div>
-
-              {voiceSaveStatus && (
-                <div className="text-xs px-3 py-2 rounded-xl bg-cove-ivory border border-cove-mauve/25 text-cove-noir">
-                  {voiceSaveStatus}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-cove-mauve/20">
-              <button
-                type="button"
-                onClick={async () => {
-                  setVoiceSaveStatus('Testing ElevenLabs voice...')
-                  try {
-                    const blob = await fetchElevenLabsTts(
-                      'Namaste! I am Asha from ArogyaCare Front Desk. How may I assist you today?',
-                      selectedVoiceId,
-                      'en'
-                    )
-                    const url = URL.createObjectURL(blob)
-                    const audio = new Audio(url)
-                    audio.onended = () => URL.revokeObjectURL(url)
-                    await audio.play()
-                    setVoiceSaveStatus('ElevenLabs voice is working!')
-                  } catch (err) {
-                    setVoiceSaveStatus(err instanceof Error ? err.message : 'Test failed — check API key.')
-                  }
-                }}
-                className="btn-cove-ghost text-xs"
-              >
-                Test Voice
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setVoiceSaveStatus('Saving...')
-                  try {
-                    const payload: { voice_id: string; api_key?: string } = { voice_id: selectedVoiceId }
-                    if (apiKeyInput.trim()) payload.api_key = apiKeyInput.trim()
-                    const cfg = await api<VoiceConfig>('/api/voice/config', {
-                      method: 'POST',
-                      body: JSON.stringify(payload),
-                    })
-                    setElevenLabsConfigured(cfg.elevenlabs_configured)
-                    setApiKeyInput('')
-                    loadVoiceSetup()
-                    setVoiceSaveStatus(
-                      cfg.elevenlabs_configured
-                        ? 'Saved! ElevenLabs voice is active.'
-                        : 'Voice selection saved (add an API key to activate ElevenLabs).'
-                    )
-                  } catch (err) {
-                    setVoiceSaveStatus(err instanceof Error ? err.message : 'Failed to save voice settings.')
-                  }
-                }}
-                className="px-4 py-2 rounded-xl bg-cove-plum text-cove-ivory text-xs font-medium hover:bg-cove-noir"
-              >
-                Save Settings
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 7. Brand Footer Ethos Bar */}
-      <footer className="w-full bg-cove-noir text-cove-ivory border-t border-cove-plum/40 py-3 px-6 mt-auto">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between text-xs gap-2">
-          <div className="flex items-center gap-2">
-            <span className="font-serif font-semibold text-sm">Cove</span>
-            <span className="text-cove-mauve font-mono text-[10px]">
-              The Autonomous Hospital Receptionist
-            </span>
-          </div>
-
-          <div className="flex items-center gap-4 text-[9px] font-mono tracking-ethos text-cove-sand uppercase">
-            <span>Trust</span>
-            <span>&bull;</span>
-            <span>Care</span>
-            <span>&bull;</span>
-            <span>Guidance</span>
-            <span>&bull;</span>
-            <span>Together</span>
-          </div>
-
-          <div className="text-[11px] font-mono text-cove-mauve">
-            Deterministic Safety Gate Active &bull; Zero Diagnosis Policy
-          </div>
-        </div>
-      </footer>
+      </div>
     </div>
   )
 }

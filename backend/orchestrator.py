@@ -530,6 +530,7 @@ class PatientJourneyOrchestrator:
         patient_id: str | None = None,
         initial_state: JourneyState = JourneyState.CALL_STARTED,
         seed_slots: dict[str, Any] | None = None,
+        pre_verified: bool = False,
     ) -> dict[str, Any]:
         journey_id = f"JRN-{uuid.uuid4().hex[:8].upper()}"
         now = utc_now_iso()
@@ -541,7 +542,11 @@ class PatientJourneyOrchestrator:
                 p = res["patient"]
                 slots.setdefault("full_name", p["full_name"])
                 slots.setdefault("patient_id", p["patient_id"])
+                slots.setdefault("phone", p["phone"])
                 slots.setdefault("insurance_tpa", p.get("insurance_tpa", "Self-Pay"))
+                if pre_verified:
+                    verified = 1
+                    slots.setdefault("dob", p["dob"])
                 if res.get("appointments"):
                     slots["existing_appointments"] = res["appointments"]
 

@@ -178,6 +178,60 @@ def test_demo_auth_login_and_me():
         assert me.json()["user"]["email"] == "reception@covehospital.in"
 
 
+def test_patient_login_skips_name_phone_and_returns_summary():
+    with TestClient(app) as client:
+        # 1. Demo patient login (Rohan Verma / PAT-1001)
+        login_res = client.post(
+            "/api/auth/login",
+            json={"email": "rohan@patient.cove.in", "password": "cove-demo-2026"},
+        )
+        assert login_res.status_code == 200
+        token = login_res.json()["token"]
+        assert login_res.json()["user"]["role"] == "patient"
+        assert login_res.json()["user"]["patient_id"] == "PAT-1001"
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 2. Creating a journey as authenticated patient pre-verifies profile
+        j_res = client.post("/api/journeys", json={"channel": "voice", "language": "auto"}, headers=headers)
+        assert j_res.status_code == 200
+        j = j_res.json()
+        assert j["patient_id"] == "PAT-1001"
+        assert j["verified"] == 1
+        jid = j["journey_id"]
+
+        # 3. Patient asks for lab reports without repeating name, phone, or DOB
+        turn_res = client.post(
+            f"/api/journeys/{jid}/turn",
+            json={"text": "Can you check my lab report status?", "channel": "voice"},
+        )
+        assert turn_res.status_code == 200
+        reply = turn_res.json()["reply"].lower()
+        assert "phone" not in reply
+        assert "date of birth" not in reply
+        assert "lipid" in reply or "ready" in reply
+
+        # 4. Patient summary endpoint returns personal appointments & lab reports
+        summary_res = client.get("/api/patients/me/summary", headers=headers)
+        assert summary_res.status_code == 200
+        assert summary_res.json()["patient"]["patient_id"] == "PAT-1001"
+        assert len(summary_res.json()["appointments"]) >= 1
+
+        # 5. New patient self-registration via /api/auth/register
+        reg_res = client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Meera Kapur",
+                "phone": "9811199887",
+                "dob": "14 / 08/2007",
+                "email": "meera.kapur@example.com",
+                "password": "password123",
+            },
+        )
+        assert reg_res.status_code == 200
+        assert reg_res.json()["user"]["role"] == "patient"
+        assert reg_res.json()["user"]["patient_id"].startswith("PAT-")
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50

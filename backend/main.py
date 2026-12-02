@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,10 +22,10 @@ from pydantic import BaseModel
 from backend.config import BASE_DIR, LATENCY_BUDGET_MS, settings
 from backend.db import db_session, init_db, today_str, utc_now_iso
 from backend.knowledge import knowledge_base
-from backend.orchestrator import orchestrator
+from backend.orchestrator import orchestrator, parse_flexible_dob
 from backend.privacy import mask_dict_values, mask_patient_record
 from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
-from backend.tools import fault_injector, log_audit, send_patient_notification
+from backend.tools import fault_injector, log_audit, lookup_patient, register_patient, send_patient_notification
 from backend.voice import (
     PRESET_VOICES,
     VoiceNotConfiguredError,
@@ -155,9 +156,25 @@ def get_config() -> dict[str, Any]:
 
 
 @app.post("/api/journeys")
-async def create_journey(req: CreateJourneyReq) -> dict[str, Any]:
+async def create_journey(req: CreateJourneyReq, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     lang = "en" if req.language == "auto" else req.language
-    journey = orchestrator.create_journey(channel=req.channel, language=lang, patient_id=req.patient_id)
+    patient_id = req.patient_id
+    pre_verified = False
+    if authorization and authorization.startswith("Bearer "):
+        try:
+            claims = _decode_token(authorization)
+            if claims.get("role") == "patient" and claims.get("patient_id"):
+                patient_id = patient_id or claims["patient_id"]
+                pre_verified = True
+        except HTTPException:
+            pass
+
+    journey = orchestrator.create_journey(
+        channel=req.channel,
+        language=lang,
+        patient_id=patient_id,
+        pre_verified=pre_verified,
+    )
     await ws_hub.broadcast_supervisor("journey_created", journey)
     return journey
 
@@ -662,6 +679,27 @@ class LoginReq(BaseModel):
     password: str
 
 
+class RegisterReq(BaseModel):
+    full_name: str
+    phone: str
+    dob: str
+    email: str
+    password: str
+    preferred_language: str = "en"
+
+
+def _user_public_dict(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "user_id": row["user_id"],
+        "email": row["email"],
+        "full_name": row["full_name"],
+        "role": row["role"],
+        "department": row["department"],
+        "patient_id": row.get("patient_id"),
+        "phone": row.get("phone"),
+    }
+
+
 def _create_access_token(user: dict[str, Any]) -> str:
     payload = {
         "sub": user["user_id"],
@@ -669,6 +707,8 @@ def _create_access_token(user: dict[str, Any]) -> str:
         "role": user["role"],
         "full_name": user["full_name"],
         "department": user["department"],
+        "patient_id": user.get("patient_id"),
+        "phone": user.get("phone"),
         "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_EXP_HOURS),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
@@ -690,9 +730,54 @@ def _decode_token(authorization: str | None) -> dict[str, Any]:
 def list_demo_accounts() -> dict[str, Any]:
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT user_id, email, full_name, role, department FROM users ORDER BY user_id"
+            "SELECT user_id, email, full_name, role, department, patient_id, phone FROM users ORDER BY user_id"
         ).fetchall()
     return {"accounts": [dict(r) for r in rows]}
+
+
+@app.post("/api/auth/register")
+def register_user(req: RegisterReq) -> dict[str, Any]:
+    email = req.email.strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Valid email is required")
+    if len(req.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+
+    digits = "".join(c for c in req.phone if c.isdigit())[-10:]
+    if len(digits) != 10:
+        raise HTTPException(status_code=400, detail="Please enter a valid 10-digit phone number")
+
+    dob_iso, _ = parse_flexible_dob(req.dob, today_str(0), awaiting_dob=True)
+    if not dob_iso:
+        raise HTTPException(status_code=400, detail="Please enter a valid date of birth (e.g. 14/08/2007)")
+
+    with db_session() as conn:
+        existing_user = conn.execute("SELECT user_id FROM users WHERE lower(email) = ?", (email,)).fetchone()
+        if existing_user:
+            raise HTTPException(status_code=409, detail="An account with this email already exists")
+
+    reg = register_patient(
+        full_name=req.full_name.strip(),
+        phone=digits,
+        dob=dob_iso,
+        preferred_language=req.preferred_language,
+    )
+    patient_id = reg["patient"]["patient_id"]
+    uid = f"USR-{uuid.uuid4().hex[:6].upper()}"
+    hashed = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+    with db_session() as conn:
+        conn.execute(
+            "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
+            "VALUES (?, ?, ?, 'patient', 'Patient Portal', ?, ?, ?, ?)",
+            (uid, email, req.full_name.strip(), patient_id, digits, hashed, utc_now_iso()),
+        )
+        row = dict(conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone())
+
+    user_public = _user_public_dict(row)
+    token = _create_access_token(user_public)
+    log_audit(None, "PATIENT_PORTAL_REGISTERED", user_public["full_name"], "INFO", {"patient_id": patient_id, "email": email})
+    return {"token": token, "user": user_public}
 
 
 @app.post("/api/auth/login")
@@ -707,15 +792,9 @@ def login(req: LoginReq) -> dict[str, Any]:
     if not bcrypt.checkpw(req.password.encode("utf-8"), user_row["hashed_password"].encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    user_public = {
-        "user_id": user_row["user_id"],
-        "email": user_row["email"],
-        "full_name": user_row["full_name"],
-        "role": user_row["role"],
-        "department": user_row["department"],
-    }
+    user_public = _user_public_dict(user_row)
     token = _create_access_token(user_public)
-    log_audit(None, "STAFF_LOGIN", user_public["full_name"], "INFO", {"role": user_public["role"], "email": user_public["email"]})
+    log_audit(None, "USER_LOGIN", user_public["full_name"], "INFO", {"role": user_public["role"], "email": user_public["email"]})
     return {"token": token, "user": user_public}
 
 
@@ -724,12 +803,42 @@ def auth_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     claims = _decode_token(authorization)
     with db_session() as conn:
         row = conn.execute(
-            "SELECT user_id, email, full_name, role, department FROM users WHERE user_id = ?",
+            "SELECT user_id, email, full_name, role, department, patient_id, phone FROM users WHERE user_id = ?",
             (claims["sub"],),
         ).fetchone()
     if not row:
         raise HTTPException(status_code=401, detail="User no longer exists")
     return {"user": dict(row)}
+
+
+@app.get("/api/patients/me/summary")
+def get_my_patient_summary(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    claims = _decode_token(authorization)
+    patient_id = claims.get("patient_id")
+    if not patient_id:
+        raise HTTPException(status_code=403, detail="Patient account required")
+    res = lookup_patient(patient_id=patient_id)
+    with db_session() as conn:
+        reports = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM billing_and_reports WHERE patient_id = ? ORDER BY updated_at DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+        notifs = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM notifications WHERE patient_id = ? ORDER BY created_at DESC LIMIT 12",
+                (patient_id,),
+            ).fetchall()
+        ]
+    return {
+        "patient": mask_patient_record(res["patient"]) if res.get("patient") else None,
+        "appointments": res.get("appointments", []),
+        "reports_and_billing": reports,
+        "notifications": notifs,
+    }
 
 
 if (FRONTEND_V2_DIST / "assets").exists():

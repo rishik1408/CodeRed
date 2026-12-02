@@ -56,8 +56,48 @@ export interface AuthUser {
   user_id: string
   email: string
   full_name: string
-  role: 'staff' | 'nurse' | 'admin'
+  role: 'patient' | 'staff' | 'nurse' | 'admin'
   department: string
+  patient_id?: string | null
+  phone?: string | null
+}
+
+export interface PatientSummaryResponse {
+  patient: {
+    patient_id: string
+    full_name: string
+    phone?: string
+    dob?: string
+    insurance_tpa?: string
+    preferred_language?: string
+  } | null
+  appointments: {
+    appointment_id: string
+    doctor_name?: string
+    department: string
+    slot_date: string
+    slot_time: string
+    status: string
+    token_number?: string
+    prep_code?: string
+    notes?: string
+  }[]
+  reports_and_billing: {
+    record_id: string
+    record_type: string
+    title: string
+    status: string
+    amount_inr: number
+    details: string
+  }[]
+  notifications: {
+    notification_id: string
+    channel: string
+    message_type: string
+    body: string
+    status: string
+    created_at: string
+  }[]
 }
 
 export interface LoginResponse {

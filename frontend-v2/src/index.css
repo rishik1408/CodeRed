@@ -9,10 +9,6 @@
 
   body {
     @apply bg-cove-ivory text-cove-noir font-sans antialiased min-h-screen selection:bg-cove-sand selection:text-cove-noir;
-    background-image: 
-      radial-gradient(ellipse at 15% 0%, rgba(230, 200, 178, 0.35) 0%, transparent 50%),
-      radial-gradient(ellipse at 85% 100%, rgba(76, 50, 75, 0.08) 0%, transparent 60%);
-    background-attachment: fixed;
   }
 
   ::-webkit-scrollbar {
@@ -31,15 +27,15 @@
 }
 
 @layer components {
-  /* Surface cards (Figma Cards: 10px radius, subtle drop shadow) */
+  /* Surface cards (Frosted glass cards over ShapeGrid backdrop) */
   .cove-card {
-    @apply bg-white border border-cove-mauve/20 rounded-[10px] shadow-[0px_4px_18px_-2px_rgba(27,11,30,0.07)] transition-all;
+    @apply bg-white/90 backdrop-blur-md border border-cove-mauve/20 rounded-2xl shadow-[0px_8px_28px_-6px_rgba(27,11,30,0.07)] transition-all;
   }
   .cove-card-dark {
-    @apply bg-cove-noir text-cove-ivory border border-cove-plum/50 rounded-[10px] shadow-[0px_12px_32px_-4px_rgba(27,11,30,0.22)];
+    @apply bg-cove-noir/95 backdrop-blur-md text-cove-ivory border border-cove-plum/40 rounded-2xl shadow-[0px_12px_32px_-4px_rgba(27,11,30,0.22)];
   }
   .cove-card-subtle {
-    @apply bg-cove-ivory/70 border border-cove-mauve/25 rounded-[8px];
+    @apply bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl;
   }
 
   /* Buttons (Figma Buttons: 6px radius, crisp states) */

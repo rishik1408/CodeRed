@@ -58,7 +58,6 @@ export default function ConversationPanel({
   isTranscribing = false,
   micError,
   onClearMicError,
-  elevenLabsConfigured = false,
   onToggleWhatsApp,
   isWhatsAppOpen,
   demoScenarios = [],
@@ -85,73 +84,79 @@ export default function ConversationPanel({
   }
 
   const quickPrompts = [
-    { label: 'Book Ortho Slot', text: 'I need to book an Orthopedic appointment for knee pain.' },
+    { label: 'Ortho Slot', text: 'I need to book an Orthopedic appointment for knee pain.' },
     { label: 'Reschedule (Hinglish)', text: 'Namaste, mujhe apni Cardiology appointment Friday ko shift karni hai.' },
-    { label: 'Red-Flag Cardiac Symptom', text: 'I have severe chest pressure spreading to my left arm and cold sweats.' },
-    { label: 'Fasting Query', text: 'Mera lipid profile test hai, fasting ke liye khali pet kya allowed hai?' },
+    { label: 'Cardiac Red-Flag', text: 'I have severe chest pressure spreading to my left arm and cold sweats.' },
+    { label: 'Fasting Prep', text: 'Mera lipid profile test hai, fasting ke liye khali pet kya allowed hai?' },
   ]
 
   return (
-    <div className="cove-card p-5 flex flex-col justify-between h-[660px]">
-      <div>
-        {/* Panel Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-          <div className="flex items-center gap-2">
-            <MessageSquare size={16} className="text-cove-plum" />
-            <span className="cove-kicker">Live Voice Conversation Stream</span>
+    <div className="cove-card p-5 flex flex-col justify-between h-[560px] lg:h-full lg:min-h-0">
+      <div className="flex flex-col min-h-0 flex-1">
+        {/* Clean Panel Header */}
+        <div className="flex items-center justify-between pb-3.5 border-b border-cove-mauve/15">
+          <div className="flex items-center gap-2.5">
+            <MessageSquare size={18} className="text-cove-plum" />
+            <h2 className="font-serif font-semibold text-base text-cove-noir">Live Conversation</h2>
           </div>
 
           <div className="flex items-center gap-2">
-            {/* TTS Mute Toggle */}
+            {demoScenarios.length > 0 && (
+              <button
+                onClick={() => setShowDemos(!showDemos)}
+                className={`text-xs px-2.5 py-1 rounded-full border inline-flex items-center gap-1 transition-all ${
+                  showDemos
+                    ? 'bg-cove-plum text-cove-ivory border-cove-plum'
+                    : 'bg-cove-ivory/80 text-cove-plum border-cove-mauve/25 hover:bg-cove-sand/30'
+                }`}
+                title="Run Flagship Demo Scenarios"
+              >
+                <Sparkles size={12} />
+                <span>Demos</span>
+                {showDemos ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              </button>
+            )}
+
             {onToggleTts && (
               <button
                 onClick={onToggleTts}
-                className="btn-cove-ghost !p-1.5 !rounded-lg"
-                title={ttsEnabled ? 'Mute Speech Synthesis Audio' : 'Unmute Speech Synthesis Audio'}
+                className="p-1.5 rounded-full bg-cove-ivory/80 border border-cove-mauve/20 text-cove-plum hover:bg-cove-sand/30 transition-colors"
+                title={ttsEnabled ? 'Mute Voice Audio' : 'Unmute Voice Audio'}
               >
-                {ttsEnabled ? <Volume2 size={13} className="text-cove-plum" /> : <VolumeX size={13} className="text-cove-mauve" />}
+                {ttsEnabled ? <Volume2 size={13} /> : <VolumeX size={13} className="text-cove-mauve" />}
               </button>
             )}
 
-            {/* WhatsApp Companion Toggle Pill */}
             {onToggleWhatsApp && (
               <button
                 onClick={onToggleWhatsApp}
-                className={`text-xs px-2.5 py-1 rounded-lg border flex items-center gap-1.5 transition-all ${
+                className={`text-xs px-2.5 py-1 rounded-full border flex items-center gap-1.5 transition-all ${
                   isWhatsAppOpen
                     ? 'bg-[#00a884] text-white border-[#00a884] shadow-sm'
-                    : 'bg-[#00a884]/10 text-[#00a884] border-[#00a884]/30 hover:bg-[#00a884]/20'
+                    : 'bg-[#00a884]/10 text-[#00a884] border-[#00a884]/25 hover:bg-[#00a884]/20'
                 }`}
-                title="Toggle Synced WhatsApp Companion Panel"
+                title="Open Synced WhatsApp Companion"
               >
-                <MessageCircle size={13} />
-                <span className="font-sans font-medium">WhatsApp</span>
+                <MessageCircle size={12} />
+                <span className="font-medium">WhatsApp</span>
               </button>
             )}
 
-            {/* Reset / New Inbound Call */}
             {onResetJourney && (
               <button
                 onClick={onResetJourney}
-                className="btn-cove-ghost !p-1.5 !rounded-lg"
-                title="Start New Call Session"
+                className="p-1.5 rounded-full bg-cove-ivory/80 border border-cove-mauve/20 text-cove-noir/70 hover:text-cove-noir hover:bg-cove-sand/30 transition-colors"
+                title="Reset Conversation"
               >
                 <RotateCcw size={13} />
               </button>
             )}
-
-            <span className="text-[10px] font-mono text-cove-mauve bg-cove-ivory px-2 py-0.5 rounded-md border border-cove-mauve/20">
-              {elevenLabsConfigured ? 'ELEVENLABS' : 'BROWSER TTS'}
-            </span>
-            <span className="text-[10px] font-mono text-cove-mauve bg-cove-ivory px-2 py-0.5 rounded-md border border-cove-mauve/20">
-              {dialogue.length} TURNS
-            </span>
           </div>
         </div>
 
-        {/* Mic Error / Status Banner */}
+        {/* Mic Error / Transcribing Status */}
         {micError && (
-          <div className="mt-2.5 px-3 py-2 rounded-xl bg-cove-alert/10 border border-cove-alert/30 text-cove-alert text-xs flex items-start justify-between gap-2">
+          <div className="mt-2.5 px-3 py-2 rounded-xl bg-cove-alert/10 border border-cove-alert/25 text-cove-alert text-xs flex items-start justify-between gap-2">
             <div className="flex items-start gap-2">
               <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
               <span>{micError}</span>
@@ -165,139 +170,122 @@ export default function ConversationPanel({
         )}
 
         {isTranscribing && (
-          <div className="mt-2 px-3 py-1.5 rounded-xl bg-cove-plum/10 border border-cove-plum/20 text-cove-plum text-[11px] font-mono">
-            Transcribing your speech with ElevenLabs Scribe...
+          <div className="mt-2 px-3 py-1.5 rounded-xl bg-cove-plum/10 border border-cove-plum/20 text-cove-plum text-xs">
+            Transcribing speech…
           </div>
         )}
 
-        {/* 1-Click Flagship Scenarios Accordion Bar */}
-        {demoScenarios.length > 0 && (
-          <div className="mt-2.5 bg-cove-ivory/80 border border-cove-mauve/20 rounded-xl overflow-hidden">
-            <button
-              onClick={() => setShowDemos(!showDemos)}
-              className="w-full px-3 py-2 flex items-center justify-between text-xs text-cove-plum hover:bg-cove-sand/20 transition-colors"
-            >
-              <div className="flex items-center gap-1.5 font-medium">
-                <Sparkles size={12} className="text-cove-sand" />
-                <span>1-Click Flagship Journey Scenarios ({demoScenarios.length})</span>
-              </div>
-              {showDemos ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
-
-            {showDemos && (
-              <div className="p-2.5 border-t border-cove-mauve/20 grid grid-cols-1 sm:grid-cols-2 gap-2 bg-white">
-                {demoScenarios.map((sc) => (
-                  <button
-                    key={sc.id}
-                    disabled={Boolean(runningScenarioId)}
-                    onClick={() => onRunScenario && onRunScenario(sc)}
-                    className={`p-2 rounded-lg border text-left text-xs transition-all flex items-start justify-between gap-2 ${
-                      runningScenarioId === sc.id
-                        ? 'border-cove-plum bg-cove-sand/30 shadow-sm'
-                        : 'border-cove-mauve/20 hover:border-cove-plum hover:bg-cove-ivory'
-                    }`}
-                  >
-                    <div>
-                      <p className="font-serif font-semibold text-cove-noir text-[11px] line-clamp-1">
-                        {sc.title}
-                      </p>
-                      <p className="text-[10px] text-cove-mauve line-clamp-1 mt-0.5 font-sans">
-                        {sc.subtitle}
-                      </p>
-                    </div>
-                    <Play
-                      size={12}
-                      className={`flex-shrink-0 mt-0.5 ${
-                        runningScenarioId === sc.id ? 'text-cove-plum animate-spin' : 'text-cove-mauve'
-                      }`}
-                    />
-                  </button>
-                ))}
-              </div>
-            )}
+        {/* Collapsible Demo Scenarios Grid */}
+        {showDemos && demoScenarios.length > 0 && (
+          <div className="mt-2.5 p-2.5 rounded-xl bg-cove-ivory/80 border border-cove-mauve/20 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {demoScenarios.map((sc) => (
+              <button
+                key={sc.id}
+                disabled={Boolean(runningScenarioId)}
+                onClick={() => {
+                  setShowDemos(false)
+                  onRunScenario && onRunScenario(sc)
+                }}
+                className={`p-2.5 rounded-xl border text-left text-xs transition-all flex items-start justify-between gap-2 bg-white/90 ${
+                  runningScenarioId === sc.id
+                    ? 'border-cove-plum bg-cove-sand/25 shadow-sm'
+                    : 'border-cove-mauve/20 hover:border-cove-plum'
+                }`}
+              >
+                <div>
+                  <p className="font-serif font-semibold text-cove-noir text-[11px] line-clamp-1">
+                    {sc.title}
+                  </p>
+                  <p className="text-[10px] text-cove-mauve line-clamp-1 mt-0.5">
+                    {sc.subtitle}
+                  </p>
+                </div>
+                <Play
+                  size={12}
+                  className={`flex-shrink-0 mt-0.5 ${
+                    runningScenarioId === sc.id ? 'text-cove-plum animate-spin' : 'text-cove-mauve'
+                  }`}
+                />
+              </button>
+            ))}
           </div>
         )}
 
         {/* Dialogue Stream Container */}
         <div
           ref={chatScrollRef}
-          className={`mt-3 space-y-3.5 overflow-y-auto pr-2 ${
-            showDemos ? 'max-h-[340px]' : 'max-h-[440px]'
-          }`}
+          className="mt-3 space-y-3 overflow-y-auto pr-1.5 flex-1 min-h-0"
         >
           {dialogue.map((turn) => {
             const isCaller = turn.speaker === 'caller'
-            const isCove = turn.speaker === 'cove'
             const isSafetySystem = turn.speaker === 'system'
             const isStaff = turn.speaker === 'staff'
 
             return (
               <div
                 key={turn.id}
-                className={`flex gap-3 text-xs leading-relaxed ${
+                className={`flex gap-2.5 text-xs leading-relaxed ${
                   isCaller ? 'flex-row-reverse' : 'flex-row'
                 }`}
               >
-                {/* Speaker Avatar Icon */}
                 <div
-                  className={`w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 text-[11px] font-mono ${
+                  className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 ${
                     isCaller
                       ? 'bg-cove-plum text-cove-ivory'
                       : isSafetySystem
                       ? 'bg-cove-alert text-white shadow-alert-glow'
                       : isStaff
                       ? 'bg-cove-success text-white'
-                      : 'bg-cove-sand text-cove-noir font-bold'
+                      : 'bg-cove-sand/70 text-cove-noir'
                   }`}
                 >
                   {isCaller ? (
-                    <User size={13} />
+                    <User size={15} />
                   ) : isSafetySystem ? (
-                    <ShieldAlert size={14} />
+                    <ShieldAlert size={15} />
                   ) : isStaff ? (
-                    <UserCheck size={14} />
+                    <UserCheck size={15} />
                   ) : (
-                    <Bot size={13} />
+                    <Bot size={15} />
                   )}
                 </div>
 
-                {/* Speech Bubble */}
                 <div
-                  className={`max-w-[82%] rounded-2xl p-3.5 border transition-all ${
+                  className={`max-w-[82%] rounded-2xl px-4 py-3 transition-all ${
                     isCaller
-                      ? 'bg-cove-plum text-cove-ivory border-cove-plum/50 rounded-tr-sm'
+                      ? 'bg-cove-plum text-cove-ivory rounded-tr-sm shadow-sm'
                       : isSafetySystem
-                      ? 'bg-cove-alert/10 text-cove-noir border-cove-alert shadow-alert-glow rounded-tl-sm'
+                      ? 'bg-cove-alert/10 text-cove-noir border border-cove-alert/40 rounded-tl-sm'
                       : isStaff
-                      ? 'bg-cove-success/10 text-cove-noir border-cove-success rounded-tl-sm'
-                      : 'bg-cove-ivory/80 text-cove-noir border-cove-mauve/25 rounded-tl-sm'
+                      ? 'bg-cove-success/10 text-cove-noir border border-cove-success/35 rounded-tl-sm'
+                      : 'bg-cove-ivory/90 text-cove-noir border border-cove-mauve/20 rounded-tl-sm'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3 mb-1">
                     <span
-                      className={`font-serif font-semibold text-[11px] ${
+                      className={`font-medium text-xs ${
                         isCaller
                           ? 'text-cove-sand'
                           : isSafetySystem
-                          ? 'text-cove-alert font-bold'
+                          ? 'text-cove-alert font-semibold'
                           : isStaff
-                          ? 'text-cove-success font-bold'
+                          ? 'text-cove-success font-semibold'
                           : 'text-cove-plum'
                       }`}
                     >
                       {turn.speakerName}
                     </span>
-                    <span className="font-mono text-[9px] text-cove-mauve">
+                    <span className={`font-mono text-[11px] ${isCaller ? 'text-cove-sand/70' : 'text-cove-mauve'}`}>
                       {turn.timestamp}
                     </span>
                   </div>
 
-                  <p className="text-xs">{turn.text}</p>
+                  <p className="text-sm leading-relaxed">{turn.text}</p>
 
                   {turn.toolCall && (
-                    <div className="mt-2 pt-1.5 border-t border-cove-mauve/20 flex items-center gap-1.5 text-[10px] font-mono text-cove-plum">
-                      <Sparkles size={11} className="text-cove-sand" />
-                      <span>Triggered Tool: {turn.toolCall}</span>
+                    <div className="mt-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/80 border border-cove-mauve/20 text-[10px] font-mono text-cove-plum">
+                      <Sparkles size={10} className="text-cove-plum" />
+                      <span>{turn.toolCall}</span>
                     </div>
                   )}
                 </div>
@@ -305,13 +293,12 @@ export default function ConversationPanel({
             )
           })}
 
-          {/* Live Interim Speech Bubble */}
           {interimTranscript && (
-            <div className="flex gap-3 text-xs flex-row-reverse animate-pulse">
-              <div className="w-7 h-7 rounded-xl bg-cove-plum/40 text-cove-ivory flex items-center justify-center flex-shrink-0">
+            <div className="flex gap-2.5 text-xs flex-row-reverse animate-pulse">
+              <div className="w-7 h-7 rounded-full bg-cove-plum/40 text-cove-ivory flex items-center justify-center flex-shrink-0">
                 <User size={13} />
               </div>
-              <div className="max-w-[82%] bg-cove-plum/10 text-cove-noir border border-cove-plum/30 rounded-2xl p-3 rounded-tr-sm italic font-mono text-xs">
+              <div className="max-w-[82%] bg-cove-plum/10 text-cove-noir border border-cove-plum/25 rounded-2xl px-3.5 py-2.5 rounded-tr-sm italic text-xs">
                 &ldquo;{interimTranscript}&hellip;&rdquo;
               </div>
             </div>
@@ -319,67 +306,63 @@ export default function ConversationPanel({
         </div>
       </div>
 
-      {/* Input & Quick Scenarios Bottom Bar */}
-      <div className="pt-3 border-t border-cove-mauve/20 space-y-2">
-        {/* Quick prompt injection chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          <span className="text-[10px] font-mono text-cove-mauve uppercase flex-shrink-0">
-            Simulate:
-          </span>
+      {/* Bottom Input & Clean Prompt Suggestions */}
+      <div className="pt-3.5 mt-2 border-t border-cove-mauve/15 space-y-2.5">
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
           {quickPrompts.map((p, i) => (
             <button
               key={i}
               onClick={() => onSendTextTurn(p.text)}
-              className="text-[11px] font-sans px-2.5 py-1 rounded-lg bg-cove-ivory border border-cove-mauve/30 text-cove-plum hover:bg-cove-sand/40 hover:text-cove-noir transition-all flex-shrink-0 whitespace-nowrap"
+              className="text-xs px-3 py-1.5 rounded-full bg-cove-ivory/90 border border-cove-mauve/25 text-cove-plum hover:bg-cove-sand/40 hover:text-cove-noir transition-all flex-shrink-0 whitespace-nowrap"
             >
               {p.label}
             </button>
           ))}
         </div>
 
-        {/* Text Input Fallback & Live Mic Bar (Figma Input Text 8px pattern) */}
-        <div className="flex items-center gap-2 bg-white border border-cove-mauve/40 rounded-[8px] px-2.5 py-1.5 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15 transition-all">
+        <div className="flex items-center gap-2.5 bg-white border border-cove-mauve/30 rounded-full px-3 py-2 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15 transition-all shadow-sm">
           {onToggleLiveMic && (
             <button
               type="button"
               onClick={onToggleLiveMic}
-              className={`px-2.5 py-1.5 rounded-[6px] text-xs font-medium flex items-center gap-1.5 transition-all flex-shrink-0 ${
+              className={`px-3.5 py-1.5 rounded-full text-[13px] font-medium flex items-center gap-1.5 transition-all flex-shrink-0 ${
                 isLiveMicActive
                   ? 'bg-cove-alert text-white shadow-sm animate-pulse'
                   : 'bg-cove-plum text-cove-ivory hover:bg-cove-noir'
               }`}
-              title={isLiveMicActive ? 'Stop Microphone' : 'Start Speaking to Asha'}
+              title={isLiveMicActive ? 'Stop Microphone' : 'Start Speaking'}
             >
-              {isLiveMicActive ? <Mic size={13} /> : <MicOff size={13} />}
-              <span>{isLiveMicActive ? (sttMode === 'elevenlabs_recorder' ? 'Listening (EL)' : 'Listening') : 'Speak'}</span>
+              {isLiveMicActive ? <Mic size={14} /> : <MicOff size={14} />}
+              <span>{isLiveMicActive ? 'Listening' : 'Speak'}</span>
             </button>
           )}
+
           {isLiveMicActive && sttMode === 'elevenlabs_recorder' && onCommitRecordedTurn && (
             <button
               type="button"
               onClick={onCommitRecordedTurn}
-              className="px-2 py-1 rounded-[6px] bg-cove-success text-white text-[11px] font-medium flex-shrink-0 hover:opacity-90"
-              title="Send recorded speech now"
+              className="px-3 py-1.5 rounded-full bg-cove-success text-white text-xs font-medium flex-shrink-0 hover:opacity-90"
             >
               Send Audio
             </button>
           )}
+
           <input
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder={isListening ? 'Speak into your microphone or type here...' : "Speak via Mic or type (e.g. 'I need to book tomorrow 10:30 AM')..."}
-            className="flex-1 bg-transparent text-[13px] text-cove-noir placeholder-cove-mauve/65 focus:outline-none min-w-0"
+            placeholder={isListening ? 'Listening… or type your message here' : 'Type or speak to Asha…'}
+            className="flex-1 bg-transparent text-sm text-cove-noir placeholder-cove-mauve/65 focus:outline-none min-w-0 px-1"
           />
+
           <button
             type="button"
             onClick={handleSend}
-            className="h-7 px-2.5 rounded-[6px] bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center gap-1 text-[11px] font-medium transition-all flex-shrink-0"
-            title="Send text turn"
+            className="h-9 px-4 rounded-full bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center gap-1.5 text-[13px] font-medium transition-all flex-shrink-0"
           >
             <span>Send</span>
-            <CornerDownLeft size={12} />
+            <CornerDownLeft size={14} />
           </button>
         </div>
       </div>

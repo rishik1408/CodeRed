@@ -1,7 +1,25 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { api, AUTH_TOKEN_KEY, AuthUser, isStaticPagesHost, LoginResponse } from '../lib/api'
 
-const STATIC_DEMO_ACCOUNTS: AuthUser[] = [
+export const STATIC_DEMO_ACCOUNTS: AuthUser[] = [
+  {
+    user_id: 'USR-P01',
+    email: 'rohan@patient.cove.in',
+    full_name: 'Rohan Verma',
+    role: 'patient',
+    department: 'Patient Portal',
+    patient_id: 'PAT-1001',
+    phone: '9876543210',
+  },
+  {
+    user_id: 'USR-P02',
+    email: 'lakshmi@patient.cove.in',
+    full_name: 'Lakshmi Narayanan',
+    role: 'patient',
+    department: 'Patient Portal',
+    patient_id: 'PAT-1002',
+    phone: '9845012345',
+  },
   {
     user_id: 'USR-001',
     email: 'reception@covehospital.in',
@@ -27,11 +45,20 @@ const STATIC_DEMO_ACCOUNTS: AuthUser[] = [
 
 const STATIC_DEMO_USER_KEY = 'cove_static_demo_user'
 
+export interface RegisterPatientInput {
+  full_name: string
+  phone: string
+  dob: string
+  email: string
+  password: string
+}
+
 interface AuthContextValue {
   user: AuthUser | null
   loading: boolean
   demoAccounts: AuthUser[]
   login: (email: string, password: string) => Promise<void>
+  registerPatientAccount: (input: RegisterPatientInput) => Promise<void>
   loginAsDemo: (email: string) => Promise<void>
   logout: () => void
 }
@@ -88,7 +115,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isStaticPagesHost()) {
       const matched = STATIC_DEMO_ACCOUNTS.find((a) => a.email.toLowerCase() === cleanEmail)
       if (!matched || password !== 'cove-demo-2026') {
-        throw new Error('Use one of the demo hospital staff accounts (password: cove-demo-2026).')
+        throw new Error('Use one of the demo accounts (password: cove-demo-2026).')
       }
       localStorage.setItem(STATIC_DEMO_USER_KEY, JSON.stringify(matched))
       setUser(matched)
@@ -103,7 +130,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(AUTH_TOKEN_KEY, res.token)
       setUser(res.user)
     } catch (err) {
-      // Allow demo accounts cleanly if backend is unreachable
       const matched = STATIC_DEMO_ACCOUNTS.find((a) => a.email.toLowerCase() === cleanEmail)
       if (matched && password === 'cove-demo-2026' && err instanceof Error && err.message.includes('Failed to fetch')) {
         localStorage.setItem(STATIC_DEMO_USER_KEY, JSON.stringify(matched))
@@ -112,6 +138,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       throw err
     }
+  }, [])
+
+  const registerPatientAccount = useCallback(async (input: RegisterPatientInput) => {
+    if (isStaticPagesHost()) {
+      const digits = input.phone.replace(/\D/g, '').slice(-10)
+      const created: AuthUser = {
+        user_id: `USR-${Date.now().toString(36).toUpperCase()}`,
+        email: input.email.trim().toLowerCase(),
+        full_name: input.full_name.trim(),
+        role: 'patient',
+        department: 'Patient Portal',
+        patient_id: `PAT-${Math.floor(2000 + Math.random() * 7000)}`,
+        phone: digits,
+      }
+      localStorage.setItem(STATIC_DEMO_USER_KEY, JSON.stringify(created))
+      setUser(created)
+      return
+    }
+
+    const res = await api<LoginResponse>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+    localStorage.setItem(AUTH_TOKEN_KEY, res.token)
+    setUser(res.user)
   }, [])
 
   const loginAsDemo = useCallback(
@@ -128,7 +179,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [])
 
   return (
-    <AuthContext.Provider value={{ user, loading, demoAccounts, login, loginAsDemo, logout }}>
+    <AuthContext.Provider value={{ user, loading, demoAccounts, login, registerPatientAccount, loginAsDemo, logout }}>
       {children}
     </AuthContext.Provider>
   )
