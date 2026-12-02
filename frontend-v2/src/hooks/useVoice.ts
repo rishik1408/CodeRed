@@ -60,9 +60,15 @@ export function useVoice({
   const analyserRef = useRef<AnalyserNode | null>(null)
   const rafRef = useRef<number>(0)
   const silenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const restartTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const shouldListenRef = useRef(false)
   const speechDetectedInClipRef = useRef(false)
+  const discardClipRef = useRef(false)
+  const speechFramesRef = useRef(0)
+  const bargeInFramesRef = useRef(0)
+  const noiseFloorRef = useRef(0.01)
+  const echoCooldownUntilRef = useRef(0)
   const modeRef = useRef<SttMode>(preferRecorder ? 'elevenlabs_recorder' : 'browser_asr')
 
   // Keep latest callbacks & flags in refs so loops/listeners never go stale
@@ -72,6 +78,7 @@ export function useVoice({
   const onBargeInRef = useRef(onBargeInDetected)
   const isSpeakingRef = useRef(isAssistantSpeaking)
   const languageRef = useRef(language)
+  const preferRecorderRef = useRef(preferRecorder)
 
   useEffect(() => {
     onTranscriptRef.current = onTranscript
@@ -86,15 +93,17 @@ export function useVoice({
     onBargeInRef.current = onBargeInDetected
   }, [onBargeInDetected])
   useEffect(() => {
-    isSpeakingRef.current = isAssistantSpeaking
-  }, [isAssistantSpeaking])
-  useEffect(() => {
     languageRef.current = language
   }, [language])
+  useEffect(() => {
+    preferRecorderRef.current = preferRecorder
+  }, [preferRecorder])
 
   const clearMicError = useCallback(() => setMicError(null), [])
 
   const startRecorderSession = useCallback((stream: MediaStream) => {
+    if (!shouldListenRef.current || isSpeakingRef.current) return
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') return
     if (typeof MediaRecorder === 'undefined') {
       setSupported(false)
       setMicError('Audio recording is not supported in this browser. Use the text input below.')
@@ -109,7 +118,10 @@ export function useVoice({
 
     recordedChunksRef.current = []
     speechDetectedInClipRef.current = false
+    discardClipRef.current = false
+    speechFramesRef.current = 0
 
+    // Keep EVERY chunk from start(200) so the WebM/MP4 container header chunk[0] is always intact
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
         recordedChunksRef.current.push(ev.data)
@@ -117,32 +129,69 @@ export function useVoice({
     }
 
     recorder.onstop = () => {
-      const hadSpeech = speechDetectedInClipRef.current
+      const shouldSend = !discardClipRef.current && speechDetectedInClipRef.current && speechFramesRef.current >= 3
       const chunks = recordedChunksRef.current
       recordedChunksRef.current = []
       speechDetectedInClipRef.current = false
+      discardClipRef.current = false
+      speechFramesRef.current = 0
+      mediaRecorderRef.current = null
 
-      if (chunks.length > 0 && hadSpeech) {
+      if (shouldSend && chunks.length > 0) {
         const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' })
-        if (blob.size > 1200) {
+        if (blob.size > 2000) {
           onAudioCapturedRef.current?.(blob)
         }
       }
 
-      if (shouldListenRef.current && streamRef.current) {
-        setTimeout(() => {
-          if (shouldListenRef.current && streamRef.current) {
+      if (shouldListenRef.current && streamRef.current && !isSpeakingRef.current && modeRef.current === 'elevenlabs_recorder') {
+        if (restartTimer.current) clearTimeout(restartTimer.current)
+        restartTimer.current = setTimeout(() => {
+          if (shouldListenRef.current && streamRef.current && !isSpeakingRef.current) {
             startRecorderSession(streamRef.current)
           }
-        }, 120)
+        }, 100)
       }
     }
 
     mediaRecorderRef.current = recorder
-    recorder.start(250)
+    recorder.start(200)
   }, [])
 
-  // VAD energy loop (drives waveform, barge-in, and silence auto-commit)
+  // Handle AI speaking start/stop cleanly: discard echo clip while AI talks, start fresh headered clip after cooldown
+  useEffect(() => {
+    const wasSpeaking = isSpeakingRef.current
+    isSpeakingRef.current = isAssistantSpeaking
+
+    if (!wasSpeaking && isAssistantSpeaking) {
+      if (silenceTimer.current) {
+        clearTimeout(silenceTimer.current)
+        silenceTimer.current = null
+      }
+      if (restartTimer.current) {
+        clearTimeout(restartTimer.current)
+        restartTimer.current = null
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        discardClipRef.current = true
+        try {
+          mediaRecorderRef.current.stop()
+        } catch {}
+      }
+    } else if (wasSpeaking && !isAssistantSpeaking) {
+      echoCooldownUntilRef.current = Date.now() + 380
+      if (shouldListenRef.current && streamRef.current && modeRef.current === 'elevenlabs_recorder') {
+        if (restartTimer.current) clearTimeout(restartTimer.current)
+        restartTimer.current = setTimeout(() => {
+          if (shouldListenRef.current && streamRef.current && !isSpeakingRef.current) {
+            startRecorderSession(streamRef.current)
+          }
+        }, 380)
+      }
+    }
+  }, [isAssistantSpeaking, startRecorderSession])
+
+  // Adaptive VAD energy loop (calibrates ambient noise floor, suppresses AI speaker echo, detects speech pauses)
   const startEnergyLoop = useCallback(() => {
     const analyser = analyserRef.current
     if (!analyser) return
@@ -156,12 +205,41 @@ export function useVoice({
       const rms = Math.sqrt(sum / buf.length) / 128
       setEnergy(rms)
 
-      if (isSpeakingRef.current && rms > 0.14) {
-        onBargeInRef.current?.()
+      const inEchoWindow = isSpeakingRef.current || Date.now() < echoCooldownUntilRef.current
+
+      // Require sustained high mic energy (>0.22 for 4+ frames) to auto-barge-in while AI speaks
+      if (isSpeakingRef.current) {
+        if (rms > 0.22) {
+          bargeInFramesRef.current += 1
+          if (bargeInFramesRef.current >= 4) {
+            bargeInFramesRef.current = 0
+            echoCooldownUntilRef.current = 0
+            onBargeInRef.current?.()
+          }
+        } else {
+          bargeInFramesRef.current = 0
+        }
+        rafRef.current = requestAnimationFrame(tick)
+        return
+      }
+      bargeInFramesRef.current = 0
+
+      if (inEchoWindow) {
+        rafRef.current = requestAnimationFrame(tick)
+        return
       }
 
-      if (rms > 0.028) {
-        speechDetectedInClipRef.current = true
+      // Smoothly adapt ambient noise floor when below speech threshold
+      const speechThreshold = Math.min(0.055, Math.max(0.011, noiseFloorRef.current * 2.4))
+      if (rms < speechThreshold) {
+        noiseFloorRef.current = noiseFloorRef.current * 0.96 + rms * 0.04
+      }
+
+      if (rms >= speechThreshold) {
+        speechFramesRef.current += 1
+        if (speechFramesRef.current >= 3) {
+          speechDetectedInClipRef.current = true
+        }
         if (silenceTimer.current) {
           clearTimeout(silenceTimer.current)
           silenceTimer.current = null
@@ -176,7 +254,7 @@ export function useVoice({
           } else {
             onVADSilenceRef.current()
           }
-        }, 1500)
+        }, 1100)
       }
 
       rafRef.current = requestAnimationFrame(tick)
@@ -186,6 +264,10 @@ export function useVoice({
 
   const stopListening = useCallback(() => {
     shouldListenRef.current = false
+    if (restartTimer.current) {
+      clearTimeout(restartTimer.current)
+      restartTimer.current = null
+    }
     try {
       recognitionRef.current?.stop()
     } catch {}
@@ -193,7 +275,6 @@ export function useVoice({
 
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
-        // Commit any captured speech when user explicitly stops mic
         mediaRecorderRef.current.stop()
       } catch {}
     }
@@ -231,10 +312,12 @@ export function useVoice({
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
+          channelCount: 1,
         },
       })
       streamRef.current = stream
       shouldListenRef.current = true
+      noiseFloorRef.current = 0.01
       setSupported(true)
       setMicError(null)
 
@@ -255,7 +338,7 @@ export function useVoice({
       }
       const SpeechRec = win.SpeechRecognition ?? win.webkitSpeechRecognition
 
-      if (preferRecorder || !SpeechRec) {
+      if (preferRecorderRef.current || !SpeechRec) {
         startRecorderSession(stream)
         setTurnState('listening')
         return true
@@ -272,6 +355,9 @@ export function useVoice({
         rec.continuous = true
 
         rec.onresult = (e) => {
+          if (isSpeakingRef.current || Date.now() < echoCooldownUntilRef.current) {
+            return
+          }
           for (let i = e.resultIndex; i < e.results.length; i++) {
             const t = e.results[i][0].transcript
             onTranscriptRef.current(t, e.results[i].isFinal)
@@ -287,8 +373,6 @@ export function useVoice({
             stopListening()
             return
           }
-          // Embedded/Chromium browsers often fire 'network' or 'service-not-allowed' for Web Speech API;
-          // fall back seamlessly to MediaRecorder + backend ElevenLabs Scribe STT.
           if (e.error === 'network' || e.error === 'service-not-allowed' || e.error === 'language-not-supported') {
             try {
               rec.onend = null
@@ -316,7 +400,7 @@ export function useVoice({
                   if (streamRef.current) startRecorderSession(streamRef.current)
                 }
               }
-            }, 150)
+            }, 120)
           } else if (!shouldListenRef.current) {
             setTurnState('idle')
           }
@@ -342,12 +426,17 @@ export function useVoice({
       setTurnState('idle')
       return false
     }
-  }, [preferRecorder, startEnergyLoop, startRecorderSession, stopListening])
+  }, [startEnergyLoop, startRecorderSession, stopListening])
 
   const commitRecordedTurn = useCallback(() => {
     if (modeRef.current === 'elevenlabs_recorder' && mediaRecorderRef.current?.state === 'recording') {
       speechDetectedInClipRef.current = true
+      speechFramesRef.current = Math.max(speechFramesRef.current, 3)
       mediaRecorderRef.current.stop()
+    } else if (modeRef.current === 'browser_asr') {
+      try {
+        recognitionRef.current?.stop()
+      } catch {}
     }
   }, [])
 

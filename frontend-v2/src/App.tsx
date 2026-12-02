@@ -514,7 +514,7 @@ function CoveConsole() {
     }
   }, [journeyData.id, stopAllSpeech])
 
-  // Dual-mode Voice hook (Web Speech API + MediaRecorder ElevenLabs Scribe STT fallback)
+  // Dual-mode Voice hook (prefers ElevenLabs Scribe STT when configured for high EN/HI/Hinglish accuracy, with Web Speech fallback)
   const {
     sttMode,
     micError,
@@ -525,14 +525,14 @@ function CoveConsole() {
     commitRecordedTurn,
   } = useVoice({
     language: currentLanguage === 'hi' ? 'hi-IN' : 'en-IN',
+    preferRecorder: elevenLabsConfigured,
     isAssistantSpeaking: journeyData.turnStatus === 'speaking',
     onTranscript: (text, final) => {
-      if (isSpeakingRef.current && text.trim().length > 2) {
-        handleBargeIn()
-      }
       if (final) {
         setInterimTranscript('')
-        handleSendTextTurn(text, 'voice')
+        if (text.trim().length > 1) {
+          handleSendTextTurn(text.trim(), 'voice')
+        }
       } else {
         setInterimTranscript(text)
         if (voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
@@ -541,10 +541,10 @@ function CoveConsole() {
       }
     },
     onVADSilence: () => {
+      // In browser_asr mode, restart recognition cleanly only if an interim phrase lingered without finalizing
       const pending = interimRef.current.trim()
       if (pending) {
-        setInterimTranscript('')
-        handleSendTextTurn(pending, 'voice')
+        commitRecordedTurn()
       }
     },
     onAudioCaptured: async (blob) => {

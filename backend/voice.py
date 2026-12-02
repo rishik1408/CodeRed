@@ -136,10 +136,9 @@ async def transcribe_elevenlabs_stt(
 
     form_data: dict[str, str] = {
         "model_id": settings.elevenlabs_stt_model_id,
+        "tag_audio_events": "false",
     }
-    if language == "en":
-        form_data["language_code"] = "eng"
-    elif language == "hi":
+    if language == "hi":
         form_data["language_code"] = "hin"
 
     async with httpx.AsyncClient(timeout=30.0) as client:
@@ -152,8 +151,11 @@ async def transcribe_elevenlabs_stt(
         if resp.status_code >= 400:
             raise VoiceUpstreamError(resp.status_code, resp.text[:400])
         body = resp.json()
+        raw_text = (body.get("text") or "").strip()
+        # Strip any residual parenthesized/bracketed non-speech event tags
+        clean_text = re.sub(r"(\([^)]*\)|\[[^\]]*\])", "", raw_text).strip()
         return {
-            "text": (body.get("text") or "").strip(),
+            "text": clean_text,
             "language_code": body.get("language_code"),
             "provider": "elevenlabs_scribe",
         }
