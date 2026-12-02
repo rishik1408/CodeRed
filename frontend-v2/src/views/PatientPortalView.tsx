@@ -21,6 +21,7 @@ import {
   Zap,
 } from 'lucide-react'
 import CoveLogo from '../components/CoveLogo'
+import ShapeGrid from '../components/ShapeGrid'
 import { DsTag } from '../components/ds'
 import type { CoveJourneyData, TurnDialogue } from '../data/coveJourneys'
 import type { SttMode } from '../hooks/useVoice'
@@ -189,34 +190,54 @@ export default function PatientPortalView({
   }
 
   return (
-    <div className="min-h-screen bg-cove-ivory text-cove-noir flex flex-col font-sans">
-      {/* Patient Portal Header — Clean & Uncluttered */}
-      <header className="sticky top-0 z-40 w-full bg-cove-noir text-cove-ivory border-b border-cove-plum/40 shadow-cove-deep">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <CoveLogo theme="dark" size="sm" showTagline={true} />
-            <DsTag variant="sand" border={false} className="hidden sm:inline-flex">
+    <div className="relative min-h-screen lg:h-screen lg:overflow-hidden bg-cove-ivory text-cove-noir flex flex-col font-sans overflow-x-hidden">
+      {/* Interactive ShapeGrid Backdrop */}
+      <div className="fixed inset-0 pointer-events-none z-0">
+        <ShapeGrid
+          shape="hexagon"
+          direction="diagonal"
+          lineColor="rgba(138, 108, 134, 0.22)"
+          hoverColor="#4C324B"
+          hoverFillColor="#E6C8B2"
+          fillOpacity={0.25}
+          cellSize={44}
+          lineWidth={1}
+          speed={0.45}
+          glow={0.35}
+          twinkle={0.12}
+          fade={0.95}
+          clickCascade={true}
+        />
+      </div>
+
+      <div className="relative z-10 flex-1 flex flex-col min-h-0">
+      {/* Patient Portal Header — Bigger & Clear */}
+      <header className="sticky top-0 z-40 w-full bg-cove-noir/95 backdrop-blur-md text-cove-ivory border-b border-cove-plum/45 shadow-cove-deep flex-shrink-0">
+        <div className="max-w-[1600px] mx-auto px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <CoveLogo theme="dark" size="lg" showTagline={true} />
+            <DsTag variant="sand" border={false} className="hidden sm:inline-flex h-[26px] px-3 text-xs">
               Patient Voice Concierge
             </DsTag>
           </div>
 
           {/* Verified Profile Pill (Proof that Asha already knows them) */}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-cove-noir-subtle border border-cove-plum/50 text-xs">
-            <CheckCircle2 size={13} className="text-cove-success shrink-0" />
+          <div className="flex items-center gap-2.5 px-4 py-2 rounded-full bg-cove-noir-subtle border border-cove-plum/50 text-sm">
+            <CheckCircle2 size={15} className="text-cove-success shrink-0" />
             <span className="font-medium text-cove-ivory">{user.full_name}</span>
-            <span className="text-cove-mauve font-mono text-[11px] hidden md:inline">
+            <span className="text-cove-mauve font-mono text-xs hidden md:inline">
               {user.patient_id || 'VERIFIED'} · {maskedPhone}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             {/* Language selector */}
-            <div className="flex items-center gap-1 bg-cove-noir-subtle border border-cove-plum/50 rounded-lg px-2 py-1 text-xs">
-              <Globe size={12} className="text-cove-sand" />
+            <div className="flex items-center gap-1.5 bg-cove-noir-subtle border border-cove-plum/50 rounded-full px-3.5 py-2 text-xs">
+              <Globe size={14} className="text-cove-sand" />
               <select
                 value={currentLanguage}
                 onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'auto')}
-                className="bg-transparent text-cove-ivory text-xs focus:outline-none"
+                className="bg-transparent text-cove-ivory text-xs font-medium focus:outline-none"
               >
                 <option value="auto" className="text-cove-noir">Auto (EN/HI)</option>
                 <option value="en" className="text-cove-noir">English</option>
@@ -228,7 +249,7 @@ export default function PatientPortalView({
               <select
                 value={selectedVoiceId}
                 onChange={(e) => onSelectVoice(e.target.value)}
-                className="hidden lg:block bg-cove-noir-subtle border border-cove-plum/50 text-cove-ivory text-xs rounded-lg px-2.5 py-1.5 max-w-[155px] focus:outline-none"
+                className="hidden lg:block bg-cove-noir-subtle border border-cove-plum/50 text-cove-ivory text-xs font-medium rounded-full px-3.5 py-2 max-w-[175px] focus:outline-none"
                 title="Choose Asha's voice"
               >
                 {voiceOptions.map((v) => (
@@ -242,37 +263,37 @@ export default function PatientPortalView({
             <button
               type="button"
               onClick={onOpenVoiceSettings}
-              className="p-2 rounded-lg bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/85 transition-colors border border-cove-plum/50"
+              className="p-2.5 rounded-full bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/90 transition-colors border border-cove-plum/50"
               title={elevenLabsConfigured ? 'ElevenLabs Voice Settings' : 'Voice Settings'}
             >
-              <Sliders size={14} />
+              <Sliders size={15} />
             </button>
 
             <button
               type="button"
               onClick={onToggleTts}
-              className="p-2 rounded-lg bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/85 transition-colors border border-cove-plum/50"
+              className="p-2.5 rounded-full bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/90 transition-colors border border-cove-plum/50"
               title={ttsEnabled ? 'Mute Voice Output' : 'Unmute Voice Output'}
             >
-              {ttsEnabled ? <Volume2 size={14} /> : <VolumeX size={14} className="text-cove-mauve" />}
+              {ttsEnabled ? <Volume2 size={15} /> : <VolumeX size={15} className="text-cove-mauve" />}
             </button>
 
             <button
               type="button"
               onClick={onLogout}
-              className="px-3 py-1.5 rounded-lg bg-cove-plum/40 hover:bg-cove-plum text-cove-ivory text-xs font-medium flex items-center gap-1.5 border border-cove-plum/50"
+              className="px-4 py-2 rounded-full bg-cove-plum/40 hover:bg-cove-plum text-cove-ivory text-xs font-semibold flex items-center gap-1.5 border border-cove-plum/50"
             >
-              <LogOut size={13} />
+              <LogOut size={14} />
               <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-4 sm:px-8 py-4 flex flex-col gap-4">
         {/* Emergency Clinical Safety Alert (Patient-friendly version) */}
         {isEscalated && (
-          <div className="rounded-2xl bg-cove-alert-bg border-2 border-cove-alert p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-alert-glow">
+          <div className="rounded-2xl bg-cove-alert-bg border-2 border-cove-alert p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-alert-glow flex-shrink-0">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-cove-alert text-white flex items-center justify-center shrink-0 animate-pulse">
                 <AlertTriangle size={20} />
@@ -296,28 +317,28 @@ export default function PatientPortalView({
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           {/* PRIMARY VOICE-FIRST CONSOLE (7 cols) */}
-          <section className="lg:col-span-7 cove-card p-5 space-y-5">
+          <section className="lg:col-span-7 cove-card p-4 sm:p-5 flex flex-col gap-3.5 lg:h-full lg:min-h-0 bg-white/95 backdrop-blur-sm">
             {/* Voice Hero Stage */}
-            <div className="rounded-2xl bg-gradient-to-br from-cove-noir via-[#28152B] to-cove-plum text-cove-ivory p-6 flex flex-col items-center text-center relative overflow-hidden">
-              <div className="w-full flex items-center justify-between text-[11px] font-mono text-cove-sand/85 mb-3">
+            <div className="rounded-2xl bg-gradient-to-br from-cove-noir via-[#28152B] to-cove-plum text-cove-ivory p-5 flex flex-col items-center text-center relative overflow-hidden flex-shrink-0">
+              <div className="w-full flex items-center justify-between text-[11px] font-mono text-cove-sand/85 mb-2">
                 <span className="flex items-center gap-1.5">
                   <ShieldCheck size={13} className="text-cove-success" />
                   Profile Recognized: {firstName} ({maskedPhone})
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px]">
+                <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[10px]">
                   {elevenLabsConfigured ? 'ElevenLabs Voice' : 'Browser Voice'}
                 </span>
               </div>
 
               {/* Reactive Voice Orb */}
-              <div className="relative my-3 flex items-center justify-center">
+              <div className="relative my-2 flex items-center justify-center">
                 <div
                   className="absolute rounded-full bg-cove-sand/20 transition-transform duration-100 pointer-events-none"
                   style={{
-                    width: '124px',
-                    height: '124px',
+                    width: '110px',
+                    height: '110px',
                     transform: isLiveMicActive
                       ? `scale(${1 + Math.min(0.65, micEnergy * 4.5)})`
                       : isSpeaking
@@ -328,7 +349,7 @@ export default function PatientPortalView({
                 <button
                   type="button"
                   onClick={onToggleLiveMic}
-                  className={`relative z-10 w-24 h-24 rounded-full flex flex-col items-center justify-center gap-1 font-semibold shadow-cove-deep transition-all ${
+                  className={`relative z-10 w-[86px] h-[86px] rounded-full flex flex-col items-center justify-center gap-1 font-semibold shadow-cove-deep transition-all ${
                     isLiveMicActive
                       ? 'bg-cove-alert text-white ring-4 ring-white/25'
                       : isSpeaking
@@ -339,19 +360,19 @@ export default function PatientPortalView({
                 >
                   {isLiveMicActive ? (
                     <>
-                      <Mic size={28} className="animate-pulse" />
-                      <span className="text-[10px] uppercase tracking-wider">Listening</span>
+                      <Mic size={26} className="animate-pulse" />
+                      <span className="text-[9px] uppercase tracking-wider">Listening</span>
                     </>
                   ) : (
                     <>
-                      <MicOff size={26} />
-                      <span className="text-[10px] uppercase tracking-wider">Tap to Speak</span>
+                      <MicOff size={24} />
+                      <span className="text-[9px] uppercase tracking-wider">Tap to Speak</span>
                     </>
                   )}
                 </button>
               </div>
 
-              <h1 className="font-serif text-xl sm:text-2xl font-bold text-white mt-2">
+              <h1 className="font-serif text-lg sm:text-xl font-bold text-white mt-1">
                 {isTranscribing
                   ? 'Understanding what you said…'
                   : isThinking
@@ -364,12 +385,12 @@ export default function PatientPortalView({
                     : 'Listening — speak naturally in English or Hindi'
                   : `Namaste ${firstName}! Tap the mic and just speak`}
               </h1>
-              <p className="text-xs text-cove-ivory/75 max-w-md mt-1">
+              <p className="text-[11px] text-cove-ivory/75 max-w-md mt-0.5">
                 Because you are logged in, Asha already knows your name, phone, and profile — just state what you need.
               </p>
 
               {/* Voice Control Action Row */}
-              <div className="flex flex-wrap items-center justify-center gap-2.5 mt-4">
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
                 {isLiveMicActive && sttMode === 'elevenlabs_recorder' && (
                   <button
                     type="button"
@@ -402,7 +423,7 @@ export default function PatientPortalView({
 
             {/* Mic Error Banner */}
             {micError && (
-              <div className="px-3.5 py-2.5 rounded-xl bg-cove-alert-bg border border-cove-alert/35 text-cove-alert text-xs flex items-start justify-between gap-2">
+              <div className="px-3.5 py-2 rounded-xl bg-cove-alert-bg border border-cove-alert/35 text-cove-alert text-xs flex items-start justify-between gap-2 flex-shrink-0">
                 <span>{micError}</span>
                 <button type="button" onClick={onClearMicError}>
                   <X size={14} />
@@ -411,7 +432,7 @@ export default function PatientPortalView({
             )}
 
             {/* Quick Voice-Intent Shortcuts */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 flex-shrink-0">
               <span className="text-[10px] font-mono text-cove-mauve uppercase shrink-0">Quick Ask:</span>
               {quickVoicePrompts.map((p) => (
                 <button
@@ -426,7 +447,7 @@ export default function PatientPortalView({
             </div>
 
             {/* Supplementary Live Conversation Feed */}
-            <div ref={chatScrollRef} className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+            <div ref={chatScrollRef} className="flex-1 min-h-[140px] space-y-3 overflow-y-auto pr-1">
               {journey.dialogue.map((turn: TurnDialogue) => {
                 const isCaller = turn.speaker === 'caller'
                 const isSystem = turn.speaker === 'system'
@@ -461,7 +482,7 @@ export default function PatientPortalView({
             </div>
 
             {/* Supplementary Text Input */}
-            <div className="flex items-center gap-2 bg-white border border-cove-mauve/40 rounded-[8px] px-3 py-2 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15">
+            <div className="flex items-center gap-2 bg-white border border-cove-mauve/40 rounded-[8px] px-3 py-2 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15 flex-shrink-0">
               <input
                 type="text"
                 value={textInput}
@@ -482,10 +503,10 @@ export default function PatientPortalView({
           </section>
 
           {/* SUPPLEMENTARY PATIENT PANEL (5 cols): My Visits/Reports + WhatsApp Companion */}
-          <aside className="lg:col-span-5 space-y-4">
-            <div className="cove-card p-4 space-y-4">
+          <aside className="lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col">
+            <div className="cove-card p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-4 bg-white/95 backdrop-blur-sm">
               {/* Clean Patient Category Switcher */}
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25">
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25 flex-shrink-0">
                 <button
                   type="button"
                   onClick={() => setSideTab('visits')}
@@ -509,7 +530,7 @@ export default function PatientPortalView({
               </div>
 
               {sideTab === 'visits' ? (
-                <div className="space-y-4">
+                <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
                   {/* Active Call Appointment Card if booked this call */}
                   {journey.appointment.doctorName !== 'Not Assigned Yet' && (
                     <div className="p-3.5 rounded-xl bg-cove-success-bg border border-cove-success/35 space-y-1">
@@ -594,8 +615,8 @@ export default function PatientPortalView({
                 </div>
               ) : (
                 /* Supplementary Inline WhatsApp Companion */
-                <div className="space-y-3">
-                  <div className="rounded-xl bg-[#efeae2] p-3 space-y-2 max-h-[380px] overflow-y-auto border border-cove-mauve/20">
+                <div className="flex-1 min-h-0 flex flex-col gap-3">
+                  <div className="flex-1 min-h-[200px] rounded-xl bg-[#efeae2] p-3 space-y-2 overflow-y-auto border border-cove-mauve/20">
                     {whatsAppMessages.map((m) => (
                       <div
                         key={m.id}
@@ -610,7 +631,7 @@ export default function PatientPortalView({
                       </div>
                     ))}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-shrink-0">
                     <input
                       type="text"
                       value={waInput}
@@ -633,6 +654,7 @@ export default function PatientPortalView({
           </aside>
         </div>
       </main>
+      </div>
     </div>
   )
 }
