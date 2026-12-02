@@ -246,113 +246,116 @@ export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorA
 
   return (
     <div className="space-y-6 animate-fade-in pb-12">
-      {/* KPI Cards Row */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-        {[
-          {
-            label: 'Total Inbound Journeys',
-            val: (analytics?.total_journeys ?? journeys.length).toString(),
-            icon: Users,
-            color: 'text-cove-noir',
-          },
-          {
-            label: 'Completion Rate',
-            val: `${analytics?.journey_completion_rate ?? 94.2}%`,
-            icon: ShieldCheck,
-            color: 'text-cove-success',
-          },
-          {
-            label: 'Mean Turn Latency',
-            val: `${Math.round(analytics?.mean_orchestration_ms ?? 274)}ms`,
-            icon: Clock,
-            color: 'text-cove-success',
-          },
-          {
-            label: 'P95 Latency Ceiling',
-            val: `${Math.round(analytics?.p95_orchestration_ms ?? 340)}ms`,
-            icon: Zap,
-            color: 'text-cove-plum',
-          },
-          {
-            label: 'Open Escalations',
-            val: openEscalations.length > 0 ? `${openEscalations.length} Active` : '0 Active',
-            icon: AlertTriangle,
-            color: criticalCount > 0 ? 'text-cove-alert' : 'text-cove-noir',
-          },
-          {
-            label: 'Active Doctors',
-            val: `${hospital?.doctors?.filter((d) => d.active_shift)?.length ?? 7} on duty`,
-            icon: Stethoscope,
-            color: 'text-cove-noir',
-          },
-        ].map((kpi, idx) => (
-          <div key={idx} className="cove-card p-4 space-y-1">
-            <div className="flex items-center justify-between text-cove-mauve">
-              <span className="cove-kicker">{kpi.label}</span>
-              <kpi.icon size={13} />
+      {/* Top KPI Summary & Sub-Navigation Section */}
+      <section className="bg-white border border-cove-mauve/20 rounded-2xl p-4 sm:p-5 shadow-[0px_8px_28px_-6px_rgba(27,11,30,0.07)] space-y-4">
+        {/* KPI Cards Row */}
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          {[
+            {
+              label: 'Total Inbound Journeys',
+              val: (analytics?.total_journeys ?? journeys.length).toString(),
+              icon: Users,
+              color: 'text-cove-noir',
+            },
+            {
+              label: 'Completion Rate',
+              val: `${analytics?.journey_completion_rate ?? 94.2}%`,
+              icon: ShieldCheck,
+              color: 'text-cove-success',
+            },
+            {
+              label: 'Mean Turn Latency',
+              val: `${Math.round(analytics?.mean_orchestration_ms ?? 274)}ms`,
+              icon: Clock,
+              color: 'text-cove-success',
+            },
+            {
+              label: 'P95 Latency Ceiling',
+              val: `${Math.round(analytics?.p95_orchestration_ms ?? 340)}ms`,
+              icon: Zap,
+              color: 'text-cove-plum',
+            },
+            {
+              label: 'Open Escalations',
+              val: openEscalations.length > 0 ? `${openEscalations.length} Active` : '0 Active',
+              icon: AlertTriangle,
+              color: criticalCount > 0 ? 'text-cove-alert' : 'text-cove-noir',
+            },
+            {
+              label: 'Active Doctors',
+              val: `${hospital?.doctors?.filter((d) => d.active_shift)?.length ?? 7} on duty`,
+              icon: Stethoscope,
+              color: 'text-cove-noir',
+            },
+          ].map((kpi, idx) => (
+            <div key={idx} className="bg-cove-ivory/50 border border-cove-mauve/20 rounded-xl p-4 space-y-1">
+              <div className="flex items-center justify-between text-cove-mauve">
+                <span className="cove-kicker">{kpi.label}</span>
+                <kpi.icon size={13} />
+              </div>
+              <p className={`text-xl font-serif font-bold ${kpi.color}`}>{kpi.val}</p>
             </div>
-            <p className={`text-xl font-serif font-bold ${kpi.color}`}>{kpi.val}</p>
+          ))}
+        </div>
+
+        {/* Sub-Navigation Bar */}
+        <div className="flex items-center justify-between flex-wrap gap-3 pt-4 border-t border-cove-mauve/15">
+          <div className="flex flex-wrap bg-cove-ivory border border-cove-mauve/30 p-1 rounded-xl gap-1">
+            <button
+              onClick={() => setSubSection('overview')}
+              className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
+                subSection === 'overview'
+                  ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
+                  : 'text-cove-noir/70 hover:text-cove-noir'
+              }`}
+            >
+              Live Calls &amp; Escalations
+            </button>
+            <button
+              onClick={() => setSubSection('hospital')}
+              className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
+                subSection === 'hospital'
+                  ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
+                  : 'text-cove-noir/70 hover:text-cove-noir'
+              }`}
+            >
+              Hospital Schedules &amp; OPD
+            </button>
+            <button
+              onClick={() => setSubSection('faults')}
+              className={`text-xs px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                subSection === 'faults'
+                  ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
+                  : 'text-cove-noir/70 hover:text-cove-noir'
+              }`}
+            >
+              <Zap size={12} className={failingTools.length > 0 ? 'text-cove-alert' : ''} />
+              Fault Injection ({failingTools.length})
+            </button>
+            <button
+              onClick={() => setSubSection('audit')}
+              className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
+                subSection === 'audit'
+                  ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
+                  : 'text-cove-noir/70 hover:text-cove-noir'
+              }`}
+            >
+              Audit Trail ({auditLogs.length})
+            </button>
           </div>
-        ))}
-      </div>
 
-      {/* Sub-Navigation Bar */}
-      <div className="flex items-center justify-between flex-wrap gap-3 pb-2 border-b border-cove-mauve/20">
-        <div className="flex bg-cove-ivory border border-cove-mauve/30 p-1 rounded-xl gap-1">
-          <button
-            onClick={() => setSubSection('overview')}
-            className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
-              subSection === 'overview'
-                ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
-                : 'text-cove-noir/70 hover:text-cove-noir'
-            }`}
-          >
-            Live Calls &amp; Escalations
-          </button>
-          <button
-            onClick={() => setSubSection('hospital')}
-            className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
-              subSection === 'hospital'
-                ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
-                : 'text-cove-noir/70 hover:text-cove-noir'
-            }`}
-          >
-            Hospital Schedules &amp; OPD
-          </button>
-          <button
-            onClick={() => setSubSection('faults')}
-            className={`text-xs px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-              subSection === 'faults'
-                ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
-                : 'text-cove-noir/70 hover:text-cove-noir'
-            }`}
-          >
-            <Zap size={12} className={failingTools.length > 0 ? 'text-cove-alert' : ''} />
-            Fault Injection ({failingTools.length})
-          </button>
-          <button
-            onClick={() => setSubSection('audit')}
-            className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
-              subSection === 'audit'
-                ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
-                : 'text-cove-noir/70 hover:text-cove-noir'
-            }`}
-          >
-            Audit Trail ({auditLogs.length})
-          </button>
+          <div className="flex items-center gap-2">
+            {outreachStatus && (
+              <span className="text-xs font-mono text-cove-success animate-fade-in">
+                {outreachStatus}
+              </span>
+            )}
+            <button onClick={loadAllData} className="btn-cove-ghost !text-xs !py-1.5 !px-3">
+              <RotateCcw size={12} /> Sync Live Data
+            </button>
+          </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          {outreachStatus && (
-            <span className="text-xs font-mono text-cove-success animate-fade-in">
-              {outreachStatus}
-            </span>
-          )}
-          <button onClick={loadAllData} className="btn-cove-ghost !text-xs !py-1 !px-2.5">
-            <RotateCcw size={12} /> Sync Live Data
-          </button>
-        </div>
-      </div>
+      </section>
 
       {/* ── View 1: Overview (Live Calls, Escalations, Bottlenecks, No-Show) ── */}
       {subSection === 'overview' && (
