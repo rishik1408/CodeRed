@@ -159,6 +159,25 @@ def test_flexible_dob_parsing_and_registration():
     assert "date of birth" not in r["reply"].lower()
 
 
+def test_demo_auth_login_and_me():
+    with TestClient(app) as client:
+        demos = client.get("/api/auth/demo-accounts")
+        assert demos.status_code == 200
+        assert len(demos.json()["accounts"]) >= 3
+
+        bad = client.post("/api/auth/login", json={"email": "reception@covehospital.in", "password": "wrong"})
+        assert bad.status_code == 401
+
+        ok = client.post("/api/auth/login", json={"email": "reception@covehospital.in", "password": "cove-demo-2026"})
+        assert ok.status_code == 200
+        token = ok.json()["token"]
+        assert ok.json()["user"]["role"] == "staff"
+
+        me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert me.status_code == 200
+        assert me.json()["user"]["email"] == "reception@covehospital.in"
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50

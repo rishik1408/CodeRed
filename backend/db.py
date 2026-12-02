@@ -182,6 +182,16 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     details_json TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT 'Front Desk',
+    hashed_password TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -217,6 +227,28 @@ def init_db(db_path: Path | None = None, reset: bool = False) -> None:
         existing_doctors = conn.execute("SELECT COUNT(*) FROM doctors").fetchone()[0]
         if existing_doctors == 0:
             _seed_data(conn)
+        existing_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if existing_users == 0:
+            _seed_demo_users(conn)
+
+
+def _seed_demo_users(conn: sqlite3.Connection) -> None:
+    import bcrypt
+
+    now = utc_now_iso()
+    demo_accounts = [
+        ("USR-001", "reception@covehospital.in", "Ananya Sharma", "staff", "Front Desk Operations", "cove-demo-2026"),
+        ("USR-002", "triage@covehospital.in", "Nurse Priya Nair", "nurse", "Clinical Triage & Handoff", "cove-demo-2026"),
+        ("USR-003", "admin@covehospital.in", "Dr. Vikram Mehta", "admin", "Hospital Operations Command", "cove-demo-2026"),
+    ]
+    rows = []
+    for uid, email, name, role, dept, raw_pw in demo_accounts:
+        hashed = bcrypt.hashpw(raw_pw.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        rows.append((uid, email, name, role, dept, hashed, now))
+    conn.executemany(
+        "INSERT INTO users (user_id, email, full_name, role, department, hashed_password, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
 
 
 def _seed_data(conn: sqlite3.Connection) -> None:

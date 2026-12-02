@@ -1,5 +1,7 @@
 // API + WebSocket helpers — aligned with FastAPI backend, with static GitHub Pages detection
 
+export const AUTH_TOKEN_KEY = 'cove_auth_token'
+
 export function getApiBase(): string {
   if (typeof window === 'undefined') return ''
   try {
@@ -28,8 +30,14 @@ export async function api<T = unknown>(path: string, opts: RequestInit = {}): Pr
   if (isStaticPagesHost()) {
     throw new Error('Static GitHub Pages demo mode (no backend configured)')
   }
+  const token = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) : null
+  const authHeader: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   const r = await fetch(base + path, {
-    headers: { 'Content-Type': 'application/json', ...((opts.headers as Record<string, string>) ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+      ...((opts.headers as Record<string, string>) ?? {}),
+    },
     ...opts,
   })
   if (!r.ok) {
@@ -41,6 +49,19 @@ export async function api<T = unknown>(path: string, opts: RequestInit = {}): Pr
     throw new Error(err)
   }
   return r.json() as Promise<T>
+}
+
+export interface AuthUser {
+  user_id: string
+  email: string
+  full_name: string
+  role: 'staff' | 'nurse' | 'admin'
+  department: string
+}
+
+export interface LoginResponse {
+  token: string
+  user: AuthUser
 }
 
 export function wsUrl(path: string) {

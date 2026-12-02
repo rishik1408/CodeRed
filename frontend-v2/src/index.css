@@ -31,51 +31,51 @@
 }
 
 @layer components {
-  /* Surface cards */
+  /* Surface cards (Figma Cards: 10px radius, subtle drop shadow) */
   .cove-card {
-    @apply bg-white border border-cove-mauve/20 rounded-2xl shadow-cove transition-all;
+    @apply bg-white border border-cove-mauve/20 rounded-[10px] shadow-[0px_4px_18px_-2px_rgba(27,11,30,0.07)] transition-all;
   }
   .cove-card-dark {
-    @apply bg-cove-noir text-cove-ivory border border-cove-plum/50 rounded-2xl shadow-cove-deep;
+    @apply bg-cove-noir text-cove-ivory border border-cove-plum/50 rounded-[10px] shadow-[0px_12px_32px_-4px_rgba(27,11,30,0.22)];
   }
   .cove-card-subtle {
-    @apply bg-cove-ivory/60 border border-cove-mauve/25 rounded-xl;
+    @apply bg-cove-ivory/70 border border-cove-mauve/25 rounded-[8px];
   }
 
-  /* Buttons */
+  /* Buttons (Figma Buttons: 6px radius, crisp states) */
   .btn-cove-primary {
-    @apply bg-cove-noir hover:bg-cove-plum text-cove-ivory text-xs font-medium px-4 py-2 rounded-xl
-           transition-all duration-200 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
+    @apply bg-cove-noir hover:bg-cove-plum text-cove-ivory text-xs font-medium px-4 py-2 rounded-[6px]
+           transition-all duration-150 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
   }
   .btn-cove-plum {
-    @apply bg-cove-plum hover:bg-cove-plum-light text-cove-ivory text-xs font-medium px-4 py-2 rounded-xl
-           transition-all duration-200 active:scale-[0.98] inline-flex items-center gap-2;
+    @apply bg-cove-plum hover:bg-cove-plum-light text-cove-ivory text-xs font-medium px-4 py-2 rounded-[6px]
+           transition-all duration-150 active:scale-[0.98] inline-flex items-center gap-2;
   }
   .btn-cove-sand {
-    @apply bg-cove-sand hover:bg-cove-sand-light text-cove-noir text-xs font-semibold px-4 py-2 rounded-xl
-           transition-all duration-200 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
+    @apply bg-cove-sand hover:bg-cove-sand-light text-cove-noir text-xs font-semibold px-4 py-2 rounded-[6px]
+           transition-all duration-150 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
   }
   .btn-cove-ghost {
-    @apply bg-transparent hover:bg-cove-mauve/15 text-cove-noir/80 hover:text-cove-noir border border-cove-mauve/30
-           text-xs font-medium px-3.5 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1.5;
+    @apply bg-white hover:bg-cove-ivory text-cove-noir/80 hover:text-cove-noir border border-cove-mauve/35
+           text-xs font-medium px-3.5 py-1.5 rounded-[6px] transition-all duration-150 inline-flex items-center gap-1.5;
   }
   .btn-cove-danger {
-    @apply bg-cove-alert hover:bg-red-700 text-white text-xs font-medium px-4 py-2 rounded-xl
-           transition-all duration-200 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
+    @apply bg-cove-alert hover:bg-red-700 text-white text-xs font-medium px-4 py-2 rounded-[6px]
+           transition-all duration-150 active:scale-[0.98] inline-flex items-center gap-2 shadow-sm;
   }
 
-  /* Badges */
+  /* Badges (Figma Tag: pill shape, 24px height, subtle border) */
   .badge-cove-neutral {
-    @apply bg-cove-mauve/15 text-cove-plum border border-cove-mauve/25 text-[11px] font-mono px-2 py-0.5 rounded-md;
+    @apply bg-cove-mauve/15 text-cove-plum border border-cove-mauve/30 text-[11px] font-medium px-2.5 py-0.5 rounded-full;
   }
   .badge-cove-urgent {
-    @apply bg-cove-alert-bg text-cove-alert border border-cove-alert/30 text-[11px] font-mono font-medium px-2 py-0.5 rounded-md;
+    @apply bg-cove-alert-bg text-cove-alert border border-cove-alert/35 text-[11px] font-medium px-2.5 py-0.5 rounded-full;
   }
   .badge-cove-success {
-    @apply bg-cove-success-bg text-cove-success border border-cove-success/30 text-[11px] font-mono font-medium px-2 py-0.5 rounded-md;
+    @apply bg-cove-success-bg text-cove-success border border-cove-success/35 text-[11px] font-medium px-2.5 py-0.5 rounded-full;
   }
   .badge-cove-warning {
-    @apply bg-cove-warning-bg text-cove-warning border border-cove-warning/30 text-[11px] font-mono font-medium px-2 py-0.5 rounded-md;
+    @apply bg-cove-warning-bg text-cove-warning border border-cove-warning/35 text-[11px] font-medium px-2.5 py-0.5 rounded-full;
   }
 
   /* Section sub-labels */

@@ -7,6 +7,9 @@ import ExtractedContextPanel from './components/ExtractedContextPanel'
 import ClinicalSafetyDrawer from './components/ClinicalSafetyDrawer'
 import SupervisorAnalyticsView from './components/SupervisorAnalyticsView'
 import WhatsAppCompanion, { type WhatsAppMessage } from './components/WhatsAppCompanion'
+import CoveLogo from './components/CoveLogo'
+import { LandingPage } from './pages/LandingPage'
+import { useAuth } from './context/AuthContext'
 import {
   SAMPLE_JOURNEYS,
   COVE_STAGES,
@@ -35,6 +38,28 @@ import { useVoice } from './hooks/useVoice'
 import { useWebSocket } from './hooks/useWebSocket'
 
 export default function App() {
+  const { user, loading } = useAuth()
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-cove-ivory flex flex-col items-center justify-center gap-4">
+        <CoveLogo theme="light" size="lg" showTagline={true} />
+        <div className="flex items-center gap-2 text-xs font-mono text-cove-mauve">
+          <span className="w-3.5 h-3.5 rounded-full border-2 border-cove-plum border-t-transparent animate-spin" />
+          Verifying hospital session…
+        </div>
+      </div>
+    )
+  }
+
+  if (!user) {
+    return <LandingPage />
+  }
+
+  return <CoveConsole />
+}
+
+function CoveConsole() {
   const [currentTab, setCurrentTab] = useState<'operations' | 'supervisor'>('operations')
   const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('journey_a')
   const [journeyData, setJourneyData] = useState<CoveJourneyData>(SAMPLE_JOURNEYS.journey_a)

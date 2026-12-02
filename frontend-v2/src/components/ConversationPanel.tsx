@@ -337,13 +337,13 @@ export default function ConversationPanel({
           ))}
         </div>
 
-        {/* Text Input Fallback & Live Mic Bar */}
-        <div className="flex items-center gap-2 bg-cove-ivory border border-cove-mauve/30 rounded-xl px-2.5 py-1.5 focus-within:border-cove-plum focus-within:ring-1 focus-within:ring-cove-plum">
+        {/* Text Input Fallback & Live Mic Bar (Figma Input Text 8px pattern) */}
+        <div className="flex items-center gap-2 bg-white border border-cove-mauve/40 rounded-[8px] px-2.5 py-1.5 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15 transition-all">
           {onToggleLiveMic && (
             <button
               type="button"
               onClick={onToggleLiveMic}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all flex-shrink-0 ${
+              className={`px-2.5 py-1.5 rounded-[6px] text-xs font-medium flex items-center gap-1.5 transition-all flex-shrink-0 ${
                 isLiveMicActive
                   ? 'bg-cove-alert text-white shadow-sm animate-pulse'
                   : 'bg-cove-plum text-cove-ivory hover:bg-cove-noir'
@@ -358,7 +358,7 @@ export default function ConversationPanel({
             <button
               type="button"
               onClick={onCommitRecordedTurn}
-              className="px-2 py-1 rounded-lg bg-cove-success text-white text-[11px] font-medium flex-shrink-0 hover:opacity-90"
+              className="px-2 py-1 rounded-[6px] bg-cove-success text-white text-[11px] font-medium flex-shrink-0 hover:opacity-90"
               title="Send recorded speech now"
             >
               Send Audio
@@ -370,15 +370,16 @@ export default function ConversationPanel({
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
             placeholder={isListening ? 'Speak into your microphone or type here...' : "Speak via Mic or type (e.g. 'I need to book tomorrow 10:30 AM')..."}
-            className="flex-1 bg-transparent text-xs text-cove-noir placeholder-cove-mauve/70 focus:outline-none min-w-0"
+            className="flex-1 bg-transparent text-[13px] text-cove-noir placeholder-cove-mauve/65 focus:outline-none min-w-0"
           />
           <button
             type="button"
             onClick={handleSend}
-            className="w-7 h-7 rounded-lg bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center justify-center transition-all flex-shrink-0"
+            className="h-7 px-2.5 rounded-[6px] bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center gap-1 text-[11px] font-medium transition-all flex-shrink-0"
             title="Send text turn"
           >
-            <CornerDownLeft size={13} />
+            <span>Send</span>
+            <CornerDownLeft size={12} />
           </button>
         </div>
       </div>
