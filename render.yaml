@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: codered-arogyacare-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        value: EXAVITQu4vr4xnSDxMaL
+      - key: ELEVENLABS_MODEL_ID
+        value: eleven_flash_v2_5
+      - key: COVE_JWT_SECRET
+        generateValue: true
+      - key: AROGYA_ENABLE_LLM
+        value: "0"

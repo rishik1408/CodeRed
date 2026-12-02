@@ -15,7 +15,8 @@ export function getApiBase(): string {
     const stored = window.localStorage.getItem('arogya_backend_url')
     if (stored) return stored.trim().replace(/\/+$/, '')
   } catch {}
-  return ''
+  const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
+  return envBase
 }
 
 export function isStaticPagesHost(): boolean {
