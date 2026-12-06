@@ -24,6 +24,7 @@ interface ConversationPanelProps {
   onSendTextTurn: (text: string) => void
   interimTranscript?: string
   isListening?: boolean
+  isThinking?: boolean
   onToggleWhatsApp?: () => void
   isWhatsAppOpen?: boolean
   demoScenarios?: DemoScenario[]
@@ -32,6 +33,7 @@ interface ConversationPanelProps {
   onResetJourney?: () => void
   ttsEnabled?: boolean
   onToggleTts?: () => void
+  isSending?: boolean
 }
 
 export default function ConversationPanel({
@@ -39,6 +41,7 @@ export default function ConversationPanel({
   onSendTextTurn,
   interimTranscript,
   isListening,
+  isThinking = false,
   onToggleWhatsApp,
   isWhatsAppOpen,
   demoScenarios = [],
@@ -47,6 +50,7 @@ export default function ConversationPanel({
   onResetJourney,
   ttsEnabled = true,
   onToggleTts,
+  isSending = false,
 }: ConversationPanelProps) {
   const [inputText, setInputText] = useState('')
   const [showDemos, setShowDemos] = useState(false)
@@ -82,14 +86,19 @@ export default function ConversationPanel({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* TTS Mute Toggle */}
+            {/* AI Voice Mute Toggle */}
             {onToggleTts && (
               <button
                 onClick={onToggleTts}
-                className="btn-cove-ghost !p-1.5 !rounded-lg"
-                title={ttsEnabled ? 'Mute Speech Synthesis Audio' : 'Unmute Speech Synthesis Audio'}
+                className={`text-xs px-2.5 py-1 rounded-[6px] border flex items-center gap-1.5 transition-all ${
+                  !ttsEnabled
+                    ? 'bg-cove-alert-bg text-cove-alert border-cove-alert/35 font-medium'
+                    : 'bg-white text-cove-plum border-cove-mauve/35 hover:bg-cove-ivory'
+                }`}
+                title={ttsEnabled ? 'Mute AI Voice (TTS)' : 'Unmute AI Voice (TTS)'}
               >
-                {ttsEnabled ? <Volume2 size={13} className="text-cove-plum" /> : <VolumeX size={13} className="text-cove-mauve" />}
+                {ttsEnabled ? <Volume2 size={13} className="text-cove-plum" /> : <VolumeX size={13} />}
+                <span className="hidden sm:inline">{ttsEnabled ? 'Mute AI' : 'AI Muted'}</span>
               </button>
             )}
 
@@ -269,6 +278,32 @@ export default function ConversationPanel({
               </div>
               <div className="max-w-[82%] bg-cove-plum/10 text-cove-noir border border-cove-plum/30 rounded-2xl p-3 rounded-tr-sm italic font-mono text-xs">
                 &ldquo;{interimTranscript}&hellip;&rdquo;
+              </div>
+            </div>
+          )}
+
+          {/* Cove Thinking Indicator */}
+          {isSending && (
+            <div className="flex gap-3 text-xs">
+              <div className="w-7 h-7 rounded-xl bg-cove-noir text-cove-sand flex items-center justify-center flex-shrink-0">
+                <Bot size={13} />
+              </div>
+              <div className="bg-cove-ivory/90 text-cove-plum border border-cove-mauve/25 rounded-2xl px-3.5 py-2.5 rounded-tl-sm flex items-center gap-2 font-mono text-[11px]">
+                <span className="w-2 h-2 rounded-full bg-cove-plum animate-ping" />
+                <span>Cove is processing your request…</span>
+              </div>
+            </div>
+          )}
+
+          {/* AI Thinking / Orchestrating Indicator */}
+          {isThinking && (
+            <div className="flex gap-3 text-xs">
+              <div className="w-7 h-7 rounded-xl bg-cove-noir text-cove-sand flex items-center justify-center flex-shrink-0">
+                <Bot size={13} />
+              </div>
+              <div className="bg-cove-ivory/90 text-cove-plum border border-cove-mauve/25 rounded-2xl rounded-tl-sm px-3.5 py-2.5 flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-cove-plum animate-ping" />
+                <span className="font-mono text-[11px]">Cove is orchestrating response…</span>
               </div>
             </div>
           )}

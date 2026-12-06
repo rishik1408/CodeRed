@@ -9,6 +9,7 @@ import {
   PhoneOff,
   AlertTriangle,
   Volume2,
+  VolumeX,
 } from 'lucide-react'
 import type { CoveJourneyData } from '../data/coveJourneys'
 
@@ -17,6 +18,8 @@ interface ActiveCallBarProps {
   onBargeIn: () => void
   isMicMuted: boolean
   onToggleMute: () => void
+  isAiMuted: boolean
+  onToggleAiMute: () => void
   onEndCall: () => void
   onSelectLanguage: (lang: 'en' | 'hi' | 'auto') => void
   currentLanguage: string
@@ -27,6 +30,8 @@ export default function ActiveCallBar({
   onBargeIn,
   isMicMuted,
   onToggleMute,
+  isAiMuted,
+  onToggleAiMute,
   onEndCall,
   onSelectLanguage,
   currentLanguage,
@@ -169,6 +174,18 @@ export default function ActiveCallBar({
             <span className="hidden sm:inline">Barge-In</span>
           </button>
 
+          {/* Mute / Unmute AI Voice */}
+          <button
+            onClick={onToggleAiMute}
+            className={`btn-cove-ghost ${
+              isAiMuted ? 'bg-cove-plum text-cove-ivory border-cove-plum hover:bg-cove-plum-light' : ''
+            }`}
+            title={isAiMuted ? 'Unmute AI Voice Output' : 'Mute AI Voice Output'}
+          >
+            {isAiMuted ? <VolumeX size={13} /> : <Volume2 size={13} className="text-cove-plum" />}
+            <span className="hidden sm:inline">{isAiMuted ? 'AI Muted' : 'Mute AI'}</span>
+          </button>
+
           {/* Mute / Pause Mic */}
           <button
             onClick={onToggleMute}
@@ -178,7 +195,7 @@ export default function ActiveCallBar({
             title={isMicMuted ? 'Unmute Microphone' : 'Mute Microphone'}
           >
             {isMicMuted ? <MicOff size={13} /> : <Mic size={13} />}
-            <span className="hidden sm:inline">{isMicMuted ? 'Unmute' : 'Mute'}</span>
+            <span className="hidden sm:inline">{isMicMuted ? 'Unmute Mic' : 'Mute Mic'}</span>
           </button>
 
           {/* Language Selector Dropdown */}

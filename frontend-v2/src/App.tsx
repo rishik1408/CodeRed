@@ -54,6 +54,7 @@ function CoveConsole() {
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
   const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'auto'>('en')
   const [ttsEnabled, setTtsEnabled] = useState(true)
+  const [isSendingTurn, setIsSendingTurn] = useState(false)
 
   // WhatsApp Companion state
   const [isWhatsAppOpen, setIsWhatsAppOpen] = useState(false)
@@ -128,6 +129,22 @@ function CoveConsole() {
     },
     [ttsEnabled, playNextTts]
   )
+
+  // Mute / Unmute AI Voice (immediately stops any active TTS speech)
+  const handleToggleAiMute = useCallback(() => {
+    setTtsEnabled((prev) => {
+      const next = !prev
+      if (!next) {
+        ttsQueueRef.current = []
+        isSpeakingRef.current = false
+        try {
+          window.speechSynthesis.cancel()
+        } catch {}
+        setJourneyData((j) => (j.turnStatus === 'speaking' ? { ...j, turnStatus: 'idle' } : j))
+      }
+      return next
+    })
+  }, [])
 
   // Connect WebSocket to active voice journey
   const connectVoiceWs = useCallback(
@@ -217,7 +234,7 @@ function CoveConsole() {
   }
 
   // Create real backend journey
-  const startNewBackendJourney = async (forcedLang?: 'en' | 'hi' | 'auto') => {
+  const startNewBackendJourney = async (forcedLang?: 'en' | 'hi' | 'auto', preserveExistingDialogue = false) => {
     const lang = forcedLang || currentLanguage
     try {
       const res = await api<{ journey_id: string; current_state: string; active_channel: string }>('/api/journeys', {
@@ -234,7 +251,7 @@ function CoveConsole() {
           id: `sys-${Date.now()}`,
           speaker: 'system',
           speakerName: 'Cove Orchestrator',
-          text: `Inbound voice call initiated. Session ID: ${res.journey_id}. Listening for caller intent...`,
+          text: `Live session started (${res.journey_id}). Connected to hospital orchestrator.`,
           timestamp: now,
         },
       ]
@@ -246,8 +263,8 @@ function CoveConsole() {
         title: 'Live Voice Session (Inbound Reception)',
         subtitle: `Real-time patient intake session on session ${res.journey_id}.`,
         activeStageId: 'INTENT_CLASSIFICATION',
-        turnStatus: 'listening',
-        dialogue: initialDialogue,
+        turnStatus: preserveExistingDialogue ? 'thinking' : 'listening',
+        dialogue: preserveExistingDialogue ? prev.dialogue : initialDialogue,
         escalation: {
           isActive: false,
           urgency: 'STANDARD',
@@ -422,26 +439,18 @@ function CoveConsole() {
       }))
     }
 
-    // Try WebSocket turn if open
-    if (channel === 'voice' && voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
-      voiceWsRef.current.send(
-        JSON.stringify({
-          type: 'turn',
-          text,
-          channel: 'voice',
-          language: currentLanguage === 'auto' ? 'en' : currentLanguage,
-        })
-      )
-      return
-    }
-
-    // Otherwise use REST API
-    let activeId = journeyData.id
-    if (!activeId || activeId.startsWith('JRN-2026')) {
-      activeId = (await startNewBackendJourney()) || journeyData.id
-    }
-
+    // Always use REST API for text chat turns to guarantee immediate synchronous response
+    setIsSendingTurn(true)
     try {
+      let activeId = journeyData.id
+      if (!activeId || activeId.startsWith('JRN-2026')) {
+        const createdId = await startNewBackendJourney(undefined, true)
+        if (!createdId) {
+          throw new Error('Could not initialize live backend session')
+        }
+        activeId = createdId
+      }
+
       const res = await api<TurnResponse>(`/api/journeys/${activeId}/turn`, {
         method: 'POST',
         body: JSON.stringify({
@@ -451,26 +460,25 @@ function CoveConsole() {
         }),
       })
       handleProcessBackendTurnResponse(res)
-    } catch {
-      // Offline fallback simulation
-      setTimeout(() => {
-        setJourneyData((prev) => ({
-          ...prev,
-          turnStatus: 'speaking',
-          measuredLatencyMs: 310,
-          dialogue: [
-            ...prev.dialogue,
-            {
-              id: `ai-${Date.now()}`,
-              speaker: 'cove',
-              speakerName: 'Cove Voice',
-              text: `I have noted that for you, ${prev.callerName}. Your schedule and hospital intake record have been updated successfully.`,
-              timestamp: now,
-              toolCall: 'book_appointment_slot',
-            },
-          ],
-        }))
-      }, 500)
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Connection error'
+      setJourneyData((prev) => ({
+        ...prev,
+        turnStatus: 'idle',
+        dialogue: [
+          ...prev.dialogue,
+          {
+            id: `err-${Date.now()}`,
+            speaker: 'system',
+            speakerName: 'Connection Error',
+            text: `Unable to reach Cove backend (${errMsg}). Please verify the server is running and try again.`,
+            timestamp: now,
+            sentiment: 'urgent',
+          },
+        ],
+      }))
+    } finally {
+      setIsSendingTurn(false)
     }
   }
 
@@ -536,6 +544,8 @@ function CoveConsole() {
         onBargeIn={handleBargeIn}
         isMicMuted={isMicMuted}
         onToggleMute={() => setIsMicMuted(!isMicMuted)}
+        isAiMuted={!ttsEnabled}
+        onToggleAiMute={handleToggleAiMute}
         onEndCall={() => {
           startNewBackendJourney()
         }}
@@ -571,7 +581,8 @@ function CoveConsole() {
                 runningScenarioId={runningScenarioId}
                 onResetJourney={() => startNewBackendJourney()}
                 ttsEnabled={ttsEnabled}
-                onToggleTts={() => setTtsEnabled(!ttsEnabled)}
+                onToggleTts={handleToggleAiMute}
+                isSending={isSendingTurn}
               />
             </div>
 
