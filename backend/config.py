@@ -38,6 +38,9 @@ class Settings(BaseModel):
     elevenlabs_voice_id: str = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
     elevenlabs_model_id: str = os.getenv("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")
     elevenlabs_stt_model_id: str = os.getenv("ELEVENLABS_STT_MODEL_ID", "scribe_v1")
+    telegram_bot_token: str | None = os.getenv("TELEGRAM_BOT_TOKEN") or None
+    telegram_poll_interval_sec: float = float(os.getenv("TELEGRAM_POLL_INTERVAL_SEC", "1.5"))
+    telegram_reminder_interval_sec: float = float(os.getenv("TELEGRAM_REMINDER_INTERVAL_SEC", "45.0"))
 
 
 settings = Settings()

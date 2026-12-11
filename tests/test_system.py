@@ -232,6 +232,134 @@ def test_patient_login_skips_name_phone_and_returns_summary():
         assert reg_res.json()["user"]["patient_id"].startswith("PAT-")
 
 
+def test_telegram_bot_full_parity_and_reminders(monkeypatch):
+    import asyncio
+    from datetime import datetime, timedelta
+    from backend import telegram_bot as tg_mod
+
+    sent_messages: list[dict] = []
+
+    async def fake_api_call(method: str, *, json_payload=None, data=None, files=None):
+        if method == "sendMessage" and json_payload:
+            sent_messages.append(json_payload)
+            return {"message_id": len(sent_messages), "chat": {"id": json_payload["chat_id"]}}
+        return {"ok": True}
+
+    monkeypatch.setattr(tg_mod.telegram_bot, "api_call", fake_api_call)
+    monkeypatch.setattr(tg_mod.settings, "telegram_bot_token", None)
+
+    chat_id = 99887766
+
+    # 1. /start greets caller with Asha welcome and link instructions
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 1,
+                "message": {
+                    "chat": {"id": chat_id, "first_name": "Rohan"},
+                    "from": {"id": chat_id, "username": "rohan_tg", "first_name": "Rohan"},
+                    "text": "/start",
+                },
+            }
+        )
+    )
+    assert any("Asha" in m["text"] and "Quick Patient Link" in m["text"] for m in sent_messages)
+
+    # 2. /link verifies DOB and binds Telegram chat to PAT-1001
+    sent_messages.clear()
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 2,
+                "message": {
+                    "chat": {"id": chat_id, "first_name": "Rohan"},
+                    "from": {"id": chat_id, "username": "rohan_tg", "first_name": "Rohan"},
+                    "text": "/link 9876543210 1988-05-14",
+                },
+            }
+        )
+    )
+    assert any("Verified" in m["text"] and "Rohan Verma" in m["text"] for m in sent_messages)
+
+    # 3. Natural conversation: asks about appointment & reminders without repeating phone/DOB
+    sent_messages.clear()
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 3,
+                "message": {
+                    "chat": {"id": chat_id},
+                    "from": {"id": chat_id, "first_name": "Rohan"},
+                    "text": "When is my appointment? Remind me about it.",
+                },
+            }
+        )
+    )
+    assert sent_messages
+    appt_reply = sent_messages[-1]["text"].lower()
+    assert "cardiology" in appt_reply
+    assert "phone" not in appt_reply
+
+    # 4. Natural conversation: checks lab reports without repeating verification
+    sent_messages.clear()
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 4,
+                "message": {
+                    "chat": {"id": chat_id},
+                    "from": {"id": chat_id, "first_name": "Rohan"},
+                    "text": "What is my lab report status?",
+                },
+            }
+        )
+    )
+    assert any("lipid" in m["text"].lower() or "ready" in m["text"].lower() for m in sent_messages)
+
+    # 5. Proactive reminder pass dispatches 24H_PREP reminder (with fasting prep) & deduplicates
+    monkeypatch.setattr(tg_mod.settings, "telegram_bot_token", "12345:TEST_TOKEN")
+    sent_messages.clear()
+    tomorrow_morning = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0)
+    dispatched_1 = asyncio.run(tg_mod.telegram_bot.run_reminder_pass(now_dt=tomorrow_morning))
+    assert len(dispatched_1) == 1
+    assert dispatched_1[0]["stage"] == "24H_PREP"
+    assert "Cardiology" in dispatched_1[0]["body"]
+    assert "fast" in dispatched_1[0]["body"].lower()
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["reply_markup"]["inline_keyboard"]
+
+    # Running again in same stage does not duplicate
+    dispatched_2 = asyncio.run(tg_mod.telegram_bot.run_reminder_pass(now_dt=tomorrow_morning + timedelta(minutes=5)))
+    assert dispatched_2 == []
+
+    # 6. Callback button confirms appointment and lowers no_show_risk
+    sent_messages.clear()
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 5,
+                "callback_query": {
+                    "id": "cbq-1",
+                    "from": {"id": chat_id, "first_name": "Rohan"},
+                    "message": {"chat": {"id": chat_id}},
+                    "data": "cb:confirm:APT-5001",
+                },
+            }
+        )
+    )
+    assert any("Attendance Confirmed" in m["text"] for m in sent_messages)
+
+    # 7. REST config endpoint exposes safe status without exposing secret tokens
+    monkeypatch.setattr(tg_mod.settings, "telegram_bot_token", None)
+    with TestClient(app) as client:
+        cfg = client.get("/api/telegram/config")
+        assert cfg.status_code == 200
+        body = cfg.json()
+        assert body["linked_patients"] == 1
+        assert body["reminders_sent_total"] >= 1
+        assert "bot_token" not in body
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50

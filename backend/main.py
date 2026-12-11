@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -26,6 +27,7 @@ from backend.orchestrator import orchestrator, parse_flexible_dob
 from backend.privacy import mask_dict_values, mask_patient_record
 from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
 from backend.tools import fault_injector, log_audit, lookup_patient, register_patient, send_patient_notification
+from backend.telegram_bot import telegram_bot
 from backend.voice import (
     PRESET_VOICES,
     VoiceNotConfiguredError,
@@ -46,7 +48,12 @@ EVALS_RESULTS_PATH = BASE_DIR / "evals" / "results.json"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    yield
+    if telegram_bot.is_configured:
+        await telegram_bot.start()
+    try:
+        yield
+    finally:
+        await telegram_bot.stop()
 
 
 app = FastAPI(
@@ -103,6 +110,10 @@ class VoiceTtsReq(BaseModel):
     voice_id: str | None = None
     model_id: str | None = None
     language: str | None = None
+
+
+class TelegramConfigReq(BaseModel):
+    bot_token: str | None = None
 
 
 def _split_tts_chunks(text: str) -> list[str]:
@@ -322,9 +333,13 @@ async def trigger_outreach(req: OutreachReq) -> dict[str, Any]:
         body=msg,
         journey_id=journey_id,
     )
-    log_audit(journey_id, "PROACTIVE_OUTREACH_INITIATED", "outreach_scheduler", "INFO", {"reason": req.reason, "patient_id": patient["patient_id"]})
+    tg_delivered = await telegram_bot.notify_linked_patient(
+        patient["patient_id"],
+        f"🏥 <b>ArogyaCare Proactive Outreach</b>\n\n{html.escape(msg, quote=False)}",
+    )
+    log_audit(journey_id, "PROACTIVE_OUTREACH_INITIATED", "outreach_scheduler", "INFO", {"reason": req.reason, "patient_id": patient["patient_id"], "telegram_delivered": tg_delivered})
     await ws_hub.broadcast_supervisor("outreach_triggered", {"journey_id": journey_id, "message": msg, "patient": mask_patient_record(dict(patient))})
-    return {"journey": orchestrator.get_journey(journey_id), "initial_message": msg}
+    return {"journey": orchestrator.get_journey(journey_id), "initial_message": msg, "telegram_delivered": tg_delivered}
 
 
 @app.get("/api/hospital/overview")
@@ -603,6 +618,28 @@ async def voice_stt(
         raise HTTPException(status_code=503, detail=str(exc))
     except VoiceUpstreamError as exc:
         raise HTTPException(status_code=502, detail=f"ElevenLabs STT error ({exc.status_code}): {exc.detail}")
+
+
+@app.get("/api/telegram/config")
+def get_telegram_config() -> dict[str, Any]:
+    return telegram_bot.status()
+
+
+@app.post("/api/telegram/config")
+async def update_telegram_config(req: TelegramConfigReq) -> dict[str, Any]:
+    return await telegram_bot.reload(req.bot_token)
+
+
+@app.post("/api/telegram/reminders/run")
+async def trigger_telegram_reminders() -> dict[str, Any]:
+    dispatched = await telegram_bot.run_reminder_pass()
+    return {"ok": True, "dispatched_count": len(dispatched), "dispatched": dispatched}
+
+
+@app.post("/api/telegram/webhook")
+async def telegram_webhook(update: dict[str, Any]) -> dict[str, Any]:
+    await telegram_bot.handle_update(update)
+    return {"ok": True}
 
 
 @app.websocket("/ws/supervisor")

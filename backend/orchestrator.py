@@ -462,6 +462,15 @@ def classify_intent(text: str, current_intent: str, awaiting_field: str | None) 
         return "check_billing_reports", "logistical"
     if re.search(r"\b(prep|prepare|preparation|fasting|khali\s*pet|eat|drink|kya\s*khana|peena|instructions\s*for)\b", lower):
         return "preparation_info", "logistical"
+    if (
+        re.search(r"\b(when|what\s+time|what\s+date|check|show|view|list|remind(?:\s+me)?|remember|kab|batao|dikhao)\b", lower)
+        and re.search(r"\b(appointment|appointments|visit|visits|slot|booking)\b", lower)
+        and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available|new\s*patient)\b", lower)
+    ) or (
+        re.search(r"\b(upcoming|next|my)\s+(appointment|appointments|visit|visits)\b", lower)
+        and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available)\b", lower)
+    ):
+        return "view_appointments", "logistical"
     if re.search(r"\b(book|schedule|appointment|consult|see\s*dr|see\s*doctor|visit|register|new\s*patient|milna\s*hai)\b", lower):
         return "book_appointment", "administrative"
     if re.search(r"\b(hours|timing|open|parking|wheelchair|ambulance|insurance|tpa|cashless|visitor|visiting|documents|what\s*doctors|which\s*doctors|fee|fees|cost|address|where|kab\s*khulta)\b", lower):
@@ -471,7 +480,7 @@ def classify_intent(text: str, current_intent: str, awaiting_field: str | None) 
     if re.search(r"\b(thank|thanks|shukriya|dhanyavaad|ok\s*bye|goodbye|that'?s\s*all)\b", lower) and len(lower.split()) <= 6:
         return "complete_call", "administrative"
 
-    if awaiting_field or current_intent in {"book_appointment", "reschedule_appointment", "check_billing_reports", "post_visit_followup"}:
+    if awaiting_field or current_intent in {"book_appointment", "reschedule_appointment", "check_billing_reports", "post_visit_followup", "view_appointments"}:
         return current_intent, "administrative"
 
     return "hospital_faq", "logistical"
@@ -774,7 +783,7 @@ class PatientJourneyOrchestrator:
         if current_state == JourneyState.CALL_STARTED:
             current_state = transition_state(journey_id, current_state.value, JourneyState.INTENT_CLASSIFIED, f"Intent: {intent}")
         preserve_active = (
-            journey["intent"] in {"book_appointment", "reschedule_appointment", "check_billing_reports"}
+            journey["intent"] in {"book_appointment", "reschedule_appointment", "check_billing_reports", "view_appointments"}
             and intent in {"hospital_faq", "preparation_info"}
             and bool(slots.get("awaiting_field"))
         )
@@ -877,7 +886,7 @@ class PatientJourneyOrchestrator:
         verified = bool(journey.get("verified"))
 
         if not patient_id and (slots.get("phone") or slots.get("full_name")):
-            if intent in {"book_appointment", "reschedule_appointment", "cancel_appointment", "check_billing_reports", "post_visit_followup"}:
+            if intent in {"book_appointment", "reschedule_appointment", "cancel_appointment", "check_billing_reports", "post_visit_followup", "view_appointments"}:
                 current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Looking up patient identity")
             lookup_res = execute_tool(
                 journey_id,
@@ -960,6 +969,83 @@ class PatientJourneyOrchestrator:
                     if hindi
                     else
                     f"Here is the live OPD queue status: {summary}. Share your registered phone number and date of birth if you'd like me to check you in."
+                )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        # 6b. Branch: View / Remind Upcoming Appointments (Strict Verification Required)
+        if intent == "view_appointments":
+            current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Verifying identity for appointment lookup")
+            if not patient_id:
+                slots["awaiting_field"] = "phone"
+                reply = (
+                    "Aapki upcoming appointments aur reminder details dekhne ke liye pehle aapka registered phone number aur date of birth chahiye hoga."
+                    if hindi
+                    else
+                    "To view your upcoming appointments and set reminders, please share your registered 10-digit phone number and date of birth for verification."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            if not verified:
+                slots["awaiting_field"] = "dob"
+                reply = (
+                    f"Shukriya {slots.get('full_name', '')} ji. Privacy security ke liye kripya apni date of birth confirm karein taaki main aapki appointments dikha sakoon."
+                    if hindi
+                    else
+                    f"Thank you, {slots.get('full_name', '')}. For patient privacy, please confirm your date of birth before I share your appointment details."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            fresh = execute_tool(
+                journey_id,
+                "lookup_patient",
+                {"patient_id": patient_id},
+                lookup_patient,
+            )
+            tool_events.append({"tool": "lookup_patient", "result": fresh})
+            appts = fresh.get("appointments", []) if fresh.get("found") else (slots.get("existing_appointments") or [])
+            slots["existing_appointments"] = appts
+            upcoming = [a for a in appts if a["status"] in {"BOOKED", "RESCHEDULED", "CHECKED_IN"}]
+            missed = [a for a in appts if a["status"] == "NO_SHOW"]
+            current_state = transition_state(journey_id, current_state.value, JourneyState.IN_HOSPITAL_COORDINATION, "Shared verified appointment schedule")
+
+            if upcoming:
+                lines = []
+                for a in upcoming[:3]:
+                    prep_note = f" | Prep: {a['procedure_code']}" if a.get("procedure_code") else ""
+                    room = a.get("room_no") or "OPD Desk"
+                    tok = a.get("token_number") or "-"
+                    lines.append(
+                        f"{a['slot_date']} at {a['slot_time']} with {a.get('doctor_name', a['doctor_id'])} ({a['department']}, Room {room}, Token {tok}, Status {a['status']}{prep_note})"
+                    )
+                joined = "; ".join(lines)
+                reply = (
+                    f"{slots.get('full_name', '')} ji, aapki upcoming appointment(s): {joined}. Time se 15 minute pehle pahunchein — aapko automatic reminders bhi milte rahenge."
+                    if hindi
+                    else
+                    f"Here are your upcoming appointment(s), {slots.get('full_name', '')}: {joined}. Please arrive 15 minutes early, and I'll also keep reminding you before your visit!"
+                )
+            elif missed:
+                m = missed[0]
+                reply = (
+                    f"Aapki abhi koi upcoming appointment nahi hai, lekin {m['slot_date']} ki {m['department']} ({m.get('doctor_name', m['doctor_id'])}) visit miss hui thi. Kya main naya slot reschedule kar doon?"
+                    if hindi
+                    else
+                    f"You don't have an active upcoming visit, though you missed your {m['slot_date']} {m['department']} appointment with {m.get('doctor_name', m['doctor_id'])}. Would you like me to reschedule it?"
+                )
+            else:
+                reply = (
+                    "Abhi aapke profile par koi upcoming appointment scheduled nahi hai. Kya aap nayi appointment book karna chahenge?"
+                    if hindi
+                    else
+                    "You currently have no upcoming appointments scheduled. Would you like me to book a consultation?"
                 )
             return self._finalize_turn(
                 journey_id, active_channel, lang, reply, current_state, safety,

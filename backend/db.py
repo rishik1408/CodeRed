@@ -194,6 +194,29 @@ CREATE TABLE IF NOT EXISTS users (
     hashed_password TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS telegram_links (
+    chat_id TEXT PRIMARY KEY,
+    telegram_username TEXT DEFAULT '',
+    telegram_first_name TEXT DEFAULT '',
+    patient_id TEXT,
+    active_journey_id TEXT,
+    language TEXT DEFAULT 'auto',
+    voice_replies INTEGER DEFAULT 0,
+    reminders_enabled INTEGER DEFAULT 1,
+    last_interaction_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS telegram_reminder_logs (
+    reminder_key TEXT PRIMARY KEY,
+    appointment_id TEXT NOT NULL,
+    patient_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    reminder_stage TEXT NOT NULL,
+    message_body TEXT NOT NULL,
+    sent_at TEXT NOT NULL
+);
 """
 
 
