@@ -39,6 +39,14 @@ class Settings(BaseModel):
     elevenlabs_model_id: str = os.getenv("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")
     elevenlabs_stt_model_id: str = os.getenv("ELEVENLABS_STT_MODEL_ID", "scribe_v1")
     telegram_bot_token: str | None = os.getenv("TELEGRAM_BOT_TOKEN") or None
+    telegram_webhook_url: str | None = (
+        (os.getenv("TELEGRAM_WEBHOOK_URL") or "").strip().rstrip("/")
+        or (
+            f"{(os.getenv('RENDER_EXTERNAL_URL') or '').strip().rstrip('/')}/api/telegram/webhook"
+            if (os.getenv("RENDER_EXTERNAL_URL") or "").strip()
+            else None
+        )
+    )
     telegram_poll_interval_sec: float = float(os.getenv("TELEGRAM_POLL_INTERVAL_SEC", "1.5"))
     telegram_reminder_interval_sec: float = float(os.getenv("TELEGRAM_REMINDER_INTERVAL_SEC", "45.0"))
 

@@ -349,14 +349,29 @@ def test_telegram_bot_full_parity_and_reminders(monkeypatch):
     )
     assert any("Attendance Confirmed" in m["text"] for m in sent_messages)
 
-    # 7. REST config endpoint exposes safe status without exposing secret tokens
+    # 7. REST config + webhook endpoints expose safe status without exposing secret tokens
     monkeypatch.setattr(tg_mod.settings, "telegram_bot_token", None)
     with TestClient(app) as client:
+        wh = client.post(
+            "/api/telegram/webhook",
+            json={
+                "update_id": 6,
+                "message": {
+                    "chat": {"id": chat_id},
+                    "from": {"id": chat_id, "first_name": "Rohan"},
+                    "text": "What are your OPD timings?",
+                },
+            },
+        )
+        assert wh.status_code == 200
+        assert wh.json()["ok"] is True
+
         cfg = client.get("/api/telegram/config")
         assert cfg.status_code == 200
         body = cfg.json()
         assert body["linked_patients"] == 1
         assert body["reminders_sent_total"] >= 1
+        assert body["mode"] in {"stopped", "polling", "webhook"}
         assert "bot_token" not in body
 
 

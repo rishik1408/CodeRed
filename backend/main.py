@@ -639,6 +639,7 @@ async def trigger_telegram_reminders() -> dict[str, Any]:
 @app.post("/api/telegram/webhook")
 async def telegram_webhook(update: dict[str, Any]) -> dict[str, Any]:
     await telegram_bot.handle_update(update)
+    telegram_bot.updates_processed += 1
     return {"ok": True}
 
 

@@ -287,6 +287,7 @@ class TelegramBotService:
         self._reminder_task: asyncio.Task[None] | None = None
         self._offset: int = 0
         self._running: bool = False
+        self._webhook_active: bool = False
         self.bot_username: str | None = None
         self.bot_first_name: str | None = None
         self.last_error: str | None = None
@@ -299,7 +300,9 @@ class TelegramBotService:
 
     @property
     def is_running(self) -> bool:
-        return self._running and bool(self._poll_task and not self._poll_task.done())
+        return self._running and (
+            self._webhook_active or bool(self._poll_task and not self._poll_task.done())
+        )
 
     def _token(self) -> str:
         return (settings.telegram_bot_token or "").strip()
@@ -349,7 +352,6 @@ class TelegramBotService:
             return False
         self.bot_username = me.get("username")
         self.bot_first_name = me.get("first_name") or settings.assistant_name
-        await self.api_call("deleteWebhook", json_payload={"drop_pending_updates": False})
         await self.api_call(
             "setMyCommands",
             json_payload={
@@ -367,14 +369,31 @@ class TelegramBotService:
                 ]
             },
         )
+        webhook_url = (settings.telegram_webhook_url or "").strip()
         self._running = True
-        self._poll_task = asyncio.create_task(self._poll_loop(), name="telegram-poll")
+        if webhook_url:
+            await self.api_call(
+                "setWebhook",
+                json_payload={
+                    "url": webhook_url,
+                    "allowed_updates": ["message", "callback_query"],
+                },
+            )
+            self._webhook_active = True
+            self._poll_task = None
+            logger.info("Telegram bot started as @%s in WEBHOOK mode -> %s", self.bot_username, webhook_url)
+        else:
+            await self.api_call("deleteWebhook", json_payload={"drop_pending_updates": False})
+            self._webhook_active = False
+            self._poll_task = asyncio.create_task(self._poll_loop(), name="telegram-poll")
+            logger.info("Telegram bot started as @%s in POLLING mode", self.bot_username)
+
         self._reminder_task = asyncio.create_task(self._reminder_loop(), name="telegram-reminders")
-        logger.info("Telegram bot started as @%s", self.bot_username)
         return True
 
     async def stop(self) -> None:
         self._running = False
+        self._webhook_active = False
         for task in (self._poll_task, self._reminder_task):
             if task and not task.done():
                 task.cancel()
@@ -407,6 +426,8 @@ class TelegramBotService:
         return {
             "configured": self.is_configured,
             "running": self.is_running,
+            "mode": "webhook" if self._webhook_active else ("polling" if self.is_running else "stopped"),
+            "webhook_url": settings.telegram_webhook_url if self._webhook_active else None,
             "bot_username": self.bot_username,
             "bot_first_name": self.bot_first_name,
             "linked_chats": links_count,
