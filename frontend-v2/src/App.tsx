@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react'
-import CoveHeader from './components/CoveHeader'
+import CoveHeader, { type ConsoleTab } from './components/CoveHeader'
 import ActiveCallBar from './components/ActiveCallBar'
 import JourneyStepper from './components/JourneyStepper'
 import ConversationPanel from './components/ConversationPanel'
@@ -62,9 +62,20 @@ export default function App() {
   return <CoveConsole user={user} onLogout={logout} />
 }
 
+function defaultTabForRole(role: AuthUser['role']): ConsoleTab {
+  if (role === 'nurse') return 'triage'
+  if (role === 'admin') return 'admin_ops'
+  return 'operations'
+}
+
 function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
   const isPatient = user.role === 'patient'
-  const [currentTab, setCurrentTab] = useState<'operations' | 'supervisor'>(isPatient ? 'operations' : 'supervisor')
+  const isAdmin = user.role === 'admin'
+  const [currentTab, setCurrentTab] = useState<ConsoleTab>(defaultTabForRole(user.role))
+
+  useEffect(() => {
+    setCurrentTab(defaultTabForRole(user.role))
+  }, [user.user_id, user.role])
   const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('journey_a')
   const [journeyData, setJourneyData] = useState<CoveJourneyData>(SAMPLE_JOURNEYS.journey_a)
   const [isSafetyDrawerOpen, setIsSafetyDrawerOpen] = useState(false)
@@ -587,9 +598,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     },
     onAudioCaptured: async (blob) => {
       if (!elevenLabsConfiguredRef.current) {
-        setSttCustomError(
-          'Browser speech recognition is blocked here. Add your ElevenLabs API key ("Set Voice Key" in the call bar) to enable voice recognition & ElevenLabs speech.'
-        )
+        setSttCustomError('Voice recognition is unavailable in this browser window. Please type below or use Chrome/Edge.')
         return
       }
       setIsTranscribing(true)
@@ -618,6 +627,12 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       stopListening()
       setIsLiveMicActive(false)
     } else {
+      // Immediately halt any ongoing AI speech when user taps Voice Listening
+      const wasSpeaking = isSpeakingRef.current || journeyData.turnStatus === 'speaking'
+      stopAllSpeech()
+      if (wasSpeaking && voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
+        voiceWsRef.current.send(JSON.stringify({ type: 'barge_in' }))
+      }
       if (!journeyData.id || journeyData.id.startsWith('JRN-2026')) {
         await startNewBackendJourney()
       }
@@ -669,7 +684,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           type: 'turn',
           text,
           channel: 'voice',
-          language: currentLanguage === 'auto' ? 'en' : currentLanguage,
+          language: currentLanguage,
         })
       )
       return
@@ -687,7 +702,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         body: JSON.stringify({
           text,
           channel,
-          language: currentLanguage === 'auto' ? 'en' : currentLanguage,
+          language: currentLanguage,
         }),
       })
       handleProcessBackendTurnResponse(res)
@@ -780,7 +795,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             </select>
           </div>
 
-          {!isPatient && (
+          {isAdmin && (
             <div>
               <label className="block text-xs font-medium text-cove-noir mb-1">
                 ElevenLabs API Key {elevenLabsConfigured && <span className="text-cove-success">(Configured)</span>}
@@ -793,7 +808,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
                 className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
               />
               <p className="text-[10px] text-cove-mauve mt-1">
-                Saved on the backend server only.
+                Optional Admin integration — saved on the backend server only.
               </p>
             </div>
           )}
@@ -835,7 +850,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               setVoiceSaveStatus('Saving...')
               try {
                 const payload: { voice_id: string; api_key?: string } = { voice_id: selectedVoiceId }
-                if (!isPatient && apiKeyInput.trim()) payload.api_key = apiKeyInput.trim()
+                if (isAdmin && apiKeyInput.trim()) payload.api_key = apiKeyInput.trim()
                 const cfg = await api<VoiceConfig>('/api/voice/config', {
                   method: 'POST',
                   body: JSON.stringify(payload),
@@ -953,10 +968,11 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           isLiveMicActive={isLiveMicActive}
           onToggleLiveMic={toggleLiveMic}
           hasCriticalAlert={journeyData.escalation.isActive}
+          onOpenVoiceSettings={isAdmin ? () => setIsVoiceModalOpen(true) : undefined}
         />
 
-        {/* 2. Sleek Active Voice Call Monitor Bar (Operations only) */}
-        {currentTab === 'operations' && (
+        {/* 2. Sleek Active Voice Call Monitor Bar (Front Desk Reception Console only) */}
+        {user.role === 'staff' && currentTab === 'operations' && (
           <>
             <ActiveCallBar
               journey={journeyData}
@@ -972,11 +988,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
                 }
                 startNewBackendJourney()
               }}
-              onSelectLanguage={(l) => {
-                setCurrentLanguage(l)
-                if (l === 'hi') handleSelectJourney('journey_b')
-                else handleSelectJourney('journey_a')
-              }}
+              onSelectLanguage={(l) => setCurrentLanguage(l)}
               currentLanguage={currentLanguage}
               voiceOptions={voiceOptions}
               selectedVoiceId={selectedVoiceId}
@@ -1002,10 +1014,10 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         {/* 4. Main Views Canvas */}
         <main
           className={`flex-1 max-w-[1680px] w-full mx-auto px-5 sm:px-8 ${
-            currentTab === 'operations' ? 'py-3.5 min-h-0 lg:overflow-hidden' : 'py-6'
+            user.role === 'staff' && currentTab === 'operations' ? 'py-3.5 min-h-0 lg:overflow-hidden' : 'py-6'
           }`}
         >
-        {currentTab === 'operations' ? (
+        {user.role === 'staff' && currentTab === 'operations' ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-full lg:min-h-0">
             {/* Left Column: Live Conversation & Voice Stream (6 cols) */}
             <div className="lg:col-span-6 lg:h-full lg:min-h-0">
@@ -1048,11 +1060,15 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             </div>
           </div>
         ) : (
-          /* View 2: Supervisor & Analytics Overview */
+          /* Role-Differentiated Staff / Nurse / Admin Operations Workspace */
           <SupervisorAnalyticsView
+            userRole={user.role as 'staff' | 'nurse' | 'admin'}
+            activeTab={currentTab}
             onSelectJourney={(key, liveId) => {
-              handleSelectJourney(key, liveId)
-              setCurrentTab('operations')
+              if (user.role === 'staff') {
+                handleSelectJourney(key, liveId)
+                setCurrentTab('operations')
+              }
             }}
           />
         )}

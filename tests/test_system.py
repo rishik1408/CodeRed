@@ -375,6 +375,52 @@ def test_telegram_bot_full_parity_and_reminders(monkeypatch):
         assert "bot_token" not in body
 
 
+def test_time_slot_flexibility_and_hindi_devanagari_workflows():
+    from backend.orchestrator import orchestrator
+
+    # 1. Exact time slot booking with time-only reply after offered slots (e.g. '10:00 AM', '4 o'clock')
+    j1 = orchestrator.create_journey(channel="voice", language="en")
+    orchestrator.process_turn(j1["journey_id"], "I want to book Cardiology.")
+    orchestrator.process_turn(j1["journey_id"], "My name is Maya Iyer, phone 9871112233, DOB 1990-02-10.")
+    r1_book = orchestrator.process_turn(j1["journey_id"], "10:00 AM")
+    assert r1_book["state"] == "CONFIRMATION_AND_PREP"
+    assert "10:00" in r1_book["reply"]
+
+    # 2. Weekday scheduling ('Friday') works with 14-day seeded slots
+    j2 = orchestrator.create_journey(channel="voice", language="en")
+    r2 = orchestrator.process_turn(
+        j2["journey_id"],
+        "Book Orthopedics on Friday at 4 o'clock. My name is Dev Patel, phone 9872223344, DOB 1991-09-12.",
+    )
+    assert r2["state"] == "CONFIRMATION_AND_PREP"
+    assert "16:00" in r2["reply"]
+
+    # 3. Hindi Devanagari greeting + full booking + FAQ without false human escalation
+    j3 = orchestrator.create_journey(channel="voice", language="auto")
+    g1 = orchestrator.process_turn(j3["journey_id"], "नमस्ते, आप कैसे हैं?")
+    assert g1["escalation"] is None
+    assert "asha" in g1["reply"].lower() or "namaste" in g1["reply"].lower()
+
+    g2 = orchestrator.process_turn(j3["journey_id"], "मुझे ऑर्थोपेडिक्स में अपॉइंटमेंट बुक करना है")
+    assert g2["escalation"] is None
+    assert g2["state"] == "VERIFICATION_OR_REGISTRATION"
+
+    g3 = orchestrator.process_turn(j3["journey_id"], "मेरा नाम राहुल वर्मा है, फ़ोन 9873334455, जन्मतिथि 1992-05-14")
+    assert g3["escalation"] is None
+    assert g3["patient_id"] is not None
+
+    g4 = orchestrator.process_turn(j3["journey_id"], "कल सुबह 10 बजे")
+    assert g4["escalation"] is None
+    assert g4["state"] == "CONFIRMATION_AND_PREP"
+    assert "10:00" in g4["reply"]
+
+    # 4. Devanagari FAQ retrieves grounded KB entry
+    j4 = orchestrator.create_journey(channel="voice", language="auto")
+    faq = orchestrator.process_turn(j4["journey_id"], "पार्किंग कहाँ है?")
+    assert faq["escalation"] is None
+    assert "KB-FAQ-001" in faq["reply"]
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50

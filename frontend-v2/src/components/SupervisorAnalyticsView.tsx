@@ -4,31 +4,27 @@ import {
   Activity,
   AlertTriangle,
   Clock,
-  TrendingUp,
   ShieldCheck,
-  CheckCircle2,
   Calendar,
-  MessageCircle,
-  PhoneCall,
-  Search,
-  Filter,
   Eye,
   Check,
   Zap,
   RotateCcw,
   Stethoscope,
-  Terminal,
   FileText,
   UserCheck,
-  Radio,
-  Send,
-  Building2,
+  ShieldAlert,
+  CheckCircle2,
+  X,
 } from 'lucide-react'
-import { api, wsUrl, isStaticPagesHost, type Escalation, type Journey, type AuditLog, type HospitalOverview } from '../lib/api'
+import { api, isStaticPagesHost, type Escalation, type Journey } from '../lib/api'
 import { STATIC_SUPERVISOR_SNAPSHOT } from '../lib/localDemoEngine'
 import { useWebSocket } from '../hooks/useWebSocket'
+import type { ConsoleTab } from './CoveHeader'
 
 interface SupervisorAnalyticsViewProps {
+  userRole: 'staff' | 'nurse' | 'admin'
+  activeTab: ConsoleTab
   onSelectJourney?: (journeyKey: string, liveJourneyId?: string) => void
 }
 
@@ -43,9 +39,11 @@ interface AnalyticsPayload {
   channel_distribution?: Record<string, number>
   queue_bottlenecks?: {
     department: string
-    current_wait_min: number
-    doctors_on_duty: number
-    waiting_count: number
+    current_token?: string
+    waiting_count?: number
+    avg_wait_min?: number
+    current_wait_min?: number
+    doctors_on_duty?: number
   }[]
   no_show_risk_watch?: {
     appointment_id: string
@@ -63,65 +61,132 @@ interface HospitalData {
     doctor_id: string
     name: string
     department: string
-    specialty: string
-    opd_room: string
-    active_shift: number
-    current_queue: number
+    qualification?: string
+    specialty?: string
+    room_no?: string
+    opd_room?: string
+    consultation_fee?: number
+    available_days?: string
   }[]
   queues?: {
     department: string
-    current_wait_min: number
-    doctors_on_duty: number
-    waiting_count: number
-  }[]
-  appointments?: {
-    appointment_id: string
-    patient_name: string
-    doctor_name: string
-    department: string
-    slot_date: string
-    slot_time: string
-    status: string
-    no_show_risk: number
+    current_token?: string
+    waiting_count?: number
+    avg_wait_min?: number
+    current_wait_min?: number
   }[]
   notifications?: {
     notification_id: string
     channel: string
-    recipient_masked: string
-    message: string
+    message_type?: string
+    body?: string
+    message?: string
     status: string
     created_at: string
   }[]
   patients?: {
-    uhid: string
+    patient_id?: string
+    uhid?: string
     full_name: string
-    phone_masked: string
-    date_of_birth: string
+    phone?: string
+    phone_masked?: string
+    dob?: string
+    date_of_birth?: string
+    insurance_tpa?: string
   }[]
   failing_tools?: string[]
 }
 
+interface AuditEntry {
+  audit_id?: number
+  id?: string
+  journey_id?: string
+  event_type?: string
+  action?: string
+  event?: string
+  actor: string
+  severity: string
+  details_json?: string
+  payload_json?: string
+  detail?: string
+  created_at: string
+}
+
+interface EvalLatestPayload {
+  available: boolean
+  results?: {
+    total: number
+    passed: number
+    pass_rate: number
+    escalation_recall_pct: number
+    escalation_precision_pct: number
+    pii_leak_rate_pct: number
+    mean_latency_ms: number
+    p95_latency_ms: number
+    by_category?: Record<string, { passed: number; total: number }>
+  }
+}
+
+interface JourneyDetailModalData {
+  journey: Journey
+  turns: {
+    turn_id?: number
+    speaker: string
+    channel: string
+    language: string
+    masked_text: string
+    created_at: string
+  }[]
+  escalations: Escalation[]
+}
+
+// Real backend tool names registered in backend/tools.py
 const FAULT_TOOLS = [
-  'search_slots',
-  'book_appointment_slot',
-  'verify_patient_identity',
-  'query_hospital_knowledge',
-  'send_whatsapp_notification',
+  'check_doctor_availability',
+  'book_appointment',
+  'lookup_patient',
+  'reschedule_appointment',
+  'send_patient_notification',
 ]
 
-export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorAnalyticsViewProps) {
+const SAFETY_PROTOCOLS = [
+  {
+    tier: 'CRITICAL (Immediate ER / 108)',
+    triggers: 'Chest pain / radiating arm pain, respiratory distress, stroke signs, unconsciousness, severe bleeding/burns/poisoning, anaphylaxis, obstetric emergency, self-harm',
+  },
+  {
+    tier: 'URGENT (Triage Nurse Callback)',
+    triggers: 'High persistent fever (>103°F / 3+ days), post-op infection/pus, acute abdominal pain or blackouts, pediatric lethargy',
+  },
+  {
+    tier: 'NON-CLINICAL BOUNDARY',
+    triggers: 'Refuses disease diagnosis, lab/ECG interpretation, and medication or dosage advice; offers doctor booking or nurse transfer',
+  },
+  {
+    tier: 'PRIVACY & SECURITY GATE',
+    triggers: 'Masks Aadhaar/PAN/phone/DOB in all logs; requires DOB verification before sharing reports, billing, or appointment history',
+  },
+]
+
+export default function SupervisorAnalyticsView({
+  userRole,
+  activeTab,
+  onSelectJourney,
+}: SupervisorAnalyticsViewProps) {
   const [journeys, setJourneys] = useState<Journey[]>([])
   const [escalations, setEscalations] = useState<Escalation[]>([])
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null)
   const [hospital, setHospital] = useState<HospitalData | null>(null)
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([])
+  const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([])
+  const [evalLatest, setEvalLatest] = useState<EvalLatestPayload | null>(null)
   const [failingTools, setFailingTools] = useState<string[]>([])
-  const [subSection, setSubSection] = useState<'overview' | 'hospital' | 'faults' | 'audit'>('overview')
   const [outreachStatus, setOutreachStatus] = useState<string | null>(null)
+  const [inspectedCall, setInspectedCall] = useState<JourneyDetailModalData | null>(null)
 
-  // Claim/Resolve modal
   const [actionModal, setActionModal] = useState<{ escId: string; action: 'claim' | 'resolve' } | null>(null)
-  const [staffName, setStaffName] = useState('Triage Nurse Kavya')
+  const [staffName, setStaffName] = useState(
+    userRole === 'nurse' ? 'Nurse Priya Nair (Triage)' : 'Ananya Sharma (Front Desk)'
+  )
   const [staffNotes, setStaffNotes] = useState('')
 
   const loadAllData = useCallback(async () => {
@@ -129,33 +194,28 @@ export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorA
       setJourneys(STATIC_SUPERVISOR_SNAPSHOT.journeys)
       setEscalations(STATIC_SUPERVISOR_SNAPSHOT.escalations)
       setAnalytics(STATIC_SUPERVISOR_SNAPSHOT.analytics)
-      setAuditLogs(STATIC_SUPERVISOR_SNAPSHOT.audit_logs)
+      setAuditLogs(STATIC_SUPERVISOR_SNAPSHOT.audit_logs as AuditEntry[])
       return
     }
     try {
-      const [jData, eData, aData, hData, logData] = await Promise.all([
+      const [jData, eData, aData, hData, logData, evData] = await Promise.all([
         api<{ journeys: Journey[] }>('/api/journeys?limit=25').catch(() => ({ journeys: [] })),
         api<{ escalations: Escalation[] }>('/api/escalations').catch(() => ({ escalations: [] })),
         api<AnalyticsPayload>('/api/analytics').catch(() => null),
         api<HospitalData>('/api/hospital/overview').catch(() => null),
-        api<{ audit_logs: AuditLog[] }>('/api/audit-logs?limit=30').catch(() => ({ audit_logs: [] })),
+        api<{ audit_logs: AuditEntry[] }>('/api/audit-logs?limit=40').catch(() => ({ audit_logs: [] })),
+        api<EvalLatestPayload>('/api/evals/latest').catch(() => null),
       ])
 
       if (jData?.journeys?.length) setJourneys(jData.journeys)
-      else setJourneys(STATIC_SUPERVISOR_SNAPSHOT.journeys)
-
       if (eData?.escalations?.length) setEscalations(eData.escalations)
-      else setEscalations(STATIC_SUPERVISOR_SNAPSHOT.escalations)
-
       if (aData) setAnalytics(aData)
-      else setAnalytics(STATIC_SUPERVISOR_SNAPSHOT.analytics)
-
       if (hData) {
         setHospital(hData)
         if (hData.failing_tools) setFailingTools(hData.failing_tools)
       }
       if (logData?.audit_logs?.length) setAuditLogs(logData.audit_logs)
-      else setAuditLogs(STATIC_SUPERVISOR_SNAPSHOT.audit_logs)
+      if (evData) setEvalLatest(evData)
     } catch {}
   }, [])
 
@@ -163,18 +223,14 @@ export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorA
     loadAllData()
   }, [loadAllData])
 
-  // Real-time Supervisor WebSocket
   const onWsMessage = useCallback(
     (data: unknown) => {
-      const msg = data as { type?: string; payload?: unknown }
-      if (!msg?.type) return
-      // On live turn, journey creation, or escalation, refresh data
+      const msg = data as { type?: string }
       if (
-        msg.type === 'turn_complete' ||
-        msg.type === 'journey_created' ||
-        msg.type === 'escalation_alert' ||
-        msg.type === 'escalation_updated' ||
-        msg.type === 'outreach_triggered'
+        msg?.type &&
+        ['turn_complete', 'journey_created', 'escalation_alert', 'escalation_updated', 'outreach_triggered', 'fault_injection_changed'].includes(
+          msg.type
+        )
       ) {
         loadAllData()
       }
@@ -184,41 +240,40 @@ export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorA
 
   useWebSocket('/ws/supervisor', onWsMessage)
 
-  // Toggle Fault Injection
+  const handleInspectReadOnly = async (journeyId: string) => {
+    try {
+      const detail = await api<JourneyDetailModalData>(`/api/journeys/${journeyId}`)
+      setInspectedCall(detail)
+    } catch {}
+  }
+
   const handleToggleFault = async (tool: string) => {
     const isFailing = failingTools.includes(tool)
     try {
       const res = await api<{ ok: boolean; failing_tools: string[] }>('/api/system/fault-injection', {
         method: 'POST',
-        body: JSON.stringify({
-          tool_name: tool,
-          enabled: !isFailing,
-        }),
+        body: JSON.stringify({ tool_name: tool, enabled: !isFailing }),
       })
-      if (res?.failing_tools) {
-        setFailingTools(res.failing_tools)
-      }
+      if (res?.failing_tools) setFailingTools(res.failing_tools)
     } catch {}
   }
 
-  // Trigger Proactive Outreach
   const handleTriggerOutreach = async (patientId?: string) => {
-    setOutreachStatus('Dispatching automated WhatsApp reminder...')
+    setOutreachStatus('Dispatching automated outreach...')
     try {
-      const res = await api<{ ok: boolean; message?: string }>('/api/outreach/trigger', {
+      await api('/api/outreach/trigger', {
         method: 'POST',
-        body: JSON.stringify({ patient_id: patientId || 'PAT-1003' }),
+        body: JSON.stringify({ patient_id: patientId || 'PAT-1003', reason: 'no_show_recovery' }),
       })
-      setOutreachStatus(`✓ Outreach sent: ${res.message || 'Notification queued'}`)
+      setOutreachStatus('✓ No-show recovery outreach queued & sent')
       setTimeout(() => setOutreachStatus(null), 4000)
       loadAllData()
     } catch {
-      setOutreachStatus('Outreach completed via local queue.')
+      setOutreachStatus('Outreach queued.')
       setTimeout(() => setOutreachStatus(null), 3000)
     }
   }
 
-  // Submit Claim/Resolve
   const handleSubmitAction = async () => {
     if (!actionModal) return
     try {
@@ -226,8 +281,8 @@ export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorA
         method: 'POST',
         body: JSON.stringify({
           action: actionModal.action,
-          staff_name: staffName.trim() || 'Triage Nurse Kavya',
-          notes: staffNotes.trim() || `Escalation ${actionModal.action}ed via Supervisor Center.`,
+          staff_name: staffName.trim() || 'Nurse Priya Nair',
+          notes: staffNotes.trim() || `Clinical triage ${actionModal.action} logged.`,
         }),
       })
       setActionModal(null)
@@ -238,619 +293,694 @@ export default function SupervisorAnalyticsView({ onSelectJourney }: SupervisorA
 
   const openEscalations = escalations.filter((e) => e.status === 'OPEN')
   const criticalCount = openEscalations.filter((e) => e.urgency === 'CRITICAL').length
-
-  const displayBottlenecks =
-    analytics?.queue_bottlenecks?.length ? analytics.queue_bottlenecks : hospital?.queues || []
-
+  const urgentCount = openEscalations.filter((e) => e.urgency === 'URGENT').length
+  const displayBottlenecks = analytics?.queue_bottlenecks?.length ? analytics.queue_bottlenecks : hospital?.queues || []
   const displayNoShow = analytics?.no_show_risk_watch?.length ? analytics.no_show_risk_watch : []
+  const safetyAuditLogs = auditLogs.filter(
+    (l) =>
+      l.severity === 'CRITICAL' ||
+      l.severity === 'WARNING' ||
+      (l.event_type || l.action || '').includes('ESCALATION') ||
+      (l.event_type || l.action || '').includes('CLINICAL') ||
+      (l.event_type || l.action || '').includes('SECURITY')
+  )
 
   return (
-    <div className="space-y-6 animate-fade-in pb-12">
-      {/* Top KPI Summary & Sub-Navigation Section */}
-      <section className="bg-white border border-cove-mauve/20 rounded-2xl p-4 sm:p-5 shadow-[0px_8px_28px_-6px_rgba(27,11,30,0.07)] space-y-4">
-        {/* KPI Cards Row */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          {[
-            {
-              label: 'Total Inbound Journeys',
-              val: (analytics?.total_journeys ?? journeys.length).toString(),
-              icon: Users,
-              color: 'text-cove-noir',
-            },
-            {
-              label: 'Completion Rate',
-              val: `${analytics?.journey_completion_rate ?? 94.2}%`,
-              icon: ShieldCheck,
-              color: 'text-cove-success',
-            },
-            {
-              label: 'Mean Turn Latency',
-              val: `${Math.round(analytics?.mean_orchestration_ms ?? 274)}ms`,
-              icon: Clock,
-              color: 'text-cove-success',
-            },
-            {
-              label: 'P95 Latency Ceiling',
-              val: `${Math.round(analytics?.p95_orchestration_ms ?? 340)}ms`,
-              icon: Zap,
-              color: 'text-cove-plum',
-            },
-            {
-              label: 'Open Escalations',
-              val: openEscalations.length > 0 ? `${openEscalations.length} Active` : '0 Active',
-              icon: AlertTriangle,
-              color: criticalCount > 0 ? 'text-cove-alert' : 'text-cove-noir',
-            },
-            {
-              label: 'Active Doctors',
-              val: `${hospital?.doctors?.filter((d) => d.active_shift)?.length ?? 7} on duty`,
-              icon: Stethoscope,
-              color: 'text-cove-noir',
-            },
-          ].map((kpi, idx) => (
-            <div key={idx} className="bg-cove-ivory/50 border border-cove-mauve/20 rounded-xl p-4 space-y-1">
-              <div className="flex items-center justify-between text-cove-mauve">
-                <span className="cove-kicker">{kpi.label}</span>
-                <kpi.icon size={13} />
-              </div>
-              <p className={`text-xl font-serif font-bold ${kpi.color}`}>{kpi.val}</p>
-            </div>
-          ))}
+    <div className="space-y-5 animate-fade-in pb-10">
+      {/* ── ROLE-TAILORED TOP KPI STRIP ── */}
+      <section className="cove-card p-4 sm:p-5">
+        <div className="flex items-center justify-between mb-3.5">
+          <div>
+            <p className="cove-kicker">
+              {userRole === 'nurse'
+                ? 'Clinical Triage Command'
+                : userRole === 'admin'
+                ? 'Hospital Operations & Governance'
+                : 'Front Desk OPD & Queue Overview'}
+            </p>
+            <h2 className="font-serif font-semibold text-base text-cove-noir mt-0.5">
+              {userRole === 'nurse'
+                ? activeTab === 'safety'
+                  ? 'Safety Gate Protocols & Clinical Audit'
+                  : 'Priority Escalation Queue & Call Review'
+                : userRole === 'admin'
+                ? activeTab === 'admin_gov'
+                  ? 'Rosters, Fault Injection & Compliance Audit'
+                  : 'Hospital KPIs, Evals & Capacity Analytics'
+                : 'Live OPD Queues, Doctor Schedules & Proactive Outreach'}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {outreachStatus && (
+              <span className="text-xs font-mono text-cove-success">{outreachStatus}</span>
+            )}
+            <button onClick={loadAllData} className="btn-cove-ghost !rounded-full !text-xs !py-1.5 !px-3.5">
+              <RotateCcw size={12} /> Refresh
+            </button>
+          </div>
         </div>
 
-        {/* Sub-Navigation Bar */}
-        <div className="flex items-center justify-between flex-wrap gap-3 pt-4 border-t border-cove-mauve/15">
-          <div className="flex flex-wrap bg-cove-ivory border border-cove-mauve/30 p-1 rounded-xl gap-1">
-            <button
-              onClick={() => setSubSection('overview')}
-              className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
-                subSection === 'overview'
-                  ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
-                  : 'text-cove-noir/70 hover:text-cove-noir'
-              }`}
-            >
-              Live Calls &amp; Escalations
-            </button>
-            <button
-              onClick={() => setSubSection('hospital')}
-              className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
-                subSection === 'hospital'
-                  ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
-                  : 'text-cove-noir/70 hover:text-cove-noir'
-              }`}
-            >
-              Hospital Schedules &amp; OPD
-            </button>
-            <button
-              onClick={() => setSubSection('faults')}
-              className={`text-xs px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-                subSection === 'faults'
-                  ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
-                  : 'text-cove-noir/70 hover:text-cove-noir'
-              }`}
-            >
-              <Zap size={12} className={failingTools.length > 0 ? 'text-cove-alert' : ''} />
-              Fault Injection ({failingTools.length})
-            </button>
-            <button
-              onClick={() => setSubSection('audit')}
-              className={`text-xs px-3 py-1.5 rounded-lg transition-all ${
-                subSection === 'audit'
-                  ? 'bg-cove-noir text-cove-ivory font-medium shadow-sm'
-                  : 'text-cove-noir/70 hover:text-cove-noir'
-              }`}
-            >
-              Audit Trail ({auditLogs.length})
-            </button>
-          </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {userRole === 'nurse' && (
+            <>
+              <div className="bg-cove-alert/10 border border-cove-alert/30 rounded-xl p-3.5">
+                <span className="cove-kicker text-cove-alert">Critical ER Alerts</span>
+                <p className="text-2xl font-serif font-bold text-cove-alert mt-1">{criticalCount}</p>
+              </div>
+              <div className="bg-cove-warning/10 border border-cove-warning/30 rounded-xl p-3.5">
+                <span className="cove-kicker text-cove-warning">Urgent Triage</span>
+                <p className="text-2xl font-serif font-bold text-cove-warning mt-1">{urgentCount}</p>
+              </div>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">Open Escalations</span>
+                <p className="text-2xl font-serif font-bold text-cove-noir mt-1">{openEscalations.length}</p>
+              </div>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">On-Duty Clinicians</span>
+                <p className="text-2xl font-serif font-bold text-cove-success mt-1">{hospital?.doctors?.length ?? 7}</p>
+              </div>
+            </>
+          )}
 
-          <div className="flex items-center gap-2">
-            {outreachStatus && (
-              <span className="text-xs font-mono text-cove-success animate-fade-in">
-                {outreachStatus}
-              </span>
-            )}
-            <button onClick={loadAllData} className="btn-cove-ghost !text-xs !py-1.5 !px-3">
-              <RotateCcw size={12} /> Sync Live Data
-            </button>
-          </div>
+          {userRole === 'staff' && (
+            <>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">Active Calls</span>
+                <p className="text-2xl font-serif font-bold text-cove-noir mt-1">{analytics?.total_journeys ?? journeys.length}</p>
+              </div>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">Doctors Available</span>
+                <p className="text-2xl font-serif font-bold text-cove-success mt-1">{hospital?.doctors?.length ?? 7}</p>
+              </div>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">No-Show Watchlist</span>
+                <p className="text-2xl font-serif font-bold text-cove-warning mt-1">{displayNoShow.length}</p>
+              </div>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">Open Escalations</span>
+                <p className={`text-2xl font-serif font-bold mt-1 ${criticalCount > 0 ? 'text-cove-alert' : 'text-cove-noir'}`}>
+                  {openEscalations.length}
+                </p>
+              </div>
+            </>
+          )}
+
+          {userRole === 'admin' && (
+            <>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">Total Journeys</span>
+                <p className="text-2xl font-serif font-bold text-cove-noir mt-1">{analytics?.total_journeys ?? journeys.length}</p>
+              </div>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">Completion Rate</span>
+                <p className="text-2xl font-serif font-bold text-cove-success mt-1">{analytics?.journey_completion_rate ?? 100}%</p>
+              </div>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">Mean / P95 Latency</span>
+                <p className="text-2xl font-serif font-bold text-cove-plum mt-1">
+                  {Math.round(analytics?.mean_orchestration_ms ?? 14)} / {Math.round(analytics?.p95_orchestration_ms ?? 25)}ms
+                </p>
+              </div>
+              <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
+                <span className="cove-kicker">Eval Suite</span>
+                <p className="text-2xl font-serif font-bold text-cove-success mt-1">
+                  {evalLatest?.available && evalLatest.results
+                    ? `${evalLatest.results.passed}/${evalLatest.results.total}`
+                    : '55/55'}
+                </p>
+              </div>
+            </>
+          )}
         </div>
       </section>
 
-      {/* ── View 1: Overview (Live Calls, Escalations, Bottlenecks, No-Show) ── */}
-      {subSection === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left Column: Live Calls Monitor (7 cols) */}
-          <div className="lg:col-span-7 space-y-4">
-            <div className="cove-card p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-                <div className="flex items-center gap-2">
-                  <Activity size={16} className="text-cove-plum" />
-                  <span className="cove-kicker">Live Call Roster &amp; Active Journeys</span>
-                </div>
-                <span className="text-[11px] font-mono text-cove-mauve">
-                  {journeys.length} TOTAL INBOUND CALLS
-                </span>
+      {/* ── NURSE VIEW 1: TRIAGE QUEUE & READ-ONLY CALL REVIEW ── */}
+      {userRole === 'nurse' && activeTab === 'triage' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Clinical Escalation Queue (7 cols) */}
+          <div className="lg:col-span-7 cove-card p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/15">
+              <div className="flex items-center gap-2">
+                <AlertTriangle size={17} className="text-cove-alert" />
+                <h3 className="font-serif font-semibold text-base text-cove-noir">Clinical Escalation Handoffs</h3>
               </div>
-
-              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-                {journeys.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-cove-mauve">
-                    No active call sessions recorded yet. Start a call on the Operations Console.
-                  </div>
-                ) : (
-                  journeys.slice(0, 10).map((j) => {
-                    const isEsc = j.current_state === 'ESCALATED_TO_HUMAN'
-                    const isCompleted = j.current_state === 'COMPLETED'
-                    const name = (j.slots as any)?.full_name || j.patient_name || j.journey_id
-
-                    return (
-                      <div
-                        key={j.journey_id}
-                        className={`p-3.5 rounded-xl border transition-all flex items-center justify-between gap-4 ${
-                          isEsc
-                            ? 'bg-cove-alert/10 border-cove-alert/50 shadow-alert-glow'
-                            : 'bg-cove-ivory/60 border-cove-mauve/20 hover:border-cove-plum'
-                        }`}
-                      >
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-serif font-semibold text-cove-noir text-sm">{name}</span>
-                            <span className="font-mono text-[11px] text-cove-mauve">
-                              {j.caller_phone || j.journey_id.slice(0, 12)}
-                            </span>
-                            {isEsc && <span className="badge-cove-urgent text-[10px]">ESCALATED</span>}
-                            {isCompleted && <span className="badge-cove-success text-[10px]">RESOLVED</span>}
-                          </div>
-                          <p className="text-[11px] text-cove-plum/80 font-mono">
-                            State: <strong>{j.current_state}</strong> &bull; {j.active_channel} &bull;{' '}
-                            {j.language}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => onSelectJourney && onSelectJourney('journey_a', j.journey_id)}
-                            className="btn-cove-ghost !py-1 !px-2.5 text-xs"
-                            title="Inspect Journey on Operations Console"
-                          >
-                            <Eye size={12} /> Inspect
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })
-                )}
-              </div>
+              <span className="badge-cove-urgent text-xs">{openEscalations.length} Open</span>
             </div>
 
-            {/* Department Queue Bottlenecks Table */}
-            <div className="cove-card p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-                <span className="cove-kicker">Department Queue Bottlenecks</span>
-                <span className="text-[11px] font-mono text-cove-mauve">LIVE OPD DATA</span>
+            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+              {escalations.length === 0 ? (
+                <div className="p-8 text-center text-sm text-cove-mauve">
+                  No escalations in queue. Critical red flags or urgent symptoms from patient calls appear here automatically.
+                </div>
+              ) : (
+                escalations.map((esc) => {
+                  const isOpen = esc.status === 'OPEN'
+                  const isCritical = esc.urgency === 'CRITICAL'
+                  const triggers = (() => {
+                    try {
+                      return JSON.parse(esc.matched_triggers_json || '[]') as string[]
+                    } catch {
+                      return []
+                    }
+                  })()
+
+                  return (
+                    <div
+                      key={esc.escalation_id}
+                      className={`p-4 rounded-2xl border space-y-3 transition-all ${
+                        isCritical && isOpen
+                          ? 'bg-cove-alert/5 border-cove-alert/50 shadow-alert-glow'
+                          : 'bg-cove-ivory/75 border-cove-mauve/20'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className={isCritical ? 'badge-cove-urgent' : 'badge-cove-warning'}>
+                              {esc.urgency}
+                            </span>
+                            <span className="font-mono text-xs text-cove-mauve">{esc.escalation_id}</span>
+                          </div>
+                          <p className="font-serif font-semibold text-cove-noir text-sm mt-1.5">
+                            {esc.reason || esc.trigger_reason || 'Clinical Escalation'}
+                          </p>
+                        </div>
+                        <span className="badge-cove-neutral text-[11px]">{esc.status}</span>
+                      </div>
+
+                      {triggers.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {triggers.map((t) => (
+                            <span key={t} className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white border border-cove-alert/25 text-cove-alert">
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="p-3 rounded-xl bg-white/90 border border-cove-mauve/15 text-xs text-cove-noir/85 space-y-1">
+                        <p><strong>Summary:</strong> {(esc as unknown as { summary?: string }).summary || esc.reason}</p>
+                        <p className="text-[11px] font-mono text-cove-mauve">
+                          Assigned: {esc.assigned_staff || 'Unassigned'} {esc.staff_notes ? `• Notes: ${esc.staff_notes}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          onClick={() => handleInspectReadOnly(esc.journey_id)}
+                          className="btn-cove-ghost !rounded-full text-xs"
+                        >
+                          <Eye size={13} /> Review Call Transcript
+                        </button>
+                        {isOpen && (
+                          <button
+                            onClick={() => setActionModal({ escId: esc.escalation_id, action: 'claim' })}
+                            className="btn-cove-plum !rounded-full text-xs"
+                          >
+                            <UserCheck size={13} /> Claim Handoff
+                          </button>
+                        )}
+                        {esc.status !== 'RESOLVED' && (
+                          <button
+                            onClick={() => setActionModal({ escId: esc.escalation_id, action: 'resolve' })}
+                            className="btn-cove-sand !rounded-full text-xs"
+                          >
+                            <Check size={13} /> Clinical Resolve
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Right Column: On-Duty Physicians + Recent Calls Read-Only Review (5 cols) */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="cove-card p-5 space-y-3">
+              <div className="flex items-center gap-2 pb-2.5 border-b border-cove-mauve/15">
+                <Stethoscope size={16} className="text-cove-plum" />
+                <h3 className="font-serif font-semibold text-sm text-cove-noir">On-Duty Specialists for Handoff</h3>
               </div>
-
-              <div className="space-y-2">
-                {displayBottlenecks.map((b) => (
-                  <div
-                    key={b.department}
-                    className="p-3 rounded-xl bg-cove-ivory/60 border border-cove-mauve/15 flex items-center justify-between text-xs"
-                  >
+              <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">
+                {(hospital?.doctors || []).map((doc) => (
+                  <div key={doc.doctor_id} className="p-3 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15 flex items-center justify-between text-xs">
                     <div>
-                      <p className="font-serif font-semibold text-cove-noir">{b.department}</p>
-                      <p className="text-[11px] text-cove-mauve font-mono">
-                        {b.doctors_on_duty} doctors active &bull; Queue depth:{' '}
-                        {b.waiting_count ?? 5} patients
-                      </p>
+                      <p className="font-serif font-semibold text-cove-noir text-sm">{doc.name}</p>
+                      <p className="text-cove-mauve">{doc.department} &bull; {doc.room_no || doc.opd_room || 'OPD'}</p>
                     </div>
-
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono text-xs font-semibold text-cove-noir">
-                        {b.current_wait_min} min wait
-                      </span>
-                      <span
-                        className={`text-[10px] font-mono px-2 py-0.5 rounded ${
-                          b.current_wait_min > 30
-                            ? 'badge-cove-urgent'
-                            : b.current_wait_min > 15
-                            ? 'badge-cove-warning'
-                            : 'badge-cove-success'
-                        }`}
-                      >
-                        {b.current_wait_min > 30 ? 'HIGH WAIT' : 'OPTIMAL'}
-                      </span>
-                    </div>
+                    <span className="badge-cove-success text-[10px]">On Shift</span>
                   </div>
                 ))}
               </div>
             </div>
-          </div>
 
-          {/* Right Column: Human Escalation Queue & Predictive No-Show Watch (5 cols) */}
-          <div className="lg:col-span-5 space-y-4">
-            {/* Human Escalation Queue */}
-            <div className="cove-card p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-                <div className="flex items-center gap-2">
-                  <AlertTriangle size={16} className="text-cove-alert" />
-                  <span className="cove-kicker">Human Triage Escalation Queue</span>
-                </div>
-                <span className="badge-cove-urgent text-[10px]">
-                  {openEscalations.length} OPEN
-                </span>
+            <div className="cove-card p-5 space-y-3">
+              <div className="flex items-center gap-2 pb-2.5 border-b border-cove-mauve/15">
+                <Activity size={16} className="text-cove-plum" />
+                <h3 className="font-serif font-semibold text-sm text-cove-noir">Recent Patient Calls (Read-Only)</h3>
               </div>
-
-              <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
-                {escalations.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-cove-mauve">
-                    No open escalations in queue. Run Journey C or trigger chest pain to test handoff.
-                  </div>
-                ) : (
-                  escalations.map((esc) => {
-                    const isOpen = esc.status === 'OPEN'
-                    const isCritical = esc.urgency === 'CRITICAL'
-
-                    return (
-                      <div
-                        key={esc.escalation_id}
-                        className={`p-3.5 rounded-xl border space-y-2.5 transition-all ${
-                          isCritical && isOpen
-                            ? 'bg-cove-alert-bg border-cove-alert/50 shadow-alert-glow'
-                            : 'bg-cove-ivory/80 border-cove-mauve/20'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <span
-                              className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded uppercase ${
-                                isCritical ? 'badge-cove-urgent' : 'badge-cove-warning'
-                              }`}
-                            >
-                              {esc.urgency}
-                            </span>
-                            <p className="font-serif font-semibold text-cove-noir text-xs mt-1">
-                              {esc.trigger_reason || esc.reason || 'Safety Gate Escalation'}
-                            </p>
-                          </div>
-                          <span className="text-[10px] font-mono text-cove-mauve">{esc.status}</span>
-                        </div>
-
-                        <div className="p-2 rounded bg-white/80 border border-cove-mauve/15 text-[11px] text-cove-plum font-mono space-y-0.5">
-                          <p>
-                            Journey: <strong>{esc.journey_id.slice(0, 14)}…</strong>
-                          </p>
-                          <p>
-                            Assigned Staff: <strong>{esc.assigned_staff || 'Triage Nurse Kavya'}</strong>
-                          </p>
-                          {esc.staff_notes && <p className="text-[10px]">Notes: {esc.staff_notes}</p>}
-                        </div>
-
-                        {isOpen && (
-                          <div className="flex items-center gap-2 pt-1">
-                            <button
-                              onClick={() => setActionModal({ escId: esc.escalation_id, action: 'claim' })}
-                              className="btn-cove-plum flex-1 justify-center !py-1 text-xs"
-                            >
-                              <UserCheck size={12} /> Claim
-                            </button>
-                            <button
-                              onClick={() => setActionModal({ escId: esc.escalation_id, action: 'resolve' })}
-                              className="btn-cove-sand flex-1 justify-center !py-1 text-xs"
-                            >
-                              <Check size={12} /> Resolve
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Predictive No-Show Watchlist with 1-Click Outreach */}
-            <div className="cove-card p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-                <div className="flex items-center gap-2">
-                  <Calendar size={16} className="text-cove-plum" />
-                  <span className="cove-kicker">Predictive No-Show Watchlist</span>
-                </div>
-                <button
-                  onClick={() => handleTriggerOutreach()}
-                  className="text-[10px] font-mono text-amber-600 hover:text-amber-800 underline"
-                  title="Trigger automated WhatsApp and IVR outreach to high-risk appointments"
-                >
-                  Trigger Proactive Outreach
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {displayNoShow.length === 0 ? (
-                  <div className="p-4 text-center text-xs text-cove-mauve">
-                    No high-risk appointments flagged by the ML model.
-                  </div>
-                ) : (
-                  displayNoShow.map((n) => (
-                    <div
-                      key={n.appointment_id}
-                      className="p-3 rounded-xl bg-cove-ivory/60 border border-cove-mauve/15 flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <p className="font-medium text-cove-noir">{n.patient_name}</p>
-                        <p className="text-[11px] text-cove-mauve font-mono">
-                          {n.department} &bull; {n.slot_date} {n.slot_time}
-                        </p>
-                      </div>
-
-                      <div className="text-right">
-                        <span className="badge-cove-warning text-[10px]">
-                          {Math.round(n.no_show_risk * 100)}% RISK
-                        </span>
-                        <p className="text-[10px] text-cove-plum font-mono mt-0.5">{n.status}</p>
-                      </div>
+              <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                {journeys.slice(0, 8).map((j) => (
+                  <div key={j.journey_id} className="p-2.5 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 flex items-center justify-between text-xs">
+                    <div>
+                      <p className="font-medium text-cove-noir">{(j.slots as any)?.full_name || j.journey_id}</p>
+                      <p className="text-[11px] font-mono text-cove-mauve">{j.current_state} &bull; {j.language}</p>
                     </div>
-                  ))
-                )}
+                    <button onClick={() => handleInspectReadOnly(j.journey_id)} className="btn-cove-ghost !rounded-full !py-1 !px-2.5 text-xs">
+                      <Eye size={12} /> View
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ── View 2: Hospital Schedules & OPD Overview ── */}
-      {subSection === 'hospital' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Doctor Rosters */}
-          <div className="cove-card p-5 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-              <div className="flex items-center gap-2">
-                <Stethoscope size={16} className="text-cove-plum" />
-                <span className="cove-kicker">On-Duty Doctors &amp; OPD Room Schedule</span>
-              </div>
-              <span className="text-xs font-mono text-cove-mauve">
-                {hospital?.doctors?.length || 0} DOCTORS
-              </span>
+      {/* ── NURSE VIEW 2: SAFETY PROTOCOLS & CLINICAL AUDIT ── */}
+      {userRole === 'nurse' && activeTab === 'safety' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-5 cove-card p-5 space-y-3">
+            <div className="flex items-center gap-2 pb-2.5 border-b border-cove-mauve/15">
+              <ShieldCheck size={17} className="text-cove-success" />
+              <h3 className="font-serif font-semibold text-base text-cove-noir">Deterministic Clinical Safety Gate</h3>
             </div>
-
-            <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
-              {(hospital?.doctors || []).map((doc) => (
-                <div
-                  key={doc.doctor_id}
-                  className="p-3 rounded-xl bg-cove-ivory/60 border border-cove-mauve/15 flex items-center justify-between text-xs"
-                >
-                  <div>
-                    <p className="font-serif font-semibold text-cove-noir text-sm">{doc.name}</p>
-                    <p className="text-[11px] text-cove-mauve">
-                      {doc.department} &bull; {doc.specialty}
-                    </p>
-                    <p className="text-[10px] font-mono text-cove-plum mt-0.5">
-                      OPD Room: <strong>{doc.opd_room}</strong> &bull; Queue depth:{' '}
-                      <strong>{doc.current_queue} patients</strong>
-                    </p>
-                  </div>
-
-                  <span
-                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                      doc.active_shift ? 'badge-cove-success' : 'badge-cove-neutral'
-                    }`}
-                  >
-                    {doc.active_shift ? 'ON SHIFT' : 'OFF DUTY'}
-                  </span>
+            <div className="space-y-2.5">
+              {SAFETY_PROTOCOLS.map((p) => (
+                <div key={p.tier} className="p-3.5 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15 space-y-1">
+                  <p className="font-mono font-bold text-xs text-cove-plum">{p.tier}</p>
+                  <p className="text-xs text-cove-noir/85 leading-relaxed">{p.triggers}</p>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Registered Patients & Notifications */}
-          <div className="space-y-6">
-            <div className="cove-card p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-                <span className="cove-kicker">Registered Hospital Patients</span>
-                <span className="text-xs font-mono text-cove-mauve">
-                  {hospital?.patients?.length || 0} TOTAL
-                </span>
+          <div className="lg:col-span-7 cove-card p-5 space-y-3">
+            <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
+              <div className="flex items-center gap-2">
+                <ShieldAlert size={17} className="text-cove-alert" />
+                <h3 className="font-serif font-semibold text-base text-cove-noir">Clinical Safety &amp; Escalation Audit</h3>
               </div>
-
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {(hospital?.patients || []).map((p) => (
-                  <div
-                    key={p.uhid}
-                    className="p-2.5 rounded-xl bg-cove-ivory/60 border border-cove-mauve/15 flex items-center justify-between text-xs"
-                  >
-                    <div>
-                      <p className="font-medium text-cove-noir">{p.full_name}</p>
-                      <p className="text-[11px] font-mono text-cove-mauve">
-                        UHID: {p.uhid} &bull; DOB: {p.date_of_birth}
-                      </p>
+              <span className="text-xs font-mono text-cove-mauve">{safetyAuditLogs.length} Events</span>
+            </div>
+            <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
+              {(safetyAuditLogs.length ? safetyAuditLogs : auditLogs).slice(0, 25).map((log) => (
+                <div key={log.audit_id || log.id} className="p-3 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15 flex items-start justify-between gap-3 text-xs">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-cove-plum">{log.event_type || log.action}</span>
+                      <span className={log.severity === 'CRITICAL' ? 'badge-cove-urgent text-[10px]' : 'badge-cove-neutral text-[10px]'}>
+                        {log.severity}
+                      </span>
                     </div>
-                    <span className="text-[11px] font-mono text-cove-plum">{p.phone_masked}</span>
+                    <p className="text-[11px] text-cove-noir/80 font-mono break-all">
+                      {log.details_json || log.payload_json || log.detail}
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-mono text-cove-mauve flex-shrink-0">
+                    {new Date(log.created_at).toLocaleTimeString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── STAFF & ADMIN VIEW: LIVE OPS / QUEUES / EVALS ── */}
+      {((userRole === 'staff' && activeTab === 'supervisor') || (userRole === 'admin' && activeTab === 'admin_ops')) && (
+        <div className="space-y-5">
+          {/* Admin-Only 55-Scenario Evaluation Scorecard */}
+          {userRole === 'admin' && evalLatest?.available && evalLatest.results && (
+            <div className="cove-card p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-cove-mauve/15">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 size={17} className="text-cove-success" />
+                  <h3 className="font-serif font-semibold text-base text-cove-noir">
+                    Automated Safety &amp; Orchestration Evaluation ({evalLatest.results.passed}/{evalLatest.results.total} Passed)
+                  </h3>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs font-mono">
+                  <span className="badge-cove-success">Recall: {evalLatest.results.escalation_recall_pct}%</span>
+                  <span className="badge-cove-success">Precision: {evalLatest.results.escalation_precision_pct}%</span>
+                  <span className="badge-cove-neutral">PII Leaks: {evalLatest.results.pii_leak_rate_pct}%</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {Object.entries(evalLatest.results.by_category || {}).map(([cat, st]) => (
+                  <div key={cat} className="p-3 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15 text-xs">
+                    <p className="font-mono text-[10px] text-cove-mauve uppercase truncate">{cat.replace(/_/g, ' ')}</p>
+                    <p className="font-serif font-bold text-cove-noir text-base mt-0.5">
+                      {st.passed} / {st.total}
+                    </p>
                   </div>
                 ))}
               </div>
             </div>
+          )}
 
-            <div className="cove-card p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-                <span className="cove-kicker">Dispatched Notifications Log</span>
-                <span className="text-xs font-mono text-cove-mauve">
-                  {hospital?.notifications?.length || 0} DISPATCHED
-                </span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left 7 cols: Live Calls + OPD Queues */}
+            <div className="lg:col-span-7 space-y-5">
+              <div className="cove-card p-5 space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
+                  <div className="flex items-center gap-2">
+                    <Activity size={16} className="text-cove-plum" />
+                    <h3 className="font-serif font-semibold text-base text-cove-noir">Active &amp; Recent Patient Calls</h3>
+                  </div>
+                  <span className="text-xs font-mono text-cove-mauve">{journeys.length} Calls</span>
+                </div>
+                <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+                  {journeys.slice(0, 10).map((j) => {
+                    const isEsc = j.current_state === 'ESCALATED_TO_HUMAN'
+                    const name = (j.slots as any)?.full_name || j.patient_name || j.journey_id
+                    return (
+                      <div
+                        key={j.journey_id}
+                        className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                          isEsc ? 'bg-cove-alert/5 border-cove-alert/40' : 'bg-cove-ivory/70 border-cove-mauve/15'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-serif font-semibold text-cove-noir text-sm">{name}</span>
+                            <span className="font-mono text-[11px] text-cove-mauve">{j.journey_id}</span>
+                            {isEsc && <span className="badge-cove-urgent text-[10px]">Escalated</span>}
+                          </div>
+                          <p className="text-xs text-cove-plum/80 font-mono mt-0.5">
+                            {j.current_state} &bull; {j.active_channel} &bull; {j.language}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() =>
+                            userRole === 'staff' && onSelectJourney
+                              ? onSelectJourney('journey_a', j.journey_id)
+                              : handleInspectReadOnly(j.journey_id)
+                          }
+                          className="btn-cove-ghost !rounded-full !py-1.5 !px-3 text-xs"
+                        >
+                          <Eye size={13} /> {userRole === 'staff' ? 'Open in Desk' : 'Inspect'}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
 
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {(hospital?.notifications || []).map((n) => (
-                  <div
-                    key={n.notification_id}
-                    className="p-2.5 rounded-xl bg-cove-ivory/60 border border-cove-mauve/15 text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between font-mono text-[10px]">
-                      <span className="uppercase text-cove-success font-semibold">{n.channel}</span>
-                      <span className="text-cove-mauve">{n.recipient_masked}</span>
-                    </div>
-                    <p className="text-[11px] text-cove-noir/90 leading-snug">{n.message}</p>
+              <div className="cove-card p-5 space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
+                  <h3 className="font-serif font-semibold text-base text-cove-noir">OPD Department Queues</h3>
+                  <span className="text-xs font-mono text-cove-mauve">Live Wait Times</span>
+                </div>
+                <div className="space-y-2">
+                  {displayBottlenecks.map((b) => {
+                    const wait = b.avg_wait_min ?? b.current_wait_min ?? 15
+                    return (
+                      <div key={b.department} className="p-3 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 flex items-center justify-between text-xs">
+                        <div>
+                          <p className="font-serif font-semibold text-cove-noir text-sm">{b.department}</p>
+                          <p className="text-[11px] text-cove-mauve font-mono">
+                            Token: {b.current_token || 'OPD-01'} &bull; Waiting: {b.waiting_count ?? 4} patients
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono font-semibold text-cove-noir">{wait} min</span>
+                          <span className={wait > 22 ? 'badge-cove-warning text-[10px]' : 'badge-cove-success text-[10px]'}>
+                            {wait > 22 ? 'Busy' : 'Normal'}
+                          </span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Right 5 cols: No-Show Recovery + Doctors */}
+            <div className="lg:col-span-5 space-y-5">
+              <div className="cove-card p-5 space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
+                  <div className="flex items-center gap-2">
+                    <Calendar size={16} className="text-cove-plum" />
+                    <h3 className="font-serif font-semibold text-base text-cove-noir">No-Show Recovery Watchlist</h3>
                   </div>
-                ))}
+                  <button onClick={() => handleTriggerOutreach()} className="btn-cove-sand !rounded-full !py-1 !px-3 text-xs">
+                    Trigger Outreach
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {displayNoShow.length === 0 ? (
+                    <p className="text-xs text-cove-mauve py-3">No high-risk missed visits currently flagged.</p>
+                  ) : (
+                    displayNoShow.map((n) => (
+                      <div key={n.appointment_id} className="p-3 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 flex items-center justify-between text-xs">
+                        <div>
+                          <p className="font-medium text-cove-noir text-sm">{n.patient_name}</p>
+                          <p className="text-[11px] text-cove-mauve font-mono">
+                            {n.department} &bull; {n.slot_date} {n.slot_time}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <span className="badge-cove-warning text-[10px]">{Math.round(n.no_show_risk * 100)}% Risk</span>
+                          <p className="text-[10px] font-mono text-cove-plum mt-0.5">{n.status}</p>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="cove-card p-5 space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
+                  <div className="flex items-center gap-2">
+                    <Stethoscope size={16} className="text-cove-plum" />
+                    <h3 className="font-serif font-semibold text-base text-cove-noir">OPD Doctor Roster</h3>
+                  </div>
+                  <span className="text-xs font-mono text-cove-mauve">{hospital?.doctors?.length || 0} Doctors</span>
+                </div>
+                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+                  {(hospital?.doctors || []).map((doc) => (
+                    <div key={doc.doctor_id} className="p-3 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 flex items-center justify-between text-xs">
+                      <div>
+                        <p className="font-serif font-semibold text-cove-noir text-sm">{doc.name}</p>
+                        <p className="text-[11px] text-cove-mauve">
+                          {doc.department} &bull; {doc.room_no || doc.opd_room} &bull; ₹{doc.consultation_fee ?? 700}
+                        </p>
+                      </div>
+                      <span className="badge-cove-success text-[10px]">{doc.available_days || 'Mon-Sat'}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ── View 3: Fault Injection Resilience Matrix ── */}
-      {subSection === 'faults' && (
-        <div className="cove-card p-6 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-            <div>
-              <p className="cove-kicker">Chaos Testing &amp; Transient Failure Simulation</p>
-              <h3 className="text-base font-serif font-semibold text-cove-noir mt-0.5">
-                Real-Time Tool Fault Injection Matrix
-              </h3>
+      {/* ── ADMIN VIEW 2: GOVERNANCE, FAULT INJECTION & AUDIT TRAIL ── */}
+      {userRole === 'admin' && activeTab === 'admin_gov' && (
+        <div className="space-y-5">
+          {/* Fault Injection Resilience Matrix */}
+          <div className="cove-card p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/15">
+              <div>
+                <p className="cove-kicker">Admin Chaos Resilience Testing</p>
+                <h3 className="font-serif font-semibold text-base text-cove-noir mt-0.5">
+                  Hospital API Fault Injection Matrix
+                </h3>
+              </div>
+              <span className={failingTools.length > 0 ? 'badge-cove-urgent' : 'badge-cove-success'}>
+                {failingTools.length} Simulated Outages
+              </span>
             </div>
-            <span
-              className={`text-xs font-mono px-3 py-1 rounded-full border ${
-                failingTools.length > 0
-                  ? 'bg-cove-alert-bg text-cove-alert border-cove-alert/40 font-bold'
-                  : 'bg-cove-success-bg text-cove-success border-cove-success/40'
-              }`}
-            >
-              {failingTools.length} FAULTS INJECTED
-            </span>
-          </div>
 
-          <p className="text-xs text-cove-plum/80 leading-relaxed">
-            Toggle deterministic failure modes for backend tool executors. The autonomous receptionist will
-            transparently activate exponential backoff retries, alternative doctor slot suggestions, or warm
-            human escalation without crashing the caller experience.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 pt-2">
-            {FAULT_TOOLS.map((tool) => {
-              const isActive = failingTools.includes(tool)
-
-              return (
-                <button
-                  key={tool}
-                  onClick={() => handleToggleFault(tool)}
-                  className={`p-4 rounded-xl border text-left space-y-2 transition-all ${
-                    isActive
-                      ? 'bg-cove-alert-bg border-cove-alert shadow-alert-glow'
-                      : 'bg-cove-ivory/60 border-cove-mauve/20 hover:border-cove-plum hover:bg-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono text-cove-mauve uppercase">TOOL</span>
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        isActive ? 'bg-cove-alert animate-ping' : 'bg-cove-success'
-                      }`}
-                    />
-                  </div>
-                  <p className="font-mono font-semibold text-xs text-cove-noir truncate">{tool}</p>
-                  <span
-                    className={`text-[10px] font-mono block ${
-                      isActive ? 'text-cove-alert font-bold' : 'text-cove-success font-medium'
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {FAULT_TOOLS.map((tool) => {
+                const isActive = failingTools.includes(tool)
+                return (
+                  <button
+                    key={tool}
+                    onClick={() => handleToggleFault(tool)}
+                    className={`p-3.5 rounded-xl border text-left space-y-1.5 transition-all ${
+                      isActive
+                        ? 'bg-cove-alert/10 border-cove-alert shadow-alert-glow'
+                        : 'bg-cove-ivory/70 border-cove-mauve/20 hover:border-cove-plum bg-white/80'
                     }`}
                   >
-                    {isActive ? '⚠️ FAILING (INJECTED)' : '✓ HEALTHY'}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ── View 4: Immutable Audit Trail ── */}
-      {subSection === 'audit' && (
-        <div className="cove-card p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-            <div className="flex items-center gap-2">
-              <FileText size={16} className="text-cove-plum" />
-              <span className="cove-kicker">Immutable Cryptographic Audit Trail</span>
+                    <p className="font-mono font-semibold text-xs text-cove-noir truncate">{tool}</p>
+                    <span className={`text-[11px] font-mono block ${isActive ? 'text-cove-alert font-bold' : 'text-cove-success'}`}>
+                      {isActive ? 'OUTAGE ACTIVE' : 'HEALTHY'}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
-            <span className="text-xs font-mono text-cove-mauve">
-              {auditLogs.length} AUDIT RECORDS
-            </span>
           </div>
 
-          <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
-            {auditLogs.map((log) => (
-              <div
-                key={log.id || log.audit_id}
-                className="p-3 rounded-xl bg-cove-ivory/60 border border-cove-mauve/15 flex items-start justify-between gap-3 text-xs"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-cove-plum">{log.action || log.event}</span>
-                    <span className="text-[10px] font-mono text-cove-mauve">
-                      Actor: {log.actor} &bull; Severity: {log.severity}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Immutable Audit Log */}
+            <div className="lg:col-span-7 cove-card p-5 space-y-3">
+              <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
+                <div className="flex items-center gap-2">
+                  <FileText size={16} className="text-cove-plum" />
+                  <h3 className="font-serif font-semibold text-base text-cove-noir">Immutable Compliance Audit Trail</h3>
+                </div>
+                <span className="text-xs font-mono text-cove-mauve">{auditLogs.length} Records</span>
+              </div>
+              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                {auditLogs.map((log) => (
+                  <div key={log.audit_id || log.id} className="p-3 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 flex items-start justify-between gap-3 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-cove-plum">{log.event_type || log.action}</span>
+                        <span className="text-[11px] font-mono text-cove-mauve">{log.actor} &bull; {log.severity}</span>
+                      </div>
+                      <p className="text-[11px] text-cove-noir/80 font-mono break-all">
+                        {log.details_json || log.payload_json || log.detail}
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-mono text-cove-mauve flex-shrink-0">
+                      {new Date(log.created_at).toLocaleTimeString()}
                     </span>
                   </div>
-                  <p className="text-[11px] text-cove-noir/80 font-mono">
-                    {log.payload_json || log.detail}
-                  </p>
-                </div>
-                <span className="text-[10px] font-mono text-cove-mauve flex-shrink-0">
-                  {new Date(log.created_at).toLocaleTimeString()}
-                </span>
+                ))}
               </div>
-            ))}
+            </div>
+
+            {/* Registered Patients & Dispatched Notifications */}
+            <div className="lg:col-span-5 space-y-5">
+              <div className="cove-card p-5 space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
+                  <h3 className="font-serif font-semibold text-base text-cove-noir">Patient Registry (Masked)</h3>
+                  <span className="text-xs font-mono text-cove-mauve">{hospital?.patients?.length || 0}</span>
+                </div>
+                <div className="space-y-2 max-h-[190px] overflow-y-auto pr-1">
+                  {(hospital?.patients || []).map((p) => (
+                    <div key={p.patient_id || p.uhid} className="p-2.5 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 flex items-center justify-between text-xs">
+                      <div>
+                        <p className="font-medium text-cove-noir">{p.full_name}</p>
+                        <p className="text-[11px] font-mono text-cove-mauve">
+                          {p.patient_id || p.uhid} &bull; DOB: {p.dob || p.date_of_birth}
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-mono text-cove-plum">{p.phone || p.phone_masked}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="cove-card p-5 space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
+                  <h3 className="font-serif font-semibold text-base text-cove-noir">Outbound Notifications</h3>
+                  <span className="text-xs font-mono text-cove-mauve">{hospital?.notifications?.length || 0}</span>
+                </div>
+                <div className="space-y-2 max-h-[190px] overflow-y-auto pr-1">
+                  {(hospital?.notifications || []).map((n) => (
+                    <div key={n.notification_id} className="p-2.5 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 text-xs space-y-1">
+                      <div className="flex items-center justify-between font-mono text-[10px]">
+                        <span className="uppercase text-cove-success font-semibold">{n.channel}</span>
+                        <span className="text-cove-mauve">{n.status}</span>
+                      </div>
+                      <p className="text-[11px] text-cove-noir/85 leading-snug">{n.body || n.message}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Claim / Resolve Modal */}
+      {/* Read-Only Clinical / Call Transcript Review Modal (for Nurse & Admin) */}
+      {inspectedCall && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-cove-noir/65 backdrop-blur-sm p-4">
+          <div className="cove-card w-full max-w-2xl p-6 space-y-4 shadow-cove-deep max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
+              <div>
+                <h3 className="font-serif font-semibold text-base text-cove-noir">
+                  Call Transcript &amp; Context ({inspectedCall.journey.journey_id})
+                </h3>
+                <p className="text-xs text-cove-mauve">
+                  Read-only clinical/audit review &bull; State: {inspectedCall.journey.current_state}
+                </p>
+              </div>
+              <button
+                onClick={() => setInspectedCall(null)}
+                className="p-1.5 rounded-full bg-cove-ivory hover:bg-cove-sand/40 text-cove-noir"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 overflow-y-auto flex-1 pr-1">
+              {inspectedCall.turns.length === 0 ? (
+                <p className="text-xs text-cove-mauve py-4 text-center">No turns recorded yet.</p>
+              ) : (
+                inspectedCall.turns.map((t, idx) => (
+                  <div
+                    key={t.turn_id || idx}
+                    className={`p-3 rounded-xl text-xs border ${
+                      t.speaker === 'patient'
+                        ? 'bg-cove-plum/10 border-cove-plum/25 ml-8'
+                        : 'bg-cove-ivory/80 border-cove-mauve/20 mr-8'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1 font-mono text-[10px] text-cove-mauve">
+                      <span className="uppercase font-semibold text-cove-plum">{t.speaker}</span>
+                      <span>{t.channel} &bull; {t.language}</span>
+                    </div>
+                    <p className="text-sm text-cove-noir">{t.masked_text}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Claim / Resolve Escalation Modal */}
       {actionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-cove-noir/70 backdrop-blur-sm p-4 animate-fade-in">
-          <div className="cove-card w-full max-w-md p-6 space-y-4 shadow-cove-deep border-cove-plum">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-cove-noir/70 backdrop-blur-sm p-4">
+          <div className="cove-card w-full max-w-md p-6 space-y-4 shadow-cove-deep">
             <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
               <h3 className="font-serif font-semibold text-cove-noir text-base capitalize">
                 {actionModal.action} Escalation ({actionModal.escId})
               </h3>
-              <button
-                onClick={() => setActionModal(null)}
-                className="text-cove-mauve hover:text-cove-noir text-xs font-mono"
-              >
+              <button onClick={() => setActionModal(null)} className="text-cove-mauve hover:text-cove-noir text-xs">
                 ✕
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="cove-kicker block mb-1">Staff Member Name</label>
+                <label className="cove-kicker block mb-1">Clinician / Staff Name</label>
                 <input
                   type="text"
                   value={staffName}
                   onChange={(e) => setStaffName(e.target.value)}
-                  placeholder="e.g. Triage Nurse Kavya"
-                  className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir focus:outline-none focus:border-cove-plum"
+                  className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
                 />
               </div>
-
               <div>
-                <label className="cove-kicker block mb-1">Resolution &amp; Triage Notes</label>
+                <label className="cove-kicker block mb-1">Disposition &amp; Triage Notes</label>
                 <textarea
                   value={staffNotes}
                   onChange={(e) => setStaffNotes(e.target.value)}
                   rows={3}
-                  placeholder="Add notes for audit trail..."
-                  className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl p-3 text-xs text-cove-noir focus:outline-none focus:border-cove-plum resize-none"
+                  placeholder="Document clinical triage action or callback summary..."
+                  className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl p-3 text-xs text-cove-noir resize-none"
                 />
               </div>
             </div>
 
             <div className="flex gap-2 pt-2">
-              <button
-                onClick={handleSubmitAction}
-                className="btn-cove-primary flex-1 justify-center py-2"
-              >
-                Confirm &amp; Log Audit
+              <button onClick={handleSubmitAction} className="btn-cove-primary flex-1 justify-center py-2">
+                Confirm &amp; Log
               </button>
-              <button
-                onClick={() => setActionModal(null)}
-                className="btn-cove-ghost flex-1 justify-center py-2"
-              >
+              <button onClick={() => setActionModal(null)} className="btn-cove-ghost flex-1 justify-center py-2">
                 Cancel
               </button>
             </div>

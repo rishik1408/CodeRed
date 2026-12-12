@@ -52,6 +52,11 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "rajesh sharma": ("Cardiology", "DOC-CARD-01"),
     "dr sharma": ("Cardiology", "DOC-CARD-01"),
     "dr. sharma": ("Cardiology", "DOC-CARD-01"),
+    "कार्डियोलॉजी": ("Cardiology", "DOC-CARD-01"),
+    "हृदय": ("Cardiology", "DOC-CARD-01"),
+    "दिल": ("Cardiology", "DOC-CARD-01"),
+    "डॉक्टर शर्मा": ("Cardiology", "DOC-CARD-01"),
+    "डॉ शर्मा": ("Cardiology", "DOC-CARD-01"),
     "general medicine": ("General Medicine", "DOC-GMED-01"),
     "physician": ("General Medicine", "DOC-GMED-01"),
     "ananya deshmukh": ("General Medicine", "DOC-GMED-01"),
@@ -60,7 +65,12 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "checkup": ("General Medicine", "DOC-GMED-01"),
     "diabetes": ("General Medicine", "DOC-GMED-01"),
     "thyroid": ("General Medicine", "DOC-GMED-01"),
+    "जनरल मेडिसिन": ("General Medicine", "DOC-GMED-01"),
+    "सामान्य चिकित्सा": ("General Medicine", "DOC-GMED-01"),
+    "फिजिशियन": ("General Medicine", "DOC-GMED-01"),
+    "डॉक्टर देशमुख": ("General Medicine", "DOC-GMED-01"),
     "orthopedics": ("Orthopedics", "DOC-ORTH-01"),
+    "orthopedic": ("Orthopedics", "DOC-ORTH-01"),
     "ortho": ("Orthopedics", "DOC-ORTH-01"),
     "knee": ("Orthopedics", "DOC-ORTH-01"),
     "joint": ("Orthopedics", "DOC-ORTH-01"),
@@ -69,19 +79,32 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "ghutne": ("Orthopedics", "DOC-ORTH-01"),
     "vikramaditya rao": ("Orthopedics", "DOC-ORTH-01"),
     "dr rao": ("Orthopedics", "DOC-ORTH-01"),
+    "ऑर्थोपेडिक्स": ("Orthopedics", "DOC-ORTH-01"),
+    "हड्डी": ("Orthopedics", "DOC-ORTH-01"),
+    "घुटने": ("Orthopedics", "DOC-ORTH-01"),
+    "जोड़ों": ("Orthopedics", "DOC-ORTH-01"),
     "pediatrics": ("Pediatrics", "DOC-PEDI-01"),
+    "pediatric": ("Pediatrics", "DOC-PEDI-01"),
     "child": ("Pediatrics", "DOC-PEDI-01"),
     "baby": ("Pediatrics", "DOC-PEDI-01"),
     "bachcha": ("Pediatrics", "DOC-PEDI-01"),
     "vaccination": ("Pediatrics", "DOC-PEDI-01"),
     "meera iyer": ("Pediatrics", "DOC-PEDI-01"),
     "dr iyer": ("Pediatrics", "DOC-PEDI-01"),
+    "पीडियाट्रिक्स": ("Pediatrics", "DOC-PEDI-01"),
+    "बच्चों": ("Pediatrics", "DOC-PEDI-01"),
+    "शिशु": ("Pediatrics", "DOC-PEDI-01"),
+    "टीकाकरण": ("Pediatrics", "DOC-PEDI-01"),
     "gynecology": ("Gynecology", "DOC-GYNA-01"),
     "obg": ("Gynecology", "DOC-GYNA-01"),
     "pregnancy": ("Gynecology", "DOC-GYNA-01"),
     "anc": ("Gynecology", "DOC-GYNA-01"),
     "priya nair": ("Gynecology", "DOC-GYNA-01"),
     "dr nair": ("Gynecology", "DOC-GYNA-01"),
+    "गायनेकोलॉजी": ("Gynecology", "DOC-GYNA-01"),
+    "स्त्री रोग": ("Gynecology", "DOC-GYNA-01"),
+    "महिला": ("Gynecology", "DOC-GYNA-01"),
+    "गर्भावस्था": ("Gynecology", "DOC-GYNA-01"),
     "gastroenterology": ("Gastroenterology", "DOC-GAST-01"),
     "gastro": ("Gastroenterology", "DOC-GAST-01"),
     "stomach": ("Gastroenterology", "DOC-GAST-01"),
@@ -90,6 +113,10 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "endoscopy": ("Gastroenterology", "DOC-GAST-01"),
     "arjun kulkarni": ("Gastroenterology", "DOC-GAST-01"),
     "dr kulkarni": ("Gastroenterology", "DOC-GAST-01"),
+    "गैस्ट्रोएंटरोलॉजी": ("Gastroenterology", "DOC-GAST-01"),
+    "गैस्ट्रो": ("Gastroenterology", "DOC-GAST-01"),
+    "पेट": ("Gastroenterology", "DOC-GAST-01"),
+    "लिवर": ("Gastroenterology", "DOC-GAST-01"),
     "radiology": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "ultrasound": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "mri": ("Radiology & Diagnostics", "DOC-RADI-01"),
@@ -98,7 +125,31 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "scan": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "kavita menon": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "dr menon": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "रेडियोलॉजी": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "अल्ट्रासाउंड": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "एमआरआई": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "एक्स-रे": ("Radiology & Diagnostics", "DOC-RADI-01"),
 }
+
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+_WEEKDAY_MAP = {
+    "monday": 0, "mon": 0, "somwar": 0, "somvaar": 0, "सोमवार": 0,
+    "tuesday": 1, "tue": 1, "mangalwar": 1, "mangalvaar": 1, "मंगलवार": 1,
+    "wednesday": 2, "wed": 2, "budhwar": 2, "budhvaar": 2, "बुधवार": 2,
+    "thursday": 3, "thu": 3, "guruwar": 3, "guruvaar": 3, "गुरुवार": 3,
+    "friday": 4, "fri": 4, "shukrawar": 4, "shukravaar": 4, "शुक्रवार": 4,
+    "saturday": 5, "sat": 5, "shanivar": 5, "shanivaar": 5, "शनिवार": 5,
+    "sunday": 6, "sun": 6, "ravivar": 6, "ravivaar": 6, "रविवार": 6,
+}
+
+
+def _next_weekday_iso(target_weekday: int) -> str:
+    base = datetime.now().date()
+    days_ahead = (target_weekday - base.weekday()) % 7
+    if days_ahead == 0:
+        days_ahead = 7
+    return (base + timedelta(days=days_ahead)).isoformat()
 
 MONTH_MAP = {
     "jan": 1, "january": 1, "janvari": 1, "janvary": 1,
@@ -304,11 +355,12 @@ def detect_language(text: str, current_lang: str = "en") -> str:
     hinglish_hits = len(words & HINGLISH_MARKERS)
     # Count strictly Hindi words (exclude shared English words like book/appointment/doctor/test/report)
     strict_hindi = words & {
-        "mujhe", "mera", "meri", "mere", "karna", "karni", "karein", "karo", "chahiye",
-        "batao", "batayein", "kal", "aaj", "subah", "shaam", "baje", "namaste", "ji",
+        "mujhe", "mera", "meri", "mere", "karna", "karni", "karein", "karo", "chahiye", "chahie",
+        "batao", "batayein", "bataiye", "kal", "aaj", "subah", "shaam", "baje", "namaste", "namaskar", "ji",
         "kya", "hai", "hain", "nahi", "pehle", "baad", "dikhana", "dikkat", "dard",
         "khali", "pet", "paani", "kripya", "aap", "main", "hum", "se", "ke", "liye",
         "kab", "kahan", "kitna", "paisa", "bukhar", "saans", "seene", "chhati", "badalna",
+        "kaise", "ho", "haal", "shukriya", "dhanyavaad", "madad", "parson", "parso",
     }
     if len(strict_hindi) >= 2 or (len(strict_hindi) >= 1 and hinglish_hits >= 2):
         return "hinglish"
@@ -323,6 +375,7 @@ def is_hindi_mode(lang: str) -> bool:
 
 def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, Any]:
     entities: dict[str, Any] = {}
+    text = text.translate(_DEVANAGARI_DIGITS)
     lower = text.lower()
 
     # Phone number (10 digits starting 6-9)
@@ -358,7 +411,7 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
         "a", "an", "the", "in", "on", "for", "new", "returning", "sorry",
     }
     explicit_name_m = re.search(
-        r"(?:my name is|patient name is|name is|mera naam|naam)\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,2})",
+        r"(?:my name is|patient name is|name is|mera naam|naam|मेरा\s+नाम|नाम)\s+([^\d,.\n]+?)(?=\s+(?:hai|hoon|hu|है|हूँ|हूं|and|my|phone|dob|for|from|to|with|और|मेरा|फ़ोन|फोन|मोबाइल)\b|$|[,.])",
         text,
         re.IGNORECASE,
     )
@@ -369,54 +422,66 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
     )
     name_m = explicit_name_m or iam_name_m
     if name_m:
-        cand = re.sub(r"\b(hai|hoon|hu|and|my|phone|dob|for|from|to|with)\b.*$", "", name_m.group(1), flags=re.IGNORECASE).strip()
+        cand = " ".join(name_m.group(1).strip().split()[:3])
         first_word = cand.split()[0].lower() if cand.split() else ""
         if len(cand) >= 2 and (explicit_name_m or first_word not in non_name_starts):
-            entities["full_name"] = cand.title()
+            entities["full_name"] = cand if any("\u0900" <= ch <= "\u097f" for ch in cand) else cand.title()
     elif awaiting_field == "full_name":
-        # Direct answer like "Karan Malhotra" or "Anjali Singh"
-        clean_words = re.findall(r"[A-Za-z]+", text)
-        stop = {"hi", "hello", "yes", "no", "my", "name", "is", "its", "it"}
+        # Direct answer like "Karan Malhotra" or "राहुल शर्मा"
+        clean_words = re.findall(r"[A-Za-z\u0900-\u097f]+", text)
+        stop = {"hi", "hello", "yes", "no", "my", "name", "is", "its", "it", "मेरा", "नाम", "है", "जी"}
         filtered = [w for w in clean_words if w.lower() not in stop]
         if 1 <= len(filtered) <= 3:
-            entities["full_name"] = " ".join(filtered).title()
+            joined = " ".join(filtered)
+            entities["full_name"] = joined if any("\u0900" <= ch <= "\u097f" for ch in joined) else joined.title()
 
-    # Department & Doctor matching
+    # Department & Doctor matching (supports English, Hinglish, and Devanagari)
     for kw, (dept, doc_id) in DEPT_KEYWORDS.items():
-        if re.search(rf"\b{re.escape(kw)}\b", lower):
+        is_ascii = all(ord(c) < 128 for c in kw)
+        matched = bool(re.search(rf"\b{re.escape(kw)}\b", lower)) if is_ascii else (kw in text)
+        if matched:
             entities["department"] = dept
             entities["doctor_id"] = doc_id
             break
 
-    # Date extraction (avoid overwriting DOB)
-    if re.search(r"\b(today|aaj)\b", lower):
+    # Date extraction (avoid overwriting DOB; supports EN, Hinglish, Devanagari, and weekdays)
+    if re.search(r"\b(today|aaj)\b", lower) or "आज" in text:
         entities["slot_date"] = today_str(0)
-    elif re.search(r"\b(day after tomorrow|parson|parso)\b", lower):
+    elif re.search(r"\b(day after tomorrow|parson|parso)\b", lower) or "परसों" in text:
         entities["slot_date"] = today_str(2)
-    elif re.search(r"\b(tomorrow|kal)\b", lower):
+    elif re.search(r"\b(tomorrow|kal)\b", lower) or "कल" in text:
         entities["slot_date"] = today_str(1)
     else:
-        future_m = re.search(r"\b(202[5-9]-\d{2}-\d{2})\b", text)
-        if future_m and future_m.group(1) >= today_str(0):
-            entities["slot_date"] = future_m.group(1)
+        for w_kw, w_idx in _WEEKDAY_MAP.items():
+            is_ascii = all(ord(c) < 128 for c in w_kw)
+            if (is_ascii and re.search(rf"\b{w_kw}\b", lower)) or (not is_ascii and w_kw in text):
+                entities["slot_date"] = _next_weekday_iso(w_idx)
+                break
+        if "slot_date" not in entities:
+            future_m = re.search(r"\b(202[5-9]-\d{2}-\d{2})\b", text)
+            if future_m and future_m.group(1) >= today_str(0):
+                entities["slot_date"] = future_m.group(1)
 
-    # Time extraction (require :mm or am/pm/baje so dates never shadow time)
-    time_m = re.search(r"\b(\d{1,2}):(\d{2})\s*(am|pm|baje)?\b", lower)
+    # Time extraction (supports HH:MM, HH.MM, HH MM, H am/pm/baje/बजे/o'clock)
+    time_m = re.search(r"\b(\d{1,2})[:.](\d{2})\s*(am|pm|baje|बजे)?", lower)
     if not time_m:
-        time_m = re.search(r"\b(\d{1,2})()\s*(am|pm|baje)\b", lower)
+        time_m = re.search(r"\b(\d{1,2})\s+(00|15|30|45)\s*(am|pm|baje|बजे)?", lower)
+    if not time_m:
+        time_m = re.search(r"\b(\d{1,2})()\s*(?:o'?clock\s*)?(am|pm|baje|बजे|o'?clock)", lower)
     if not time_m and awaiting_field == "slot_time":
         time_m = re.search(r"\b(\d{1,2})()()\b", lower)
 
     if time_m:
         hr = int(time_m.group(1))
         mn = int(time_m.group(2) or "00")
-        mer = time_m.group(3)
-        evening_hint = bool(re.search(r"\b(shaam|evening|afternoon|pm)\b", lower))
-        if (mer == "pm" or evening_hint) and hr < 12:
+        mer = (time_m.group(3) or "").lower()
+        evening_hint = bool(re.search(r"\b(shaam|evening|afternoon|dopahar|pm)\b", lower) or any(w in text for w in ("शाम", "दोपहर")))
+        morning_hint = bool(re.search(r"\b(subah|morning|am)\b", lower) or "सुबह" in text)
+        if (mer == "pm" or (evening_hint and not morning_hint)) and hr < 12:
             hr += 12
-        elif mer != "am" and hr in {1, 2, 3, 4, 5, 6}:
+        elif mer != "am" and not morning_hint and hr in {1, 2, 3, 4, 5, 6}:
             hr += 12
-        if 8 <= hr <= 20:
+        if 8 <= hr <= 20 and 0 <= mn <= 59:
             entities["slot_time"] = f"{hr:02d}:{mn:02d}"
 
     # Insurance TPA extraction
@@ -448,36 +513,76 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
 
 def classify_intent(text: str, current_intent: str, awaiting_field: str | None) -> tuple[str, str]:
     """Return (intent, intent_category: administrative|logistical|urgent)."""
+    text = text.translate(_DEVANAGARI_DIGITS)
     lower = text.lower()
 
-    if re.search(r"\b(post[- ]?visit|follow[- ]?up|missed\s*(my\s*)?(appointment|visit)|no[- ]?show|recover|discharge)\b", lower):
+    if re.search(r"\b(post[- ]?visit|follow[- ]?up|missed\s*(my\s*)?(appointment|visit)|no[- ]?show|recover|discharge)\b", lower) or any(
+        w in text for w in ("फॉलो अप", "फॉलो-अप", "छूट गई", "मिस हो गई", "डिस्चार्ज")
+    ):
         return "post_visit_followup", "administrative"
-    if re.search(r"\b(reschedule|postpone|prepone|shift|change\s*(my\s*)?(appointment|slot|date|time)|badalna|shift\s*kar)\b", lower):
+
+    if re.search(r"\b(reschedule|postpone|prepone|shift|change\s*(my\s*)?(appointment|slot|date|time)|badalna|badalni|shift\s*kar)\b", lower) or any(
+        w in text for w in ("रीशेड्यूल", "बदलना", "बदलनी", "शिफ्ट", "आगे बढ़ा", "समय बदल")
+    ):
         return "reschedule_appointment", "administrative"
-    if re.search(r"\b(cancel|call\s*off)\b.*\b(appointment|booking|slot|visit)\b|\bcancel\s+it\b", lower):
+
+    if re.search(r"\b(cancel|call\s*off)\b.*\b(appointment|booking|slot|visit)\b|\bcancel\s+it\b", lower) or any(
+        w in text for w in ("रद्द", "कैंसिल")
+    ):
         return "cancel_appointment", "administrative"
-    if re.search(r"\b(check[- ]?in|i\s*(have\s*)?arrived|at\s*the\s*hospital|queue|token|waiting\s*time|wait\s*time|kahan\s*pahuncha)\b", lower):
+
+    if re.search(r"\b(check[- ]?in|i\s*(have\s*)?arrived|at\s*the\s*hospital|queue|token|waiting\s*time|wait\s*time|kahan\s*pahuncha)\b", lower) or any(
+        w in text for w in ("चेक इन", "चेक-इन", "पहुंच गया", "पहुंच गई", "कतार", "टोकन", "वेटिंग")
+    ):
         return "check_in_queue", "logistical"
-    if re.search(r"\b(bill|billing|invoice|payment|paid|lab\s*report|test\s*report|report\s*ready|report\s*status|meri\s*report)\b", lower):
+
+    if re.search(r"\b(bill|billing|invoice|payment|paid|lab\s*report|test\s*report|report\s*ready|report\s*status|meri\s*report)\b", lower) or any(
+        w in text for w in ("रिपोर्ट", "बिल", "पेमेंट", "भुगतान", "जांच रिपोर्ट")
+    ):
         return "check_billing_reports", "logistical"
-    if re.search(r"\b(prep|prepare|preparation|fasting|khali\s*pet|eat|drink|kya\s*khana|peena|instructions\s*for)\b", lower):
+
+    if re.search(r"\b(prep|prepare|preparation|fasting|khali\s*pet|eat|drink|kya\s*khana|peena|instructions\s*for)\b", lower) or any(
+        w in text for w in ("तैयारी", "खाली पेट", "क्या खाना", "क्या पीना", "फास्टिंग")
+    ):
         return "preparation_info", "logistical"
+
     if (
-        re.search(r"\b(when|what\s+time|what\s+date|check|show|view|list|remind(?:\s+me)?|remember|kab|batao|dikhao)\b", lower)
-        and re.search(r"\b(appointment|appointments|visit|visits|slot|booking)\b", lower)
-        and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available|new\s*patient)\b", lower)
-    ) or (
-        re.search(r"\b(upcoming|next|my)\s+(appointment|appointments|visit|visits)\b", lower)
-        and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available)\b", lower)
+        (
+            re.search(r"\b(when|what\s+time|what\s+date|check|show|view|list|remind(?:\s+me)?|remember|kab|batao|dikhao)\b", lower)
+            and re.search(r"\b(appointment|appointments|visit|visits|slot|booking)\b", lower)
+            and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available|new\s*patient)\b", lower)
+        )
+        or (
+            re.search(r"\b(upcoming|next|my)\s+(appointment|appointments|visit|visits)\b", lower)
+            and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available)\b", lower)
+        )
+        or (
+            any(w in text for w in ("मेरी अपॉइंटमेंट", "अपॉइंटमेंट कब", "अपॉइंटमेंट दिखाओ"))
+            and not any(w in text for w in ("बुक", "करनी", "करना", "रद्द", "बदल"))
+        )
     ):
         return "view_appointments", "logistical"
-    if re.search(r"\b(book|schedule|appointment|consult|see\s*dr|see\s*doctor|visit|register|new\s*patient|milna\s*hai)\b", lower):
+
+    if re.search(r"\b(book|schedule|appointment|consult|see\s*dr|see\s*doctor|visit|register|new\s*patient|milna\s*hai|dikhana\s*hai)\b", lower) or any(
+        w in text for w in ("अपॉइंटमेंट", "बुक", "डॉक्टर से मिल", "दिखाना है", "पंजीकरण", "रजिस्टर", "मरीज")
+    ):
         return "book_appointment", "administrative"
-    if re.search(r"\b(hours|timing|open|parking|wheelchair|ambulance|insurance|tpa|cashless|visitor|visiting|documents|what\s*doctors|which\s*doctors|fee|fees|cost|address|where|kab\s*khulta)\b", lower):
+
+    if re.search(r"\b(hours|timing|open|parking|wheelchair|ambulance|insurance|tpa|cashless|visitor|visiting|documents|what\s*doctors|which\s*doctors|fee|fees|cost|address|where|kab\s*khulta)\b", lower) or any(
+        w in text for w in ("समय", "ओपीडी", "कब खुलता", "पार्किंग", "व्हीलचेयर", "एम्बुलेंस", "बीमा", "इंश्योरेंस", "कैशलेस", "फीस", "खर्च", "दस्तावेज", "पता", "डॉक्टर")
+    ):
         return "hospital_faq", "logistical"
-    if re.search(r"\b(hello|hi|hey|namaste|good\s*(morning|afternoon|evening)|vanakkam|namaskara)\b", lower) and len(lower.split()) <= 5:
+
+    if (
+        re.search(r"\b(hello|hi|hey|namaste|namaskar|good\s*(morning|afternoon|evening)|vanakkam|namaskara|kaise\s*h[oa]i?n?|kya\s*haal)\b", lower)
+        or any(w in text for w in ("नमस्ते", "नमस्कार", "प्रणाम", "सुप्रभात", "शुभ प्रभात", "हेलो", "हैलो", "हाय", "कैसे हो", "कैसे हैं", "क्या हाल"))
+    ) and len(lower.split()) <= 8:
         return (current_intent or "greeting"), "administrative"
-    if re.search(r"\b(thank|thanks|shukriya|dhanyavaad|ok\s*bye|goodbye|that'?s\s*all)\b", lower) and len(lower.split()) <= 6:
+
+    if (
+        re.search(r"\b(thank|thanks|shukriya|dhanyavaad|ok\s*bye|goodbye|that'?s\s*all)\b", lower)
+        or any(w in text for w in ("धन्यवाद", "शुक्रिया", "थैंक्स", "अलविदा", "ठीक है बाय"))
+    ) and len(lower.split()) <= 8:
         return "complete_call", "administrative"
 
     if awaiting_field or current_intent in {"book_appointment", "reschedule_appointment", "check_billing_reports", "post_visit_followup", "view_appointments"}:
@@ -489,16 +594,19 @@ def classify_intent(text: str, current_intent: str, awaiting_field: str | None) 
 def _snap_slot_time(requested: str, available_times: list[str]) -> str | None:
     if requested in available_times:
         return requested
-    # Snap within 30 minutes if exact minute differs (e.g. 10:00 -> 10:30)
+    # Never silently override an exact :00 or :30 grid slot when it is already taken;
+    # let book_appointment/reschedule_appointment report SLOT_UNAVAILABLE with alternatives.
     try:
         rh, rm = map(int, requested.split(":"))
+        if rm in {0, 30}:
+            return None
         req_mins = rh * 60 + rm
         best = None
         best_diff = 999
         for t in available_times:
             th, tm = map(int, t.split(":"))
             diff = abs((th * 60 + tm) - req_mins)
-            if diff <= 30 and diff < best_diff:
+            if diff <= 15 and diff < best_diff:
                 best = t
                 best_diff = diff
         return best
@@ -509,7 +617,18 @@ def _snap_slot_time(requested: str, available_times: list[str]) -> str | None:
 def _fmt_slots(slots: list[dict[str, Any]], hindi: bool) -> str:
     if not slots:
         return "Koi slot available nahi mila." if hindi else "No open slots were found for that window."
-    items = [f"{s['slot_date']} at {s['slot_time']} ({s['doctor_name']})" for s in slots[:3]]
+    # Pick representative morning + afternoon slots across the earliest date
+    first_date = slots[0]["slot_date"]
+    same_day = [s for s in slots if s["slot_date"] == first_date]
+    sample = same_day[:2] + same_day[-2:] if len(same_day) > 4 else same_day[:4]
+    seen: set[str] = set()
+    picked = []
+    for s in sample:
+        k = f"{s['slot_date']}_{s['slot_time']}"
+        if k not in seen:
+            seen.add(k)
+            picked.append(s)
+    items = [f"{s['slot_date']} at {s['slot_time']} ({s['doctor_name']})" for s in picked]
     return ", ".join(items)
 
 
@@ -770,6 +889,10 @@ class PatientJourneyOrchestrator:
         extracted = extract_entities(user_text, awaiting_field=awaiting_field)
         for k, v in extracted.items():
             slots[k] = v
+
+        # If user replied with a slot_time after being offered slots, fill offered_date if no date was repeated
+        if awaiting_field == "slot_time" and slots.get("slot_time") and not slots.get("slot_date"):
+            slots["slot_date"] = slots.get("offered_date") or today_str(1)
 
         # Handle intake note response when awaiting pre-visit intake reason
         if awaiting_field == "intake_reason" and len(user_text.strip()) >= 3:
@@ -1197,6 +1320,8 @@ class PatientJourneyOrchestrator:
                 )
                 tool_events.append({"tool": "check_doctor_availability", "result": avail})
                 slots["awaiting_field"] = "slot_time"
+                if avail.get("slots"):
+                    slots["offered_date"] = avail["slots"][0]["slot_date"]
                 slot_list = _fmt_slots(avail.get("slots", []), hindi)
                 reply = (
                     f"Aapki current appointment {target_appt['doctor_name']} ke saath {target_appt['slot_date']} ko {target_appt['slot_time']} par hai. Naye available slots hain: {slot_list}. Aap kaunsa din aur time chahenge?"
@@ -1410,6 +1535,8 @@ class PatientJourneyOrchestrator:
                     safety_ms, t_start, slots, intake, tool_events, citations, None,
                 )
             slots["awaiting_field"] = "slot_time"
+            if avail.get("slots"):
+                slots["offered_date"] = avail["slots"][0]["slot_date"]
             slot_str = _fmt_slots(avail.get("slots", []), hindi)
             reply = (
                 f"{slots['department']} ke liye available slots hain: {slot_str}. Aap kaunsa date aur time confirm karna chahenge?"

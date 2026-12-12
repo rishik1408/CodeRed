@@ -257,22 +257,31 @@ def check_doctor_availability(
 ) -> dict[str, Any]:
     target_date = slot_date or today_str(1)
     with db_session() as conn:
-        query = (
+        base_select = (
             "SELECT s.slot_id, s.doctor_id, d.name AS doctor_name, d.department, d.consultation_fee, "
             "d.room_no, s.slot_date, s.slot_time "
             "FROM doctor_slots s JOIN doctors d ON s.doctor_id = d.doctor_id "
-            "WHERE s.status = 'AVAILABLE' AND s.slot_date >= ?"
+            "WHERE s.status = 'AVAILABLE' "
         )
-        params: list[Any] = [target_date]
+        filter_clause = ""
+        filter_params: list[Any] = []
         if doctor_id:
-            query += " AND s.doctor_id = ?"
-            params.append(doctor_id)
+            filter_clause = "AND s.doctor_id = ? "
+            filter_params.append(doctor_id)
         elif department:
-            query += " AND LOWER(d.department) LIKE ?"
-            params.append(f"%{department.strip().lower()}%")
+            filter_clause = "AND LOWER(d.department) LIKE ? "
+            filter_params.append(f"%{department.strip().lower()}%")
 
-        query += " ORDER BY s.slot_date ASC, s.slot_time ASC LIMIT 8"
-        rows = conn.execute(query, params).fetchall()
+        exact_rows = conn.execute(
+            base_select + "AND s.slot_date = ? " + filter_clause + "ORDER BY s.slot_time ASC LIMIT 15",
+            [target_date, *filter_params],
+        ).fetchall()
+        rows = exact_rows
+        if not rows:
+            rows = conn.execute(
+                base_select + "AND s.slot_date >= ? " + filter_clause + "ORDER BY s.slot_date ASC, s.slot_time ASC LIMIT 10",
+                [target_date, *filter_params],
+            ).fetchall()
         return {"ok": True, "slots": [dict(r) for r in rows], "requested_date": target_date}
 
 

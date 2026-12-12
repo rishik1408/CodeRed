@@ -338,6 +338,13 @@ export function useVoice({
       }
       const SpeechRec = win.SpeechRecognition ?? win.webkitSpeechRecognition
 
+      if (!SpeechRec && !preferRecorderRef.current) {
+        setSupported(false)
+        setMicError('Live voice recognition requires Chrome/Edge or ElevenLabs STT. Please type your message below.')
+        stopListening()
+        return false
+      }
+
       if (preferRecorderRef.current || !SpeechRec) {
         startRecorderSession(stream)
         setTurnState('listening')
@@ -379,14 +386,20 @@ export function useVoice({
               rec.stop()
             } catch {}
             recognitionRef.current = null
-            if (shouldListenRef.current && streamRef.current) {
+            if (preferRecorderRef.current && shouldListenRef.current && streamRef.current) {
               startRecorderSession(streamRef.current)
+            } else {
+              setMicError('Browser speech recognition is unavailable in this window. Use Chrome/Edge or type below.')
+              stopListening()
             }
             return
           }
-          setMicError(`Speech recognition error (${e.error}). Switching to audio capture.`)
-          if (shouldListenRef.current && streamRef.current) {
+          if (preferRecorderRef.current && shouldListenRef.current && streamRef.current) {
+            setMicError(`Speech recognition error (${e.error}). Switching to audio capture.`)
             startRecorderSession(streamRef.current)
+          } else {
+            setMicError(`Speech recognition paused (${e.error}). Please try again or type below.`)
+            stopListening()
           }
         }
 

@@ -259,7 +259,32 @@ def init_db(db_path: Path | None = None, reset: bool = False) -> None:
         existing_doctors = conn.execute("SELECT COUNT(*) FROM doctors").fetchone()[0]
         if existing_doctors == 0:
             _seed_data(conn)
+        else:
+            _ensure_upcoming_slots(conn)
         _seed_demo_users(conn)
+
+
+DEFAULT_SLOT_TIMES = [
+    "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00",
+    "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:00", "17:30",
+]
+
+
+def _ensure_upcoming_slots(conn: sqlite3.Connection, days: int = 14) -> None:
+    """Idempotently populate upcoming 14-day OPD slots for every doctor so live booking never hits stale dates."""
+    doc_ids = [r[0] for r in conn.execute("SELECT doctor_id FROM doctors").fetchall()]
+    slot_rows = []
+    for doc_id in doc_ids:
+        for offset in range(days):
+            day = today_str(offset)
+            for tm in DEFAULT_SLOT_TIMES:
+                slot_id = f"{doc_id}_{day}_{tm.replace(':', '')}"
+                slot_rows.append((slot_id, doc_id, day, tm, "AVAILABLE", None))
+    if slot_rows:
+        conn.executemany(
+            "INSERT OR IGNORE INTO doctor_slots VALUES (?, ?, ?, ?, ?, ?)",
+            slot_rows,
+        )
 
 
 def _seed_demo_users(conn: sqlite3.Connection) -> None:
@@ -308,14 +333,7 @@ def _seed_data(conn: sqlite3.Connection) -> None:
         doctors,
     )
 
-    slot_times = ["09:30", "10:30", "11:30", "14:30", "16:00", "17:30"]
-    slot_rows = []
-    for doc_id, *_ in doctors:
-        for day in (d0, d1, d2):
-            for tm in slot_times:
-                slot_id = f"{doc_id}_{day}_{tm.replace(':', '')}"
-                slot_rows.append((slot_id, doc_id, day, tm, "AVAILABLE", None))
-    conn.executemany("INSERT INTO doctor_slots VALUES (?, ?, ?, ?, ?, ?)", slot_rows)
+    _ensure_upcoming_slots(conn)
 
     patients = [
         ("PAT-1001", "Rohan Verma", "9876543210", "1988-05-14", "Male", "hinglish", "4821", "Star Health TPA", "Sneha Verma", "9876543211", "Penicillin", now),
