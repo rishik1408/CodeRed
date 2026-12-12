@@ -12,83 +12,44 @@ import {
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
-  ChevronDown,
-  ChevronUp,
+  Calendar,
   Lock,
   Mail,
   Phone,
   ShieldCheck,
-  Sparkles,
   Stethoscope,
   User,
-  Calendar,
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { coveApi } from '@/api/client';
+import { CoveLogo } from '@/components/CoveLogo';
 import { HexGridBackdrop } from '@/components/HexGridBackdrop';
 import { WakingUpBanner } from '@/components/WakingUpBanner';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { AuthUser } from '@/types/api';
 
-interface DemoAccountPreset {
-  email: string;
-  name: string;
-  badge: string;
-  roleLabel: string;
-  group: 'patient' | 'staff';
-}
-
-const DEMO_PRESETS: DemoAccountPreset[] = [
-  {
-    email: 'rohan@patient.cove.in',
-    name: 'Rohan Verma',
-    badge: 'PAT-1001',
-    roleLabel: 'Cardiology · EN/HI',
-    group: 'patient',
-  },
-  {
-    email: 'lakshmi@patient.cove.in',
-    name: 'Lakshmi Narayanan',
-    badge: 'PAT-1002',
-    roleLabel: 'Orthopedics · EN',
-    group: 'patient',
-  },
-  {
-    email: 'reception@covehospital.in',
-    name: 'Ananya Sharma',
-    badge: 'STAFF',
-    roleLabel: 'Front Desk Operations',
-    group: 'staff',
-  },
-  {
-    email: 'triage@covehospital.in',
-    name: 'Nurse Priya Nair',
-    badge: 'NURSE',
-    roleLabel: 'Clinical Triage & Handoff',
-    group: 'staff',
-  },
-  {
-    email: 'admin@covehospital.in',
-    name: 'Dr. Vikram Mehta',
-    badge: 'ADMIN',
-    roleLabel: 'Hospital Ops Command',
-    group: 'staff',
-  },
-];
-
 export default function LoginScreen() {
   const setSession = useAuthStore((s) => s.setSession);
 
+  const [portalRole, setPortalRole] = useState<'patient' | 'supervisor'>('patient');
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('rohan@patient.cove.in');
-  const [password, setPassword] = useState('cove-demo-2026');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [dob, setDob] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [demoOpen, setDemoOpen] = useState(true);
+
+  const switchRole = (role: 'patient' | 'supervisor') => {
+    void Haptics.selectionAsync();
+    setPortalRole(role);
+    setError(null);
+    if (role === 'supervisor') {
+      setMode('login');
+    }
+  };
 
   const routeForUser = (user: AuthUser) => {
     if (user.role === 'patient') {
@@ -100,46 +61,50 @@ export default function LoginScreen() {
 
   const handleSubmit = async () => {
     setError(null);
+    if (!email.trim() || !password) {
+      setError('Please enter your email and password.');
+      return;
+    }
+    if (portalRole === 'patient' && mode === 'register') {
+      if (!fullName.trim() || !phone.trim() || !dob.trim()) {
+        setError('Please enter your full name, 10-digit phone number, and date of birth.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       const res =
-        mode === 'login'
-          ? await coveApi.login(email.trim(), password)
-          : await coveApi.register({
+        portalRole === 'patient' && mode === 'register'
+          ? await coveApi.register({
               full_name: fullName.trim(),
               phone: phone.trim(),
               dob: dob.trim(),
               email: email.trim(),
               password,
               preferred_language: 'en',
-            });
+            })
+          : await coveApi.login(email.trim(), password);
+
+      // Enforce portal role separation
+      if (portalRole === 'supervisor' && res.user.role === 'patient') {
+        setError('This account is a Patient account. Please switch to Patient Portal.');
+        setLoading(false);
+        return;
+      }
+      if (portalRole === 'patient' && res.user.role !== 'patient') {
+        setError('This account is a Staff/Supervisor account. Please switch to Supervisor Sign In.');
+        setLoading(false);
+        return;
+      }
+
       await setSession(res.token, res.user);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       routeForUser(res.user);
     } catch (err) {
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(err instanceof Error ? err.message : 'Authentication failed');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDemoLogin = async (preset: DemoAccountPreset) => {
-    setError(null);
-    setEmail(preset.email);
-    setPassword('cove-demo-2026');
-    setMode('login');
-    setLoading(true);
-    try {
-      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      const res = await coveApi.login(preset.email, 'cove-demo-2026');
-      await setSession(res.token, res.user);
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      routeForUser(res.user);
-    } catch (err) {
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setError(err instanceof Error ? err.message : 'Demo sign-in failed');
     } finally {
       setLoading(false);
     }
@@ -155,75 +120,117 @@ export default function LoginScreen() {
         >
           <ScrollView
             className="flex-1"
-            contentContainerClassName="px-5 pt-4 pb-10"
+            contentContainerClassName="flex-grow justify-center px-5 py-6"
             keyboardShouldPersistTaps="handled"
           >
-            {/* Brand Header */}
-            <View className="items-center mt-2 mb-5">
-              <View className="flex-row items-center gap-2 px-3.5 py-1.5 rounded-full bg-noir-card border border-sand/20 mb-3">
-                <Sparkles size={13} color="#E8D5C4" />
-                <Text className="text-[11px] font-semibold tracking-widest uppercase text-sand">
-                  ArogyaCare Multispecialty
-                </Text>
-              </View>
-              <Text className="text-3xl font-bold text-alabaster tracking-tight">
-                Cove Concierge
-              </Text>
-              <Text className="mt-1.5 text-sm text-sand/75 text-center leading-5 px-4">
-                Voice-first hospital care with Asha (EN · HI · Hinglish) &amp; Live Ops Command
+            {/* Official Cove Brand Header */}
+            <View className="items-center mb-6">
+              <CoveLogo theme="dark" size="lg" showTagline showEthos />
+              <Text className="mt-3 text-xs text-sand/75 text-center leading-5 px-4">
+                ArogyaCare Multispecialty Hospital · Voice-First AI Receptionist
               </Text>
             </View>
 
             <WakingUpBanner dark />
 
-            {/* Glassmorphic Auth Card */}
-            <View className="rounded-3xl bg-noir-elevated/95 border border-sand/15 p-5 shadow-xl">
-              {/* Segmented Sign In / Register Switch */}
-              <View className="flex-row bg-noir p-1 rounded-2xl border border-sand/10 mb-5">
-                <Pressable
-                  onPress={() => {
-                    setMode('login');
-                    setError(null);
-                  }}
-                  className={`flex-1 py-2.5 rounded-xl items-center ${
-                    mode === 'login' ? 'bg-plum' : 'bg-transparent'
+            {/* Role Selector (Patient vs Supervisor) */}
+            <View className="flex-row bg-noir-elevated/95 p-1.5 rounded-2xl border border-sand/15 mb-4">
+              <Pressable
+                onPress={() => switchRole('patient')}
+                className={`flex-1 py-2.5 rounded-xl flex-row items-center justify-center gap-2 ${
+                  portalRole === 'patient' ? 'bg-plum' : 'bg-transparent'
+                }`}
+              >
+                <User size={14} color={portalRole === 'patient' ? '#FFFFFF' : '#E8D5C4'} />
+                <Text
+                  className={`text-xs font-bold ${
+                    portalRole === 'patient' ? 'text-white' : 'text-sand/75'
                   }`}
                 >
-                  <Text
-                    className={`text-xs font-bold ${
-                      mode === 'login' ? 'text-white' : 'text-sand/70'
-                    }`}
-                  >
-                    Sign In
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setMode('register');
-                    setError(null);
-                  }}
-                  className={`flex-1 py-2.5 rounded-xl items-center ${
-                    mode === 'register' ? 'bg-plum' : 'bg-transparent'
-                  }`}
-                >
-                  <Text
-                    className={`text-xs font-bold ${
-                      mode === 'register' ? 'text-white' : 'text-sand/70'
-                    }`}
-                  >
-                    New Patient Register
-                  </Text>
-                </Pressable>
-              </View>
+                  Patient Portal
+                </Text>
+              </Pressable>
 
-              {mode === 'register' && (
+              <Pressable
+                onPress={() => switchRole('supervisor')}
+                className={`flex-1 py-2.5 rounded-xl flex-row items-center justify-center gap-2 ${
+                  portalRole === 'supervisor' ? 'bg-plum' : 'bg-transparent'
+                }`}
+              >
+                <Stethoscope
+                  size={14}
+                  color={portalRole === 'supervisor' ? '#FFFFFF' : '#E8D5C4'}
+                />
+                <Text
+                  className={`text-xs font-bold ${
+                    portalRole === 'supervisor' ? 'text-white' : 'text-sand/75'
+                  }`}
+                >
+                  Supervisor / Staff
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Auth Card */}
+            <View className="rounded-3xl bg-noir-elevated/95 border border-sand/15 p-5 shadow-xl">
+              {portalRole === 'patient' ? (
+                /* Patient has BOTH Sign In and Sign Up */
+                <View className="flex-row bg-noir p-1 rounded-2xl border border-sand/10 mb-5">
+                  <Pressable
+                    onPress={() => {
+                      setMode('login');
+                      setError(null);
+                    }}
+                    className={`flex-1 py-2.5 rounded-xl items-center ${
+                      mode === 'login' ? 'bg-plum' : 'bg-transparent'
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-bold ${
+                        mode === 'login' ? 'text-white' : 'text-sand/70'
+                      }`}
+                    >
+                      Sign In
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setMode('register');
+                      setError(null);
+                    }}
+                    className={`flex-1 py-2.5 rounded-xl items-center ${
+                      mode === 'register' ? 'bg-plum' : 'bg-transparent'
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-bold ${
+                        mode === 'register' ? 'text-white' : 'text-sand/70'
+                      }`}
+                    >
+                      Sign Up
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                /* Supervisor has ONLY Sign In */
+                <View className="mb-4 pb-3 border-b border-sand/10">
+                  <Text className="text-base font-bold text-alabaster">
+                    Supervisor &amp; Staff Sign In
+                  </Text>
+                  <Text className="text-xs text-sand/65 mt-0.5">
+                    Authorized hospital operations &amp; triage personnel only.
+                  </Text>
+                </View>
+              )}
+
+              {portalRole === 'patient' && mode === 'register' && (
                 <View className="gap-3 mb-3">
                   <View className="flex-row items-center bg-noir border border-sand/20 rounded-xl px-3.5 py-3 gap-2.5">
                     <User size={16} color="#E8D5C4" />
                     <TextInput
                       value={fullName}
                       onChangeText={setFullName}
-                      placeholder="Full Name (e.g. Aarav Sharma)"
+                      placeholder="Full Name"
                       placeholderTextColor="#8A7385"
                       className="flex-1 text-sm text-alabaster"
                     />
@@ -260,7 +267,11 @@ export default function LoginScreen() {
                   <TextInput
                     value={email}
                     onChangeText={setEmail}
-                    placeholder="Email address"
+                    placeholder={
+                      portalRole === 'patient'
+                        ? 'Patient email address'
+                        : 'Staff email (@covehospital.in)'
+                    }
                     placeholderTextColor="#8A7385"
                     autoCapitalize="none"
                     keyboardType="email-address"
@@ -290,7 +301,7 @@ export default function LoginScreen() {
               <Pressable
                 onPress={handleSubmit}
                 disabled={loading}
-                className="mt-4 bg-plum active:opacity-90 rounded-2xl py-3.5 items-center justify-center flex-row gap-2 shadow-md"
+                className="mt-5 bg-plum active:opacity-90 rounded-2xl py-3.5 items-center justify-center flex-row gap-2 shadow-md"
               >
                 {loading ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
@@ -299,88 +310,14 @@ export default function LoginScreen() {
                 )}
                 <Text className="text-sm font-bold text-white">
                   {loading
-                    ? 'Signing in…'
-                    : mode === 'login'
-                    ? 'Enter Cove Platform'
-                    : 'Create Patient Account'}
+                    ? 'Please wait…'
+                    : portalRole === 'supervisor'
+                    ? 'Sign In to Ops Console'
+                    : mode === 'register'
+                    ? 'Sign Up & Enter Voice Portal'
+                    : 'Sign In to Voice Portal'}
                 </Text>
               </Pressable>
-            </View>
-
-            {/* Collapsible Demo Accounts Drawer */}
-            <View className="mt-4 rounded-3xl bg-noir-elevated/90 border border-sand/15 overflow-hidden">
-              <Pressable
-                onPress={() => setDemoOpen((prev) => !prev)}
-                className="px-5 py-3.5 flex-row items-center justify-between"
-              >
-                <View className="flex-row items-center gap-2">
-                  <Stethoscope size={15} color="#E8D5C4" />
-                  <Text className="text-xs font-bold uppercase tracking-wider text-sand">
-                    Quick Demo Accounts (1-Tap)
-                  </Text>
-                </View>
-                {demoOpen ? (
-                  <ChevronUp size={16} color="#E8D5C4" />
-                ) : (
-                  <ChevronDown size={16} color="#E8D5C4" />
-                )}
-              </Pressable>
-
-              {demoOpen && (
-                <View className="px-4 pb-4 gap-2">
-                  <Text className="text-[11px] font-semibold text-mauve uppercase tracking-wider px-1 mt-1">
-                    Patient Voice Portal
-                  </Text>
-                  {DEMO_PRESETS.filter((d) => d.group === 'patient').map((preset) => (
-                    <Pressable
-                      key={preset.email}
-                      disabled={loading}
-                      onPress={() => handleDemoLogin(preset)}
-                      className="flex-row items-center justify-between bg-noir/80 border border-sand/15 rounded-2xl px-3.5 py-3 active:border-plum-light"
-                    >
-                      <View className="flex-1">
-                        <Text className="text-sm font-semibold text-alabaster">
-                          {preset.name}
-                        </Text>
-                        <Text className="text-xs text-sand/65">
-                          {preset.email} · {preset.roleLabel}
-                        </Text>
-                      </View>
-                      <View className="bg-plum/40 border border-plum-light/40 px-2.5 py-1 rounded-full">
-                        <Text className="text-[11px] font-bold text-sand">
-                          {preset.badge}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  ))}
-
-                  <Text className="text-[11px] font-semibold text-mauve uppercase tracking-wider px-1 mt-2">
-                    Supervisor Operations Console
-                  </Text>
-                  {DEMO_PRESETS.filter((d) => d.group === 'staff').map((preset) => (
-                    <Pressable
-                      key={preset.email}
-                      disabled={loading}
-                      onPress={() => handleDemoLogin(preset)}
-                      className="flex-row items-center justify-between bg-noir/80 border border-sand/15 rounded-2xl px-3.5 py-3 active:border-plum-light"
-                    >
-                      <View className="flex-1">
-                        <Text className="text-sm font-semibold text-alabaster">
-                          {preset.name}
-                        </Text>
-                        <Text className="text-xs text-sand/65">
-                          {preset.email} · {preset.roleLabel}
-                        </Text>
-                      </View>
-                      <View className="bg-sand/15 border border-sand/25 px-2.5 py-1 rounded-full">
-                        <Text className="text-[11px] font-bold text-sand">
-                          {preset.badge}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
             </View>
           </ScrollView>
         </KeyboardAvoidingView>

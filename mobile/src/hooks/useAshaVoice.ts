@@ -40,6 +40,7 @@ export function useAshaVoice() {
   const [journeyId, setJourneyId] = useState<string | null>(null);
   const [journeyState, setJourneyState] = useState<string>('CALL_STARTED');
   const [orbStatus, setOrbStatus] = useState<OrbStatus>('idle');
+  const [isCallActive, setIsCallActive] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [messages, setMessages] = useState<VoiceChatMessage[]>([]);
   const [activeEscalation, setActiveEscalation] = useState<Escalation | null>(null);
@@ -51,26 +52,48 @@ export function useAshaVoice() {
   const interruptedNextTurnRef = useRef(false);
   const currentTtsFileRef = useRef<File | null>(null);
 
+  // Hands-free VAD & auto-relisten refs
+  const isCallActiveRef = useRef(false);
+  const orbStatusRef = useRef<OrbStatus>('idle');
+  const speechFramesRef = useRef(0);
+  const speechDetectedRef = useRef(false);
+  const noiseFloorDbRef = useRef(-48);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const relistenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sendingGuardRef = useRef(false);
+
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
     isMeteringEnabled: true,
   });
   const recorderState = useAudioRecorderState(recorder, 100);
-  const player = useAudioPlayer(null, { updateInterval: 150 });
+  const player = useAudioPlayer(null, { updateInterval: 120 });
   const playerStatus = useAudioPlayerStatus(player);
+
+  useEffect(() => {
+    orbStatusRef.current = orbStatus;
+  }, [orbStatus]);
+
+  useEffect(() => {
+    isCallActiveRef.current = isCallActive;
+  }, [isCallActive]);
 
   // Normalize dB metering (-60..0) -> 0..1 for HeroVoiceOrb animation
   const meteringLevel =
     orbStatus === 'listening' && typeof recorderState.metering === 'number'
-      ? Math.max(0, Math.min(1, (recorderState.metering + 55) / 50))
+      ? Math.max(0, Math.min(1, (recorderState.metering + 55) / 48))
       : 0;
 
-  // Detect playback completion cleanly
-  useEffect(() => {
-    if (orbStatus === 'speaking' && playerStatus.didJustFinish) {
-      setOrbStatus('idle');
+  const clearTimers = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
     }
-  }, [playerStatus.didJustFinish, orbStatus]);
+    if (relistenTimerRef.current) {
+      clearTimeout(relistenTimerRef.current);
+      relistenTimerRef.current = null;
+    }
+  }, []);
 
   const stopPlayback = useCallback(async () => {
     try {
@@ -85,21 +108,79 @@ export function useAshaVoice() {
     }
   }, [player]);
 
+  const startRecordingTurn = useCallback(async () => {
+    if (sendingGuardRef.current) return;
+    setErrorBanner(null);
+    clearTimers();
+    speechFramesRef.current = 0;
+    speechDetectedRef.current = false;
+    noiseFloorDbRef.current = -48;
+
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) {
+      setIsCallActive(false);
+      isCallActiveRef.current = false;
+      setOrbStatus('idle');
+      setErrorBanner('Microphone permission is required for voice chat. You can still type below.');
+      return;
+    }
+
+    await stopPlayback();
+    await setAudioModeAsync({
+      allowsRecording: true,
+      playsInSilentMode: true,
+    });
+
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+    setOrbStatus('listening');
+    orbStatusRef.current = 'listening';
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }, [clearTimers, recorder, stopPlayback]);
+
+  const scheduleAutoRelisten = useCallback(() => {
+    if (relistenTimerRef.current) clearTimeout(relistenTimerRef.current);
+    if (!isCallActiveRef.current) {
+      setOrbStatus('idle');
+      return;
+    }
+    setOrbStatus('idle');
+    relistenTimerRef.current = setTimeout(() => {
+      if (isCallActiveRef.current && orbStatusRef.current === 'idle') {
+        void startRecordingTurn();
+      }
+    }, 400);
+  }, [startRecordingTurn]);
+
+  // Detect ElevenLabs MP3 playback completion cleanly -> auto-relisten if call active
+  useEffect(() => {
+    if (orbStatus === 'speaking' && playerStatus.didJustFinish && !playerStatus.playing) {
+      scheduleAutoRelisten();
+    }
+  }, [playerStatus.didJustFinish, playerStatus.playing, orbStatus, scheduleAutoRelisten]);
+
   const speakReply = useCallback(
     async (rawText: string, language?: string) => {
       if (!voiceRepliesEnabled || !rawText.trim()) {
-        setOrbStatus('idle');
+        scheduleAutoRelisten();
         return;
       }
 
       const spoken = cleanSpokenText(rawText);
       setOrbStatus('speaking');
+      orbStatusRef.current = 'speaking';
 
+      // Route audio to loudspeaker on iOS before playback
       try {
         await setAudioModeAsync({
           allowsRecording: false,
           playsInSilentMode: true,
         });
+      } catch {
+        // ignore audio mode warning
+      }
+
+      try {
         const mp3Buffer = await coveApi.synthesizeTtsBytes(spoken, language);
         try {
           currentTtsFileRef.current?.delete();
@@ -118,13 +199,13 @@ export function useAshaVoice() {
         Speech.speak(spoken, {
           language: language === 'hi' ? 'hi-IN' : 'en-IN',
           rate: 0.98,
-          onDone: () => setOrbStatus('idle'),
+          onDone: () => scheduleAutoRelisten(),
           onStopped: () => setOrbStatus('idle'),
-          onError: () => setOrbStatus('idle'),
+          onError: () => scheduleAutoRelisten(),
         });
       }
     },
-    [player, voiceRepliesEnabled]
+    [player, scheduleAutoRelisten, voiceRepliesEnabled]
   );
 
   const connectVoiceSocket = useCallback((jid: string) => {
@@ -156,11 +237,27 @@ export function useAshaVoice() {
     };
   }, []);
 
+  const endVoiceCall = useCallback(async () => {
+    setIsCallActive(false);
+    isCallActiveRef.current = false;
+    clearTimers();
+    if (recorderState.isRecording) {
+      try {
+        await recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    await stopPlayback();
+    setOrbStatus('idle');
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }, [clearTimers, recorder, recorderState.isRecording, stopPlayback]);
+
   const startFreshJourney = useCallback(async () => {
     setInitializing(true);
     setErrorBanner(null);
     setActiveEscalation(null);
-    await stopPlayback();
+    await endVoiceCall();
 
     try {
       const journey = await coveApi.createJourney({
@@ -193,11 +290,12 @@ export function useAshaVoice() {
     } finally {
       setInitializing(false);
     }
-  }, [connectVoiceSocket, preferredLanguage, stopPlayback, user?.full_name, user?.patient_id]);
+  }, [connectVoiceSocket, endVoiceCall, preferredLanguage, user?.full_name, user?.patient_id]);
 
   useEffect(() => {
     void startFreshJourney();
     return () => {
+      clearTimers();
       try {
         wsRef.current?.close();
       } catch {
@@ -210,7 +308,7 @@ export function useAshaVoice() {
       }
       void stopPlayback();
     };
-  }, [startFreshJourney, stopPlayback]);
+  }, [clearTimers, startFreshJourney, stopPlayback]);
 
   const sendTextTurn = useCallback(
     async (text: string) => {
@@ -230,17 +328,17 @@ export function useAshaVoice() {
         connectVoiceSocket(activeJid);
       }
 
-      const patientMsgId = `p-${Date.now()}`;
       setMessages((prev) => [
         ...prev,
         {
-          id: patientMsgId,
+          id: `p-${Date.now()}`,
           speaker: 'patient',
           text: cleaned,
           timestamp: new Date().toISOString(),
         },
       ]);
       setOrbStatus('thinking');
+      orbStatusRef.current = 'thinking';
 
       const wasInterrupted = interruptedNextTurnRef.current;
       interruptedNextTurnRef.current = false;
@@ -318,43 +416,31 @@ export function useAshaVoice() {
     [connectVoiceSocket, journeyId, preferredLanguage, speakReply, user?.patient_id]
   );
 
-  const startRecordingTurn = useCallback(async () => {
-    setErrorBanner(null);
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) {
-      setErrorBanner('Microphone permission is required for voice chat. You can still type below.');
-      return;
-    }
-
-    await stopPlayback();
-    await setAudioModeAsync({
-      allowsRecording: true,
-      playsInSilentMode: true,
-    });
-
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    setOrbStatus('listening');
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-  }, [recorder, stopPlayback]);
-
   const stopRecordingAndSend = useCallback(async () => {
+    if (sendingGuardRef.current) return;
+    sendingGuardRef.current = true;
+    clearTimers();
     setOrbStatus('thinking');
+    orbStatusRef.current = 'thinking';
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
     try {
       await recorder.stop();
       const uri = recorder.uri;
       if (!uri) {
-        setOrbStatus('idle');
-        setErrorBanner('No audio captured. Please try speaking again.');
+        scheduleAutoRelisten();
         return;
       }
 
       const stt = await coveApi.transcribeAudio(uri, preferredLanguage);
       const transcript = (stt.text || '').trim();
       if (!transcript) {
-        setOrbStatus('idle');
-        setErrorBanner("Didn't catch clear speech — tap the orb to speak again or type below.");
+        if (isCallActiveRef.current) {
+          scheduleAutoRelisten();
+        } else {
+          setOrbStatus('idle');
+          setErrorBanner("Didn't catch clear speech — tap the orb to speak again or type below.");
+        }
         return;
       }
       await sendTextTurn(transcript);
@@ -365,8 +451,42 @@ export function useAshaVoice() {
           ? err.message
           : 'Voice transcription failed. You can also use text chat below.'
       );
+    } finally {
+      sendingGuardRef.current = false;
     }
-  }, [preferredLanguage, recorder, sendTextTurn]);
+  }, [clearTimers, preferredLanguage, recorder, scheduleAutoRelisten, sendTextTurn]);
+
+  // Adaptive VAD Silence Detection while recording (matches website useVoice.ts)
+  useEffect(() => {
+    if (orbStatus !== 'listening' || typeof recorderState.metering !== 'number') {
+      return;
+    }
+
+    const db = recorderState.metering;
+    const threshold = Math.min(-18, Math.max(-36, noiseFloorDbRef.current + 12));
+
+    if (db < threshold) {
+      noiseFloorDbRef.current = noiseFloorDbRef.current * 0.94 + db * 0.06;
+    }
+
+    if (db >= threshold) {
+      speechFramesRef.current += 1;
+      if (speechFramesRef.current >= 2) {
+        speechDetectedRef.current = true;
+      }
+      if (silenceTimerRef.current) {
+        clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = null;
+      }
+    } else if (speechDetectedRef.current && !silenceTimerRef.current) {
+      silenceTimerRef.current = setTimeout(() => {
+        silenceTimerRef.current = null;
+        if (orbStatusRef.current === 'listening') {
+          void stopRecordingAndSend();
+        }
+      }, 1100);
+    }
+  }, [orbStatus, recorderState.metering, stopRecordingAndSend]);
 
   const handleOrbPress = useCallback(async () => {
     if (orbStatus === 'thinking') return;
@@ -378,22 +498,31 @@ export function useAshaVoice() {
       if (journeyId) {
         void coveApi.reportBargeIn(journeyId).catch(() => {});
       }
+      setIsCallActive(true);
+      isCallActiveRef.current = true;
       await startRecordingTurn();
       return;
     }
 
     if (orbStatus === 'listening') {
-      await stopRecordingAndSend();
+      if (speechDetectedRef.current) {
+        await stopRecordingAndSend();
+      } else {
+        await endVoiceCall();
+      }
       return;
     }
 
+    setIsCallActive(true);
+    isCallActiveRef.current = true;
     await startRecordingTurn();
-  }, [journeyId, orbStatus, startRecordingTurn, stopPlayback, stopRecordingAndSend]);
+  }, [endVoiceCall, journeyId, orbStatus, startRecordingTurn, stopPlayback, stopRecordingAndSend]);
 
   return {
     journeyId,
     journeyState,
     orbStatus,
+    isCallActive,
     meteringLevel,
     wsConnected,
     messages,
@@ -402,6 +531,7 @@ export function useAshaVoice() {
     initializing,
     clearError: () => setErrorBanner(null),
     handleOrbPress,
+    endVoiceCall,
     sendTextTurn,
     startFreshJourney,
     stopPlayback,

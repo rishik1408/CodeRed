@@ -13,6 +13,7 @@ import * as Haptics from 'expo-haptics';
 import {
   ChevronUp,
   MessageSquare,
+  PhoneOff,
   RotateCcw,
   Send,
   ShieldCheck,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CoveLogo } from '@/components/CoveLogo';
 import { EmergencyBanner } from '@/components/EmergencyBanner';
 import { HeroVoiceOrb } from '@/components/HeroVoiceOrb';
 import { HexGridBackdrop } from '@/components/HexGridBackdrop';
@@ -50,6 +52,7 @@ export default function PatientVoiceScreen() {
     journeyId,
     journeyState,
     orbStatus,
+    isCallActive,
     meteringLevel,
     wsConnected,
     messages,
@@ -57,6 +60,7 @@ export default function PatientVoiceScreen() {
     errorBanner,
     clearError,
     handleOrbPress,
+    endVoiceCall,
     sendTextTurn,
     startFreshJourney,
   } = useAshaVoice();
@@ -91,12 +95,10 @@ export default function PatientVoiceScreen() {
           className="flex-1"
         >
           {/* Header Bar */}
-          <View className="px-4 pt-2 pb-3 flex-row items-center justify-between bg-white/90 border-b border-mauve/15">
+          <View className="px-4 pt-2 pb-3 flex-row items-center justify-between bg-white/95 border-b border-mauve/15">
             <View className="flex-1">
-              <View className="flex-row items-center gap-2">
-                <Text className="text-lg font-bold text-noir tracking-tight">
-                  Asha Concierge
-                </Text>
+              <View className="flex-row items-center gap-2.5">
+                <CoveLogo theme="light" size="sm" showTagline={false} />
                 <View className="flex-row items-center gap-1 bg-emerald-50 border border-emerald/30 px-2 py-0.5 rounded-full">
                   <ShieldCheck size={11} color="#10B981" />
                   <Text className="text-[10px] font-bold text-emerald-700">
@@ -104,7 +106,7 @@ export default function PatientVoiceScreen() {
                   </Text>
                 </View>
               </View>
-              <Text className="text-xs text-mauve mt-0.5">
+              <Text className="text-[11px] text-mauve mt-1">
                 {user?.full_name} · {wsConnected ? 'Live WS' : 'REST Sync'} ·{' '}
                 {journeyState.replace(/_/g, ' ')}
               </Text>
@@ -174,6 +176,18 @@ export default function PatientVoiceScreen() {
                 meteringLevel={meteringLevel}
                 onPress={handleOrbPress}
               />
+
+              {isCallActive && (
+                <Pressable
+                  onPress={() => void endVoiceCall()}
+                  className="mt-2.5 px-4 py-2 rounded-full bg-crimson/10 border border-crimson/35 flex-row items-center gap-2 active:opacity-80"
+                >
+                  <PhoneOff size={13} color="#EF4444" />
+                  <Text className="text-xs font-bold text-crimson">
+                    End Hands-Free Call
+                  </Text>
+                </Pressable>
+              )}
 
               {/* Quick Suggestions */}
               <ScrollView

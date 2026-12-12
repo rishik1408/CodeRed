@@ -28,6 +28,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { coveApi } from '@/api/client';
+import { CoveLogo } from '@/components/CoveLogo';
 import { LoadingSkeleton } from '@/components/LoadingSkeleton';
 import { WakingUpBanner } from '@/components/WakingUpBanner';
 import { useSupervisorSocket } from '@/hooks/useSupervisorSocket';
@@ -163,10 +164,8 @@ export default function SupervisorCommandScreen() {
       <View className="bg-noir px-5 pt-2.5 pb-4">
         <View className="flex-row items-center justify-between">
           <View className="flex-1">
-            <View className="flex-row items-center gap-2">
-              <Text className="text-lg font-bold text-alabaster tracking-tight">
-                Supervisor Command
-              </Text>
+            <View className="flex-row items-center gap-2.5">
+              <CoveLogo theme="dark" size="sm" showTagline={false} />
               <View className="flex-row items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-noir-card border border-sand/20">
                 <Animated.View
                   style={[
