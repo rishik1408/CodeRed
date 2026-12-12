@@ -1,12 +1,14 @@
 import React from 'react';
 import { Redirect, Tabs } from 'expo-router';
 import { Activity, Building2, PhoneCall, ShieldAlert } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuthStore } from '@/store/useAuthStore';
 
 export default function SupervisorTabLayout() {
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
+  const insets = useSafeAreaInsets();
 
   if (!token || !user) {
     return <Redirect href="/(auth)/login" />;
@@ -24,8 +26,8 @@ export default function SupervisorTabLayout() {
         tabBarStyle: {
           backgroundColor: '#FFFFFF',
           borderTopColor: 'rgba(138, 115, 133, 0.18)',
-          height: 64,
-          paddingBottom: 8,
+          height: 58 + Math.max(insets.bottom, 8),
+          paddingBottom: Math.max(insets.bottom, 8),
           paddingTop: 6,
         },
         tabBarLabelStyle: {

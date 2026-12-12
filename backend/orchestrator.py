@@ -58,6 +58,13 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "checkup": ("General Medicine", "DOC-GMED-01"),
     "diabetes": ("General Medicine", "DOC-GMED-01"),
     "thyroid": ("General Medicine", "DOC-GMED-01"),
+    "fever": ("General Medicine", "DOC-GMED-01"),
+    "cold": ("General Medicine", "DOC-GMED-01"),
+    "cough": ("General Medicine", "DOC-GMED-01"),
+    "headache": ("General Medicine", "DOC-GMED-01"),
+    "migraine": ("General Medicine", "DOC-GMED-01"),
+    "fatigue": ("General Medicine", "DOC-GMED-01"),
+    "weakness": ("General Medicine", "DOC-GMED-01"),
     "जनरल मेडिसिन": ("General Medicine", "DOC-GMED-01"),
     "सामान्य चिकित्सा": ("General Medicine", "DOC-GMED-01"),
     "फिजिशियन": ("General Medicine", "DOC-GMED-01"),
@@ -67,6 +74,10 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "knee": ("Orthopedics", "DOC-ORTH-01"),
     "joint": ("Orthopedics", "DOC-ORTH-01"),
     "back pain": ("Orthopedics", "DOC-ORTH-01"),
+    "shoulder": ("Orthopedics", "DOC-ORTH-01"),
+    "ankle": ("Orthopedics", "DOC-ORTH-01"),
+    "fracture": ("Orthopedics", "DOC-ORTH-01"),
+    "sprain": ("Orthopedics", "DOC-ORTH-01"),
     "bone": ("Orthopedics", "DOC-ORTH-01"),
     "ghutne": ("Orthopedics", "DOC-ORTH-01"),
     "ऑर्थोपेडिक्स": ("Orthopedics", "DOC-ORTH-01"),
@@ -96,6 +107,9 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "stomach": ("Gastroenterology", "DOC-GAST-01"),
     "liver": ("Gastroenterology", "DOC-GAST-01"),
     "acidity": ("Gastroenterology", "DOC-GAST-01"),
+    "gastritis": ("Gastroenterology", "DOC-GAST-01"),
+    "heartburn": ("Gastroenterology", "DOC-GAST-01"),
+    "bloating": ("Gastroenterology", "DOC-GAST-01"),
     "endoscopy": ("Gastroenterology", "DOC-GAST-01"),
     "गैस्ट्रोएंटरोलॉजी": ("Gastroenterology", "DOC-GAST-01"),
     "गैस्ट्रो": ("Gastroenterology", "DOC-GAST-01"),
@@ -473,6 +487,23 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
             hr += 12
         if 8 <= hr <= 20 and 0 <= mn <= 59:
             entities["slot_time"] = f"{hr:02d}:{mn:02d}"
+    elif re.search(r"\b(morning|subah)\b", lower) or "सुबह" in text:
+        entities["slot_time"] = "10:30"
+    elif re.search(r"\b(afternoon|dopahar|lunch)\b", lower) or "दोपहर" in text:
+        entities["slot_time"] = "14:30"
+    elif re.search(r"\b(evening|shaam)\b", lower) or "शाम" in text:
+        entities["slot_time"] = "16:00"
+
+    if re.search(
+        r"\b(earliest|soonest|asap|next\s+available|any\s*time|anytime|whenever|first\s*(?:one|slot)|pehle|jaldi)\b",
+        lower,
+    ) or (
+        awaiting_field == "slot_time"
+        and re.search(r"^(?:yes|yeah|yep|ok|okay|sure|haan|han|theek\s*hai|works|sounds\s*good|that\s*works)$", lower.strip())
+    ):
+        entities["prefer_earliest"] = True
+    if awaiting_field == "slot_time" and re.search(r"\b(second|2nd|doosra)\b", lower):
+        entities["slot_choice_index"] = 1
 
     # Insurance TPA extraction
     for tpa in ("Star Health", "HDFC Ergo", "ICICI Lombard", "Niva Bupa", "CGHS", "ECHS", "Self-Pay"):
@@ -1510,6 +1541,27 @@ class PatientJourneyOrchestrator:
 
         # Appointment Orchestration: check availability & book
         current_state = transition_state(journey_id, current_state.value, JourneyState.APPOINTMENT_ORCHESTRATION, "Orchestrating doctor slot")
+        if (slots.get("prefer_earliest") or "slot_choice_index" in slots) and (
+            not slots.get("slot_date") or not slots.get("slot_time")
+        ):
+            offered = slots.get("offered_slots") or []
+            if not offered:
+                avail_early = execute_tool(
+                    journey_id,
+                    "check_doctor_availability",
+                    {"department": slots.get("department"), "doctor_id": slots.get("doctor_id"), "slot_date": slots.get("slot_date") or today_str(0)},
+                    check_doctor_availability,
+                )
+                tool_events.append({"tool": "check_doctor_availability", "result": avail_early})
+                offered = avail_early.get("slots", [])
+            if offered:
+                idx = min(int(slots.pop("slot_choice_index", 0)), len(offered) - 1)
+                chosen = offered[idx]
+                slots.setdefault("slot_date", chosen["slot_date"])
+                slots.setdefault("slot_time", chosen["slot_time"])
+                slots["doctor_id"] = chosen["doctor_id"]
+            slots.pop("prefer_earliest", None)
+
         if not slots.get("slot_date") or not slots.get("slot_time"):
             avail = execute_tool(
                 journey_id,
@@ -1527,12 +1579,13 @@ class PatientJourneyOrchestrator:
             slots["awaiting_field"] = "slot_time"
             if avail.get("slots"):
                 slots["offered_date"] = avail["slots"][0]["slot_date"]
+                slots["offered_slots"] = avail["slots"][:3]
             slot_str = _fmt_slots(avail.get("slots", []), hindi)
             reply = (
-                f"{slots['department']} ke liye available slots hain: {slot_str}. Aap kaunsa date aur time confirm karna chahenge?"
+                f"{slots['department']} ke liye available slots hain: {slot_str}. Aap kaunsa date aur time confirm karna chahenge (ya 'pehle wala' / 'yes' bol dein)?"
                 if hindi
                 else
-                f"For {slots['department']}, the next open slots are: {slot_str}. Which date and time would you like me to book?"
+                f"For {slots['department']}, the next open slots are: {slot_str}. Which one would you like, or just say 'earliest' or 'first one'?"
             )
             return self._finalize_turn(
                 journey_id, active_channel, lang, reply, current_state, safety,

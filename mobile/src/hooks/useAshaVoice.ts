@@ -52,17 +52,21 @@ export function useAshaVoice() {
   const interruptedNextTurnRef = useRef(false);
   const currentTtsFileRef = useRef<File | null>(null);
 
-  // Hands-free VAD & auto-relisten refs
+  // Hands-free VAD, barge-in & auto-relisten refs
   const isCallActiveRef = useRef(false);
   const orbStatusRef = useRef<OrbStatus>('idle');
   const speechFramesRef = useRef(0);
+  const bargeInFramesRef = useRef(0);
   const speechDetectedRef = useRef(false);
   const noiseFloorDbRef = useRef(-48);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const relistenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendingGuardRef = useRef(false);
   const calibratingUntilRef = useRef(0);
+  const bargeInGuardUntilRef = useRef(0);
+  const bargeInTriggeredRef = useRef(false);
   const isRecordingRef = useRef(false);
+  const journeyIdRef = useRef<string | null>(null);
 
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
@@ -83,6 +87,10 @@ export function useAshaVoice() {
   useEffect(() => {
     isRecordingRef.current = recorderState.isRecording;
   }, [recorderState.isRecording]);
+
+  useEffect(() => {
+    journeyIdRef.current = journeyId;
+  }, [journeyId]);
 
   // Normalize dB metering (-60..0) -> 0..1 for HeroVoiceOrb animation
   const meteringLevel =
@@ -119,9 +127,10 @@ export function useAshaVoice() {
     setErrorBanner(null);
     clearTimers();
     speechFramesRef.current = 0;
+    bargeInFramesRef.current = 0;
     speechDetectedRef.current = false;
     noiseFloorDbRef.current = -48;
-    calibratingUntilRef.current = Date.now() + 500;
+    calibratingUntilRef.current = Date.now() + 350;
 
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
@@ -133,9 +142,18 @@ export function useAshaVoice() {
     }
 
     await stopPlayback();
+    if (isRecordingRef.current) {
+      try {
+        await recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+
     await setAudioModeAsync({
       allowsRecording: true,
       playsInSilentMode: true,
+      shouldRouteThroughEarpiece: false,
     });
 
     await recorder.prepareToRecordAsync();
@@ -145,8 +163,16 @@ export function useAshaVoice() {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   }, [clearTimers, recorder, stopPlayback]);
 
-  const scheduleAutoRelisten = useCallback(() => {
+  const scheduleAutoRelisten = useCallback(async () => {
     if (relistenTimerRef.current) clearTimeout(relistenTimerRef.current);
+    // Stop barge-in monitor clip if one was running during speech
+    if (isRecordingRef.current) {
+      try {
+        await recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
     if (!isCallActiveRef.current) {
       setOrbStatus('idle');
       return;
@@ -156,20 +182,40 @@ export function useAshaVoice() {
       if (isCallActiveRef.current && orbStatusRef.current === 'idle') {
         void startRecordingTurn();
       }
-    }, 400);
-  }, [startRecordingTurn]);
+    }, 320);
+  }, [recorder, startRecordingTurn]);
 
   // Detect ElevenLabs MP3 playback completion cleanly -> auto-relisten if call active
   useEffect(() => {
     if (orbStatus === 'speaking' && playerStatus.didJustFinish && !playerStatus.playing) {
-      scheduleAutoRelisten();
+      void scheduleAutoRelisten();
     }
   }, [playerStatus.didJustFinish, playerStatus.playing, orbStatus, scheduleAutoRelisten]);
+
+  const startBargeInMonitor = useCallback(async () => {
+    if (!isCallActiveRef.current) return;
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) return;
+
+    bargeInFramesRef.current = 0;
+    bargeInTriggeredRef.current = false;
+    bargeInGuardUntilRef.current = Date.now() + 550;
+
+    try {
+      if (isRecordingRef.current) {
+        await recorder.stop();
+      }
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+    } catch {
+      // non-fatal if device blocks simultaneous monitor
+    }
+  }, [recorder]);
 
   const speakReply = useCallback(
     async (rawText: string, language?: string) => {
       if (!voiceRepliesEnabled || !rawText.trim()) {
-        scheduleAutoRelisten();
+        await scheduleAutoRelisten();
         return;
       }
 
@@ -177,11 +223,13 @@ export function useAshaVoice() {
       setOrbStatus('speaking');
       orbStatusRef.current = 'speaking';
 
-      // Route audio to loudspeaker on iOS before playback
+      // Keep PlayAndRecord routed to loudspeaker (shouldRouteThroughEarpiece: false)
+      // so voice barge-in monitoring works simultaneously on iOS & Android
       try {
         await setAudioModeAsync({
-          allowsRecording: false,
+          allowsRecording: isCallActiveRef.current,
           playsInSilentMode: true,
+          shouldRouteThroughEarpiece: false,
         });
       } catch {
         // ignore audio mode warning
@@ -201,18 +249,24 @@ export function useAshaVoice() {
 
         player.replace(cacheFile.uri);
         player.play();
+        void startBargeInMonitor();
       } catch {
         // Fallback to native device TTS if ElevenLabs isn't configured or offline
         Speech.speak(spoken, {
           language: language === 'hi' ? 'hi-IN' : 'en-IN',
           rate: 0.98,
-          onDone: () => scheduleAutoRelisten(),
+          onDone: () => {
+            void scheduleAutoRelisten();
+          },
           onStopped: () => setOrbStatus('idle'),
-          onError: () => scheduleAutoRelisten(),
+          onError: () => {
+            void scheduleAutoRelisten();
+          },
         });
+        void startBargeInMonitor();
       }
     },
-    [player, scheduleAutoRelisten, voiceRepliesEnabled]
+    [player, scheduleAutoRelisten, startBargeInMonitor, voiceRepliesEnabled]
   );
 
   const connectVoiceSocket = useCallback((jid: string) => {
@@ -273,6 +327,7 @@ export function useAshaVoice() {
         patient_id: user?.patient_id || null,
       });
       setJourneyId(journey.journey_id);
+      journeyIdRef.current = journey.journey_id;
       setJourneyState(journey.current_state);
       connectVoiceSocket(journey.journey_id);
 
@@ -291,13 +346,17 @@ export function useAshaVoice() {
           timestamp: new Date().toISOString(),
         },
       ]);
-      setOrbStatus('idle');
+
+      // Voice-first experience: auto-speak greeting on login and transition straight into listening
+      setIsCallActive(true);
+      isCallActiveRef.current = true;
+      await speakReply(welcome, preferredLanguage);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to start session with Asha');
     } finally {
       setInitializing(false);
     }
-  }, [connectVoiceSocket, endVoiceCall, preferredLanguage, user?.full_name, user?.patient_id]);
+  }, [connectVoiceSocket, endVoiceCall, preferredLanguage, speakReply, user?.full_name, user?.patient_id]);
 
   useEffect(() => {
     void startFreshJourney();
@@ -315,7 +374,7 @@ export function useAshaVoice() {
       }
       void stopPlayback();
     };
-    // Initialize once per patient/language session (not on recorder state changes)
+    // Initialize once per patient session (not on recorder/player state changes)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.patient_id]);
 
@@ -325,7 +384,7 @@ export function useAshaVoice() {
       if (!cleaned) return;
       setErrorBanner(null);
 
-      let activeJid = journeyId;
+      let activeJid = journeyIdRef.current;
       if (!activeJid) {
         const j = await coveApi.createJourney({
           channel: 'voice',
@@ -334,6 +393,7 @@ export function useAshaVoice() {
         });
         activeJid = j.journey_id;
         setJourneyId(activeJid);
+        journeyIdRef.current = activeJid;
         connectVoiceSocket(activeJid);
       }
 
@@ -422,7 +482,7 @@ export function useAshaVoice() {
         setErrorBanner(err instanceof Error ? err.message : 'Failed to send turn to Asha');
       }
     },
-    [connectVoiceSocket, journeyId, preferredLanguage, speakReply, user?.patient_id]
+    [connectVoiceSocket, preferredLanguage, speakReply, user?.patient_id]
   );
 
   const stopRecordingAndSend = useCallback(async () => {
@@ -437,15 +497,19 @@ export function useAshaVoice() {
       await recorder.stop();
       const uri = recorder.uri || recorderState.url;
       if (!uri) {
-        scheduleAutoRelisten();
+        await scheduleAutoRelisten();
         return;
       }
 
       const stt = await coveApi.transcribeAudio(uri, preferredLanguage);
       const transcript = (stt.text || '').trim();
       if (!transcript) {
-        setOrbStatus('idle');
-        setErrorBanner("Didn't catch clear speech — tap the orb to speak again or type below.");
+        if (isCallActiveRef.current) {
+          await scheduleAutoRelisten();
+        } else {
+          setOrbStatus('idle');
+          setErrorBanner("Didn't catch clear speech — tap the orb to speak again or type below.");
+        }
         return;
       }
       await sendTextTurn(transcript);
@@ -461,22 +525,52 @@ export function useAshaVoice() {
     }
   }, [clearTimers, preferredLanguage, recorder, recorderState.url, scheduleAutoRelisten, sendTextTurn]);
 
-  // Adaptive VAD Silence Detection while recording (matches website useVoice.ts)
+  const triggerBargeIn = useCallback(async () => {
+    if (bargeInTriggeredRef.current) return;
+    bargeInTriggeredRef.current = true;
+    interruptedNextTurnRef.current = true;
+    await stopPlayback();
+    if (journeyIdRef.current) {
+      void coveApi.reportBargeIn(journeyIdRef.current).catch(() => {});
+    }
+    setIsCallActive(true);
+    isCallActiveRef.current = true;
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await startRecordingTurn();
+  }, [startRecordingTurn, stopPlayback]);
+
+  // Adaptive VAD Silence Detection + Automatic Voice Barge-In while Asha speaks
   useEffect(() => {
-    if (orbStatus !== 'listening' || typeof recorderState.metering !== 'number') {
+    if (typeof recorderState.metering !== 'number') return;
+    const db = recorderState.metering;
+
+    // 1. Automatic Voice Barge-In detection while Asha is speaking
+    if (orbStatus === 'speaking') {
+      if (Date.now() < bargeInGuardUntilRef.current) return;
+      const bargeInThreshold = Math.max(-14, noiseFloorDbRef.current + 17);
+      if (db >= bargeInThreshold) {
+        bargeInFramesRef.current += 1;
+        if (bargeInFramesRef.current >= 3) {
+          bargeInFramesRef.current = 0;
+          void triggerBargeIn();
+        }
+      } else {
+        bargeInFramesRef.current = 0;
+      }
       return;
     }
 
-    const db = recorderState.metering;
+    // 2. Adaptive VAD Stop-Detection while listening
+    if (orbStatus !== 'listening') return;
+
     if (Date.now() < calibratingUntilRef.current) {
-      // Calibrate ambient room floor during the first 500ms without triggering speech
       if (db > -120 && db < -15) {
         noiseFloorDbRef.current = noiseFloorDbRef.current * 0.8 + db * 0.2;
       }
       return;
     }
 
-    const threshold = Math.min(-16, Math.max(-32, noiseFloorDbRef.current + 14));
+    const threshold = Math.min(-18, Math.max(-40, noiseFloorDbRef.current + 9));
 
     if (db < threshold && db > -120) {
       noiseFloorDbRef.current = noiseFloorDbRef.current * 0.94 + db * 0.06;
@@ -484,7 +578,7 @@ export function useAshaVoice() {
 
     if (db >= threshold) {
       speechFramesRef.current += 1;
-      if (speechFramesRef.current >= 4) {
+      if (speechFramesRef.current >= 3) {
         speechDetectedRef.current = true;
       }
       if (silenceTimerRef.current) {
@@ -497,23 +591,15 @@ export function useAshaVoice() {
         if (orbStatusRef.current === 'listening') {
           void stopRecordingAndSend();
         }
-      }, 1500);
+      }, 900);
     }
-  }, [orbStatus, recorderState.metering, stopRecordingAndSend]);
+  }, [orbStatus, recorderState.metering, stopRecordingAndSend, triggerBargeIn]);
 
   const handleOrbPress = useCallback(async () => {
     if (orbStatus === 'thinking') return;
 
     if (orbStatus === 'speaking') {
-      // Immediate Barge-In: stop Asha playback, notify backend, start mic recording
-      interruptedNextTurnRef.current = true;
-      await stopPlayback();
-      if (journeyId) {
-        void coveApi.reportBargeIn(journeyId).catch(() => {});
-      }
-      setIsCallActive(true);
-      isCallActiveRef.current = true;
-      await startRecordingTurn();
+      await triggerBargeIn();
       return;
     }
 
@@ -525,7 +611,7 @@ export function useAshaVoice() {
     setIsCallActive(true);
     isCallActiveRef.current = true;
     await startRecordingTurn();
-  }, [journeyId, orbStatus, startRecordingTurn, stopPlayback, stopRecordingAndSend]);
+  }, [orbStatus, startRecordingTurn, stopRecordingAndSend, triggerBargeIn]);
 
   return {
     journeyId,
