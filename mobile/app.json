@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Cove — Asha Concierge",
+    "name": "Cove",
     "slug": "cove-arogyacare",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "in.arogyacare.cove",
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Cove needs microphone access so you can speak hands-free with Asha, your hospital concierge."
       }
@@ -18,7 +18,7 @@
     "android": {
       "package": "in.arogyacare.cove",
       "adaptiveIcon": {
-        "backgroundColor": "#1A0F1F",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
