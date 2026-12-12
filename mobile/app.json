@@ -9,12 +9,14 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "in.arogyacare.cove",
       "icon": "./assets/expo.icon",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Cove needs microphone access so you can speak hands-free with Asha, your hospital concierge."
       }
     },
     "android": {
+      "package": "in.arogyacare.cove",
       "adaptiveIcon": {
         "backgroundColor": "#1A0F1F",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
