@@ -1,3 +1,6 @@
+import { Platform } from 'react-native';
+import { File as ExpoFile } from 'expo-file-system';
+
 import { API_BASE_URL, WS_BASE_URL } from '@/constants/theme';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
@@ -160,21 +163,15 @@ export const coveApi = {
     const token = useAuthStore.getState().token;
     const form = new FormData();
     const ext = fileUri.split('.').pop()?.toLowerCase() || 'm4a';
-    const mimeMap: Record<string, string> = {
-      m4a: 'audio/m4a',
-      mp4: 'audio/mp4',
-      wav: 'audio/wav',
-      mp3: 'audio/mpeg',
-      webm: 'audio/webm',
-      caf: 'audio/x-caf',
-      '3gp': 'audio/3gpp',
-    };
 
-    form.append('audio', {
-      uri: fileUri,
-      name: `recording.${ext}`,
-      type: mimeMap[ext] || 'audio/m4a',
-    } as unknown as Blob);
+    if (Platform.OS === 'web') {
+      const fileResp = await fetch(fileUri);
+      const blob = await fileResp.blob();
+      form.append('audio', blob, `recording.${ext}`);
+    } else {
+      const audioFile = new ExpoFile(fileUri);
+      form.append('audio', audioFile, `recording.${ext}`);
+    }
 
     if (language && language !== 'auto') {
       form.append('language', language);

@@ -202,9 +202,9 @@ export const LandingPage: React.FC = () => {
               </div>
 
               <div className="space-y-4">
-                <h1 className="font-serif text-4xl sm:text-5xl lg:text-[54px] font-bold text-cove-noir leading-[1.08] tracking-tight">
+                <h1 className="font-sans text-4xl sm:text-5xl lg:text-[52px] font-bold text-cove-noir leading-[1.08] tracking-tight">
                   Voice-First Hospital Care,{' '}
-                  <span className="text-cove-plum italic font-semibold">That Knows You.</span>
+                  <span className="text-cove-plum font-bold">That Knows You.</span>
                 </h1>
                 <p className="text-base sm:text-lg text-cove-noir/75 leading-relaxed max-w-xl">
                   Speak naturally with <strong>Asha</strong> to book appointments, check lab reports, or get fasting prep instructions — with your profile already recognized so you never repeat your name or phone number. Supervisors get a dedicated real-time triage command center.
@@ -502,7 +502,7 @@ export const LandingPage: React.FC = () => {
               <p className="text-[11px] font-mono uppercase tracking-tagline text-cove-sand">
                 Clinical-Grade Architecture
               </p>
-              <h2 className="font-serif text-3xl font-bold text-cove-ivory mt-1">
+              <h2 className="font-sans text-3xl font-bold tracking-tight text-cove-ivory mt-1">
                 Voice-First Patient Care Meets Live Operations
               </h2>
             </div>

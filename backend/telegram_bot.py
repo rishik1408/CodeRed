@@ -14,6 +14,7 @@ import httpx
 from backend.config import settings, update_env_vars
 from backend.db import db_session, today_str, utc_now_iso
 from backend.orchestrator import orchestrator, parse_flexible_dob
+from backend.synthetic_data import get_telegram_demo_patients
 from backend.tools import (
     cancel_appointment,
     check_doctor_availability,
@@ -166,13 +167,26 @@ def _main_menu_keyboard(linked_patient_id: str | None = None, reminders_enabled:
         ],
     ]
     if not linked_patient_id:
-        rows.append(
-            [
-                {"text": "👤 Link Demo: Rohan", "callback_data": "cb:demo:PAT-1001"},
-                {"text": "👤 Link Demo: Lakshmi", "callback_data": "cb:demo:PAT-1002"},
-            ]
-        )
+        demo_patients = get_telegram_demo_patients()
+        if demo_patients:
+            rows.append(
+                [
+                    {
+                        "text": f"👤 Link Demo: {p['full_name'].split()[0]}",
+                        "callback_data": f"cb:demo:{p['patient_id']}",
+                    }
+                    for p in demo_patients
+                ]
+            )
     return {"inline_keyboard": rows}
+
+
+def _demo_link_example() -> tuple[str, str, str]:
+    demo_patients = get_telegram_demo_patients()
+    if demo_patients:
+        p = demo_patients[0]
+        return p["phone"], p["dob"], p["patient_id"]
+    return "9876543210", "1988-05-14", "PAT-1001"
 
 
 def _reminder_action_keyboard(appt_id: str, procedure_code: str = "", show_reschedule: bool = True) -> dict[str, Any]:
@@ -624,9 +638,10 @@ class TelegramBotService:
                     f"<i>You don't need to repeat your name or phone number when chatting with Asha!</i>"
                 )
         else:
+            ex_phone, ex_dob, _ = _demo_link_example()
             pat_line = (
                 "\n\n🔐 <b>Quick Patient Link:</b>\n"
-                "Send <code>/link 9876543210 1988-05-14</code> or tap a demo profile below so Asha remembers your records &amp; sends appointment reminders automatically!"
+                f"Send <code>/link {ex_phone} {ex_dob}</code> or tap a demo profile below so Asha remembers your records &amp; sends appointment reminders automatically!"
             )
 
         msg = (
@@ -649,10 +664,11 @@ class TelegramBotService:
     async def _send_appointments(self, chat_id: str | int, link: dict[str, Any]) -> None:
         pat_id = link.get("patient_id")
         if not pat_id:
+            ex_phone, ex_dob, _ = _demo_link_example()
             await self.send_message(
                 chat_id,
                 "🔐 Please link your patient profile first so I can load your appointments.\n"
-                "Example: <code>/link 9876543210 1988-05-14</code> or tap a demo profile below.",
+                f"Example: <code>/link {ex_phone} {ex_dob}</code> or tap a demo profile below.",
                 reply_markup=_main_menu_keyboard(None, bool(link.get("reminders_enabled", 1))),
             )
             return
@@ -711,9 +727,10 @@ class TelegramBotService:
     async def _send_reports(self, chat_id: str | int, link: dict[str, Any]) -> None:
         pat_id = link.get("patient_id")
         if not pat_id:
+            ex_phone, ex_dob, _ = _demo_link_example()
             await self.send_message(
                 chat_id,
-                "🔐 Please link &amp; verify your patient profile first to view billing &amp; lab reports (e.g. <code>/link 9876543210 1988-05-14</code>).",
+                f"🔐 Please link &amp; verify your patient profile first to view billing &amp; lab reports (e.g. <code>/link {ex_phone} {ex_dob}</code>).",
                 reply_markup=_main_menu_keyboard(None, bool(link.get("reminders_enabled", 1))),
             )
             return
@@ -812,9 +829,10 @@ class TelegramBotService:
     async def _send_instant_reminder_for_link(self, chat_id: str | int, link: dict[str, Any]) -> None:
         pat_id = link.get("patient_id")
         if not pat_id:
+            ex_phone, ex_dob, _ = _demo_link_example()
             await self.send_message(
                 chat_id,
-                "🔐 Link your profile first (`/link 9876543210 1988-05-14` or tap a demo profile) so I know which appointments to remind you about!",
+                f"🔐 Link your profile first (`/link {ex_phone} {ex_dob}` or tap a demo profile) so I know which appointments to remind you about!",
                 parse_mode=None,
             )
             return
@@ -841,12 +859,13 @@ class TelegramBotService:
     async def _handle_link_command(self, chat_id: str | int, args_text: str, link: dict[str, Any]) -> None:
         parts = args_text.strip().split()
         if not parts:
+            ex_phone, ex_dob, ex_pid = _demo_link_example()
             await self.send_message(
                 chat_id,
                 "🔐 <b>Link Your Patient Profile</b>\n\n"
                 "Send:\n"
-                "• <code>/link 9876543210 1988-05-14</code> (phone + date of birth)\n"
-                "• <code>/link PAT-1001 1988-05-14</code>\n\n"
+                f"• <code>/link {ex_phone} {ex_dob}</code> (phone + date of birth)\n"
+                f"• <code>/link {ex_pid} {ex_dob}</code>\n\n"
                 "Or tap a 1-click demo profile below:",
                 reply_markup=_main_menu_keyboard(None, bool(link.get("reminders_enabled", 1))),
             )

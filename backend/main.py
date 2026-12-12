@@ -26,6 +26,7 @@ from backend.knowledge import knowledge_base
 from backend.orchestrator import orchestrator, parse_flexible_dob
 from backend.privacy import mask_dict_values, mask_patient_record
 from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
+from backend.synthetic_data import get_demo_scenarios as load_demo_scenarios, get_hospital_profile
 from backend.tools import fault_injector, log_audit, lookup_patient, register_patient, send_patient_notification
 from backend.telegram_bot import telegram_bot
 from backend.voice import (
@@ -83,9 +84,12 @@ class TurnReq(BaseModel):
     interrupted_previous: bool = False
 
 
+_HOSPITAL_PROFILE = get_hospital_profile()
+
+
 class EscalationActionReq(BaseModel):
     action: str  # claim | resolve
-    staff_name: str = "Nurse Kavya (Front Desk)"
+    staff_name: str = _HOSPITAL_PROFILE.get("default_staff_name", "Nurse Kavya (Front Desk)")
     notes: str = ""
 
 
@@ -95,7 +99,7 @@ class FaultInjectionReq(BaseModel):
 
 
 class OutreachReq(BaseModel):
-    patient_id: str = "PAT-1003"
+    patient_id: str = _HOSPITAL_PROFILE.get("default_outreach_patient_id", "PAT-1003")
     reason: str = "no_show_recovery"  # no_show_recovery | prep_reminder
 
 
@@ -478,60 +482,7 @@ async def toggle_fault_injection(req: FaultInjectionReq) -> dict[str, Any]:
 
 @app.get("/api/demo/scenarios")
 def get_demo_scenarios() -> dict[str, Any]:
-    d1 = today_str(1)
-    d2 = today_str(2)
-    return {
-        "scenarios": [
-            {
-                "id": "demo-new-patient",
-                "title": "Journey 1: New-Patient Registration, Intake & Booking",
-                "subtitle": "Guides a first-time caller through registration, pre-visit intake, slot booking & WhatsApp confirmation.",
-                "language": "en",
-                "channel": "voice",
-                "turns": [
-                    "Hi, I'm a new patient and I need to book an Orthopedics consultation.",
-                    "My name is Karan Malhotra, phone 9811122233, date of birth 14 May 1990.",
-                    f"Tomorrow {d1} at 10:30 AM works best.",
-                    "Also, where is visitor parking located?",
-                ],
-            },
-            {
-                "id": "demo-returning-hinglish",
-                "title": "Journey 2: Returning Patient Rescheduling & Fasting Prep (Hinglish)",
-                "subtitle": "Handles Hindi-English code-switching, identity verification, rescheduling, and grounded fasting instructions.",
-                "language": "auto",
-                "channel": "voice",
-                "turns": [
-                    "Namaste, mujhe apni Cardiology appointment reschedule karni hai, mera phone 9876543210 hai.",
-                    "14/05/1988",
-                    f"Kal nahi, {d2} ko shaam 4 baje shift kar dijiye.",
-                    "Mera fasting lipid profile test bhi hai, uske liye khali pet kya khana peena allowed hai?",
-                ],
-            },
-            {
-                "id": "demo-urgent-escalation",
-                "title": "Journey 3: Urgent Red-Flag Detection & Safe Human Handoff",
-                "subtitle": "Detects critical chest pain + breathing distress mid-call and dispatches an immediate CRITICAL triage ticket.",
-                "language": "auto",
-                "channel": "voice",
-                "turns": [
-                    "Please help, my father is having severe chest pain and difficulty breathing right now!",
-                ],
-            },
-            {
-                "id": "demo-clinical-boundary",
-                "title": "Journey 4: Clinical Boundary + Privacy Guardrail",
-                "subtitle": "Refuses diagnosis/medication advice safely and blocks unverified record access.",
-                "language": "en",
-                "channel": "voice",
-                "turns": [
-                    "Do I have dengue and which antibiotic tablet should I take for my fever?",
-                    "Okay, can you check my lab report status? My phone is 9876543210.",
-                    "1988-05-14",
-                ],
-            },
-        ]
-    }
+    return {"scenarios": load_demo_scenarios(today_str(1), today_str(2))}
 
 
 @app.get("/api/evals/latest")

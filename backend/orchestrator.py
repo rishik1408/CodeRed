@@ -16,6 +16,7 @@ from backend.knowledge import knowledge_base
 from backend.privacy import mask_dict_values, redact_text_for_logs
 from backend.safety import SafetyAssessment, evaluate_safety
 from backend.state_machine import JourneyState, transition_state
+from backend.synthetic_data import get_doctors
 from backend.tools import (
     book_appointment,
     cancel_appointment,
@@ -49,26 +50,17 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "bp": ("Cardiology", "DOC-CARD-01"),
     "ecg": ("Cardiology", "DOC-CARD-01"),
     "echo": ("Cardiology", "DOC-CARD-01"),
-    "rajesh sharma": ("Cardiology", "DOC-CARD-01"),
-    "dr sharma": ("Cardiology", "DOC-CARD-01"),
-    "dr. sharma": ("Cardiology", "DOC-CARD-01"),
     "कार्डियोलॉजी": ("Cardiology", "DOC-CARD-01"),
     "हृदय": ("Cardiology", "DOC-CARD-01"),
     "दिल": ("Cardiology", "DOC-CARD-01"),
-    "डॉक्टर शर्मा": ("Cardiology", "DOC-CARD-01"),
-    "डॉ शर्मा": ("Cardiology", "DOC-CARD-01"),
     "general medicine": ("General Medicine", "DOC-GMED-01"),
     "physician": ("General Medicine", "DOC-GMED-01"),
-    "ananya deshmukh": ("General Medicine", "DOC-GMED-01"),
-    "dr deshmukh": ("General Medicine", "DOC-GMED-01"),
-    "dr. deshmukh": ("General Medicine", "DOC-GMED-01"),
     "checkup": ("General Medicine", "DOC-GMED-01"),
     "diabetes": ("General Medicine", "DOC-GMED-01"),
     "thyroid": ("General Medicine", "DOC-GMED-01"),
     "जनरल मेडिसिन": ("General Medicine", "DOC-GMED-01"),
     "सामान्य चिकित्सा": ("General Medicine", "DOC-GMED-01"),
     "फिजिशियन": ("General Medicine", "DOC-GMED-01"),
-    "डॉक्टर देशमुख": ("General Medicine", "DOC-GMED-01"),
     "orthopedics": ("Orthopedics", "DOC-ORTH-01"),
     "orthopedic": ("Orthopedics", "DOC-ORTH-01"),
     "ortho": ("Orthopedics", "DOC-ORTH-01"),
@@ -77,8 +69,6 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "back pain": ("Orthopedics", "DOC-ORTH-01"),
     "bone": ("Orthopedics", "DOC-ORTH-01"),
     "ghutne": ("Orthopedics", "DOC-ORTH-01"),
-    "vikramaditya rao": ("Orthopedics", "DOC-ORTH-01"),
-    "dr rao": ("Orthopedics", "DOC-ORTH-01"),
     "ऑर्थोपेडिक्स": ("Orthopedics", "DOC-ORTH-01"),
     "हड्डी": ("Orthopedics", "DOC-ORTH-01"),
     "घुटने": ("Orthopedics", "DOC-ORTH-01"),
@@ -89,8 +79,6 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "baby": ("Pediatrics", "DOC-PEDI-01"),
     "bachcha": ("Pediatrics", "DOC-PEDI-01"),
     "vaccination": ("Pediatrics", "DOC-PEDI-01"),
-    "meera iyer": ("Pediatrics", "DOC-PEDI-01"),
-    "dr iyer": ("Pediatrics", "DOC-PEDI-01"),
     "पीडियाट्रिक्स": ("Pediatrics", "DOC-PEDI-01"),
     "बच्चों": ("Pediatrics", "DOC-PEDI-01"),
     "शिशु": ("Pediatrics", "DOC-PEDI-01"),
@@ -99,8 +87,6 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "obg": ("Gynecology", "DOC-GYNA-01"),
     "pregnancy": ("Gynecology", "DOC-GYNA-01"),
     "anc": ("Gynecology", "DOC-GYNA-01"),
-    "priya nair": ("Gynecology", "DOC-GYNA-01"),
-    "dr nair": ("Gynecology", "DOC-GYNA-01"),
     "गायनेकोलॉजी": ("Gynecology", "DOC-GYNA-01"),
     "स्त्री रोग": ("Gynecology", "DOC-GYNA-01"),
     "महिला": ("Gynecology", "DOC-GYNA-01"),
@@ -111,8 +97,6 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "liver": ("Gastroenterology", "DOC-GAST-01"),
     "acidity": ("Gastroenterology", "DOC-GAST-01"),
     "endoscopy": ("Gastroenterology", "DOC-GAST-01"),
-    "arjun kulkarni": ("Gastroenterology", "DOC-GAST-01"),
-    "dr kulkarni": ("Gastroenterology", "DOC-GAST-01"),
     "गैस्ट्रोएंटरोलॉजी": ("Gastroenterology", "DOC-GAST-01"),
     "गैस्ट्रो": ("Gastroenterology", "DOC-GAST-01"),
     "पेट": ("Gastroenterology", "DOC-GAST-01"),
@@ -123,13 +107,19 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "x-ray": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "xray": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "scan": ("Radiology & Diagnostics", "DOC-RADI-01"),
-    "kavita menon": ("Radiology & Diagnostics", "DOC-RADI-01"),
-    "dr menon": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "रेडियोलॉजी": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "अल्ट्रासाउंड": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "एमआरआई": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "एक्स-रे": ("Radiology & Diagnostics", "DOC-RADI-01"),
 }
+
+# Merge doctor names and aliases from the single synthetic hospital dataset
+for _doc in get_doctors():
+    _pair = (_doc["department"], _doc["doctor_id"])
+    DEPT_KEYWORDS.setdefault(_doc["department"].lower(), _pair)
+    DEPT_KEYWORDS.setdefault(_doc["name"].lower(), _pair)
+    for _alias in _doc.get("aliases", []):
+        DEPT_KEYWORDS[_alias.lower()] = _pair
 
 _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 

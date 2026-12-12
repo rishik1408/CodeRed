@@ -17,9 +17,10 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from backend.config import settings
+from backend.synthetic_data import get_knowledge_base_entries, get_synthetic_data_path
 
 
-KB_PATH = Path(__file__).resolve().parent / "knowledge_base.json"
+KB_PATH = get_synthetic_data_path()
 
 _DEVANAGARI_KB_BRIDGE: list[tuple[str, str]] = [
     ("पार्किंग", "parking basement"),
@@ -72,9 +73,13 @@ class RetrievalResult:
 
 
 class HospitalKnowledgeBase:
-    def __init__(self, kb_path: Path = KB_PATH) -> None:
-        with kb_path.open("r", encoding="utf-8") as f:
-            self.entries: list[dict[str, Any]] = json.load(f)
+    def __init__(self, kb_path: Path | None = None) -> None:
+        if kb_path is None:
+            self.entries: list[dict[str, Any]] = get_knowledge_base_entries()
+        else:
+            with kb_path.open("r", encoding="utf-8") as f:
+                raw = json.load(f)
+            self.entries = raw.get("knowledge_base", []) if isinstance(raw, dict) else raw
 
         self._corpus = [
             f"{e['title']} {' '.join(e['tags'])} {e['content_en']} {e['content_hi']}"

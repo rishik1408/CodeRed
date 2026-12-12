@@ -7,8 +7,14 @@
     box-sizing: border-box;
   }
 
-  body {
+  html, body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     @apply bg-cove-ivory text-cove-noir font-sans antialiased min-h-screen selection:bg-cove-sand selection:text-cove-noir;
+  }
+
+  h1, h2, h3, h4 {
+    letter-spacing: -0.02em;
   }
 
   ::-webkit-scrollbar {
@@ -76,7 +82,7 @@
 
   /* Section sub-labels */
   .cove-kicker {
-    @apply text-[10px] uppercase tracking-wider font-mono font-semibold text-cove-mauve;
+    @apply text-[10px] uppercase tracking-[0.14em] font-sans font-semibold text-cove-mauve;
   }
 }
 

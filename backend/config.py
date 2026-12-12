@@ -7,6 +7,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
+from backend.synthetic_data import get_hospital_profile
+
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -14,6 +16,7 @@ load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = Path(os.getenv("AROGYA_DB_PATH", str(DATA_DIR / "arogyacare.db")))
+_HOSPITAL_PROFILE = get_hospital_profile()
 
 # Latency budget targets in milliseconds for real-time voice interaction
 LATENCY_BUDGET_MS = {
@@ -27,10 +30,10 @@ LATENCY_BUDGET_MS = {
 
 
 class Settings(BaseModel):
-    hospital_name: str = "ArogyaCare Multispecialty Hospital"
-    assistant_name: str = "Asha"
-    emergency_helpline: str = "108 / 080-4112-0911"
-    front_desk_ext: str = "Ext. 100 (24x7 Triage & Front Desk)"
+    hospital_name: str = _HOSPITAL_PROFILE.get("name", "ArogyaCare Multispecialty Hospital")
+    assistant_name: str = _HOSPITAL_PROFILE.get("assistant_name", "Asha")
+    emergency_helpline: str = _HOSPITAL_PROFILE.get("emergency_helpline", "108 / 080-4112-0911")
+    front_desk_ext: str = _HOSPITAL_PROFILE.get("front_desk_ext", "Ext. 100 (24x7 Triage & Front Desk)")
     gemini_api_key: str | None = os.getenv("GEMINI_API_KEY")
     enable_llm_nlu: bool = bool(os.getenv("GEMINI_API_KEY")) and os.getenv("AROGYA_ENABLE_LLM", "0") == "1"
     rag_min_confidence: float = 0.25

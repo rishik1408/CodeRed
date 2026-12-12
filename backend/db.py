@@ -10,6 +10,17 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from backend.config import DB_PATH
+from backend.synthetic_data import (
+    get_appointments,
+    get_audit_logs,
+    get_billing_and_reports,
+    get_demo_accounts,
+    get_department_queues,
+    get_doctors,
+    get_notifications,
+    get_patients,
+    get_slot_schedule,
+)
 
 
 def utc_now_iso() -> str:
@@ -264,14 +275,13 @@ def init_db(db_path: Path | None = None, reset: bool = False) -> None:
         _seed_demo_users(conn)
 
 
-DEFAULT_SLOT_TIMES = [
-    "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00",
-    "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:00", "17:30",
-]
+_SLOT_SCHEDULE = get_slot_schedule()
+DEFAULT_SLOT_TIMES = _SLOT_SCHEDULE.get("slot_times", [])
+DEFAULT_SLOT_HORIZON_DAYS = int(_SLOT_SCHEDULE.get("slot_horizon_days", 14))
 
 
-def _ensure_upcoming_slots(conn: sqlite3.Connection, days: int = 14) -> None:
-    """Idempotently populate upcoming 14-day OPD slots for every doctor so live booking never hits stale dates."""
+def _ensure_upcoming_slots(conn: sqlite3.Connection, days: int = DEFAULT_SLOT_HORIZON_DAYS) -> None:
+    """Idempotently populate upcoming OPD slots for every doctor so live booking never hits stale dates."""
     doc_ids = [r[0] for r in conn.execute("SELECT doctor_id FROM doctors").fetchall()]
     slot_rows = []
     for doc_id in doc_ids:
@@ -291,20 +301,25 @@ def _seed_demo_users(conn: sqlite3.Connection) -> None:
     import bcrypt
 
     now = utc_now_iso()
-    demo_accounts = [
-        ("USR-001", "reception@covehospital.in", "Ananya Sharma", "staff", "Front Desk Operations", None, None, "cove-demo-2026"),
-        ("USR-002", "triage@covehospital.in", "Nurse Priya Nair", "nurse", "Clinical Triage & Handoff", None, None, "cove-demo-2026"),
-        ("USR-003", "admin@covehospital.in", "Dr. Vikram Mehta", "admin", "Hospital Operations Command", None, None, "cove-demo-2026"),
-        ("USR-P01", "rohan@patient.cove.in", "Rohan Verma", "patient", "Patient Portal", "PAT-1001", "9876543210", "cove-demo-2026"),
-        ("USR-P02", "lakshmi@patient.cove.in", "Lakshmi Narayanan", "patient", "Patient Portal", "PAT-1002", "9845012345", "cove-demo-2026"),
-    ]
+    demo_accounts = get_demo_accounts()
     existing_ids = {r[0] for r in conn.execute("SELECT user_id FROM users").fetchall()}
     rows = []
-    for uid, email, name, role, dept, pat_id, phone, raw_pw in demo_accounts:
+    for acc in demo_accounts:
+        uid = acc["user_id"]
         if uid in existing_ids:
             continue
-        hashed = bcrypt.hashpw(raw_pw.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-        rows.append((uid, email, name, role, dept, pat_id, phone, hashed, now))
+        hashed = bcrypt.hashpw(acc["password"].encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        rows.append((
+            uid,
+            acc["email"],
+            acc["full_name"],
+            acc["role"],
+            acc["department"],
+            acc.get("patient_id"),
+            acc.get("phone"),
+            hashed,
+            now,
+        ))
     if rows:
         conn.executemany(
             "INSERT OR IGNORE INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
@@ -315,18 +330,20 @@ def _seed_demo_users(conn: sqlite3.Connection) -> None:
 
 def _seed_data(conn: sqlite3.Connection) -> None:
     now = utc_now_iso()
-    d0 = today_str(0)
-    d1 = today_str(1)
-    d2 = today_str(2)
 
     doctors = [
-        ("DOC-CARD-01", "Dr. Rajesh Sharma", "Cardiology", "MD, DM (Cardiology)", "English, Hindi", 900, "OPD-204", 20, "Mon-Sat"),
-        ("DOC-GMED-01", "Dr. Ananya Deshmukh", "General Medicine", "MBBS, MD (Internal Medicine)", "English, Hindi, Marathi", 600, "OPD-102", 15, "Mon-Sat"),
-        ("DOC-ORTH-01", "Dr. Vikramaditya Rao", "Orthopedics", "MS (Ortho), Fellowship Joint Replacement", "English, Hindi, Kannada", 800, "OPD-301", 15, "Mon-Sat"),
-        ("DOC-PEDI-01", "Dr. Meera Iyer", "Pediatrics", "MD (Pediatrics)", "English, Hindi, Tamil", 650, "OPD-110", 15, "Mon-Sat"),
-        ("DOC-GYNA-01", "Dr. Priya Nair", "Gynecology", "MD, DNB (OBG)", "English, Hindi, Malayalam", 750, "OPD-212", 20, "Mon-Sat"),
-        ("DOC-GAST-01", "Dr. Arjun Kulkarni", "Gastroenterology", "MD, DM (Gastro)", "English, Hindi, Kannada", 850, "OPD-218", 20, "Mon-Fri"),
-        ("DOC-RADI-01", "Dr. Kavita Menon", "Radiology & Diagnostics", "MD (Radiodiagnosis)", "English, Hindi", 500, "DIAG-B1", 15, "Mon-Sat"),
+        (
+            d["doctor_id"],
+            d["name"],
+            d["department"],
+            d["qualification"],
+            d["languages"],
+            d["consultation_fee"],
+            d["room_no"],
+            d["avg_consult_min"],
+            d["available_days"],
+        )
+        for d in get_doctors()
     ]
     conn.executemany(
         "INSERT INTO doctors VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -336,65 +353,121 @@ def _seed_data(conn: sqlite3.Connection) -> None:
     _ensure_upcoming_slots(conn)
 
     patients = [
-        ("PAT-1001", "Rohan Verma", "9876543210", "1988-05-14", "Male", "hinglish", "4821", "Star Health TPA", "Sneha Verma", "9876543211", "Penicillin", now),
-        ("PAT-1002", "Lakshmi Narayanan", "9845012345", "1964-11-03", "Female", "en", "7390", "CGHS", "Karthik Narayanan", "9845012346", "Sulfa drugs", now),
-        ("PAT-1003", "Amitabh Joshi", "9911223344", "1979-02-19", "Male", "hi", "1904", "HDFC Ergo TPA", "Pooja Joshi", "9911223345", "None reported", now),
-        ("PAT-1004", "Fatima Sheikh", "9820098200", "1993-08-22", "Female", "en", "6152", "Self-Pay", "Imran Sheikh", "9820098201", "None reported", now),
+        (
+            p["patient_id"],
+            p["full_name"],
+            p["phone"],
+            p["dob"],
+            p["gender"],
+            p["preferred_language"],
+            p["aadhaar_last4"],
+            p["insurance_tpa"],
+            p["emergency_contact_name"],
+            p["emergency_contact_phone"],
+            p["allergies"],
+            now,
+        )
+        for p in get_patients()
     ]
     conn.executemany(
         "INSERT INTO patients VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         patients,
     )
 
-    # Seed realistic appointments (booked + missed/no-show for proactive outreach demo)
+    seed_appts = get_appointments()
     booked_appts = [
-        ("APT-5001", "PAT-1001", "DOC-CARD-01", "Cardiology", d1, "10:30", "OPD Consultation", "LIPID_FASTING", "BOOKED", 1, "CARD-14", 0.18, "Follow-up lipid profile & BP review", now, now),
-        ("APT-5002", "PAT-1002", "DOC-ORTH-01", "Orthopedics", d0, "14:30", "OPD Consultation", "XRAY_KNEE", "CHECKED_IN", 1, "ORTH-09", 0.05, "Knee pain review", now, now),
-        ("APT-5003", "PAT-1003", "DOC-GAST-01", "Gastroenterology", d0, "09:30", "Procedure & OPD", "ULTRASOUND_ABD", "NO_SHOW", 1, "GAST-03", 0.78, "Missed morning fasting ultrasound slot; candidate for proactive recovery", now, now),
-        ("APT-5004", "PAT-1004", "DOC-GYNA-01", "Gynecology", d2, "11:30", "OPD Consultation", "", "BOOKED", 0, "GYNA-06", 0.42, "Routine ANC consultation", now, now),
+        (
+            a["appointment_id"],
+            a["patient_id"],
+            a["doctor_id"],
+            a["department"],
+            today_str(int(a.get("day_offset", 0))),
+            a["slot_time"],
+            a["visit_type"],
+            a["procedure_code"],
+            a["status"],
+            a["prep_sent"],
+            a["token_number"],
+            a["no_show_risk"],
+            a["notes"],
+            now,
+            now,
+        )
+        for a in seed_appts
     ]
     conn.executemany(
         "INSERT INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         booked_appts,
     )
 
-    for appt_id, _, doc_id, _, sdate, stime, *_ in booked_appts[:2] + booked_appts[3:]:
-        sid = f"{doc_id}_{sdate}_{stime.replace(':', '')}"
-        conn.execute(
-            "UPDATE doctor_slots SET status = 'BOOKED', appointment_id = ? WHERE slot_id = ?",
-            (appt_id, sid),
-        )
+    for a in seed_appts:
+        if a.get("lock_slot", True):
+            sdate = today_str(int(a.get("day_offset", 0)))
+            sid = f"{a['doctor_id']}_{sdate}_{a['slot_time'].replace(':', '')}"
+            conn.execute(
+                "UPDATE doctor_slots SET status = 'BOOKED', appointment_id = ? WHERE slot_id = ?",
+                (a["appointment_id"], sid),
+            )
 
-    # Seed billing & lab reports
     billing_reports = [
-        ("REC-201", "PAT-1001", "LAB_REPORT", "Fasting Lipid Profile & HbA1c", "READY", 0, "Report verified by Pathology Dept. Available at Diagnostic Counter B1 or Patient Portal.", now),
-        ("REC-202", "PAT-1001", "BILLING", "Cardiology OPD + ECG Bill #INV-8841", "PAID", 1450, "Paid via Star Health TPA cashless / copay settled.", now),
-        ("REC-203", "PAT-1002", "LAB_REPORT", "Digital X-Ray Right Knee AP/Lat", "IN_PROGRESS", 0, "Imaging completed; radiologist sign-off expected in ~35 minutes.", now),
-        ("REC-204", "PAT-1004", "BILLING", "Gynecology Package Deposit #INV-9012", "PENDING", 750, "Consultation fee payable at Reception Desk 2 or UPI link.", now),
+        (
+            r["record_id"],
+            r["patient_id"],
+            r["record_type"],
+            r["title"],
+            r["status"],
+            r["amount_inr"],
+            r["summary"],
+            now,
+        )
+        for r in get_billing_and_reports()
     ]
     conn.executemany("INSERT INTO billing_and_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?)", billing_reports)
 
-    # Seed department queues
     queues = [
-        ("Cardiology", "CARD-12", 5, 18, now),
-        ("General Medicine", "GMED-21", 8, 22, now),
-        ("Orthopedics", "ORTH-08", 4, 15, now),
-        ("Pediatrics", "PEDI-15", 6, 20, now),
-        ("Gynecology", "GYNA-05", 3, 14, now),
-        ("Gastroenterology", "GAST-04", 3, 16, now),
-        ("Radiology & Diagnostics", "DIAG-19", 7, 25, now),
+        (
+            q["department"],
+            q["current_token"],
+            q["waiting_count"],
+            q["avg_wait_min"],
+            now,
+        )
+        for q in get_department_queues()
     ]
     conn.executemany("INSERT INTO department_queues VALUES (?, ?, ?, ?, ?)", queues)
 
-    # Seed initial notifications
-    conn.execute(
-        "INSERT INTO notifications VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        ("NOTIF-101", None, "PAT-1001", "whatsapp", "PREP_REMINDER",
-         "Namaste Rohan ji! Reminder for your Cardiology visit with Dr. Rajesh Sharma tomorrow at 10:30 AM. For your Fasting Lipid Profile, please fast 10-12 hours (water allowed).",
-         "DELIVERED", now),
-    )
+    notifications = [
+        (
+            n["notification_id"],
+            n.get("journey_id"),
+            n["patient_id"],
+            n["channel"],
+            n["message_type"],
+            n["body"],
+            n["status"],
+            now,
+        )
+        for n in get_notifications()
+    ]
+    if notifications:
+        conn.executemany(
+            "INSERT INTO notifications VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            notifications,
+        )
 
-    conn.execute(
-        "INSERT INTO audit_logs (journey_id, event_type, actor, severity, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (None, "SYSTEM_INITIALIZED", "system", "INFO", json.dumps({"message": "ArogyaCare DB seeded with hospital schedules, patients, and queues"}), now),
-    )
+    audit_entries = [
+        (
+            log.get("journey_id"),
+            log["event_type"],
+            log["actor"],
+            log.get("severity", "INFO"),
+            json.dumps(log.get("details", {})),
+            now,
+        )
+        for log in get_audit_logs()
+    ]
+    if audit_entries:
+        conn.executemany(
+            "INSERT INTO audit_logs (journey_id, event_type, actor, severity, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            audit_entries,
+        )

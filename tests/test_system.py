@@ -421,6 +421,32 @@ def test_time_slot_flexibility_and_hindi_devanagari_workflows():
     assert "KB-FAQ-001" in faq["reply"]
 
 
+def test_synthetic_data_single_source_of_truth():
+    from backend.synthetic_data import (
+        DEFAULT_SYNTHETIC_DATA_PATH,
+        get_demo_accounts,
+        get_demo_scenarios,
+        get_doctors,
+        get_knowledge_base_entries,
+        get_patients,
+        load_synthetic_data,
+    )
+
+    assert DEFAULT_SYNTHETIC_DATA_PATH.exists()
+    data = load_synthetic_data()
+    assert len(get_doctors()) == len(data["doctors"]) >= 7
+    assert len(get_patients()) == len(data["patients"]) >= 4
+    assert len(get_demo_accounts()) == len(data["demo_accounts"]) >= 5
+    assert len(get_knowledge_base_entries()) == len(knowledge_base.entries) == len(data["knowledge_base"])
+
+    with TestClient(app) as client:
+        scenarios = client.get("/api/demo/scenarios").json()["scenarios"]
+        assert len(scenarios) == len(get_demo_scenarios("2026-12-13", "2026-12-14"))
+        overview = client.get("/api/hospital/overview").json()
+        assert len(overview["doctors"]) == len(data["doctors"])
+        assert len(overview["patients"]) == len(data["patients"])
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50
