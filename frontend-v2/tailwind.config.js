@@ -25,9 +25,9 @@ export default {
         },
       },
       fontFamily: {
-        serif: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        serif: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
       },
       boxShadow: {
         cove: '0 4px 20px -2px rgba(27, 11, 30, 0.08), 0 2px 6px -1px rgba(27, 11, 30, 0.04)',

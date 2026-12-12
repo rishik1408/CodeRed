@@ -86,8 +86,8 @@ export default function FlowDiagram({ nodes, edges, layout }: Props) {
           return (
             <g key={n.id} className={n.active ? 'flow-node-active' : ''}>
               <DiamondShape cx={cx} cy={cy} w={DW * 1.4} h={DH} fill={fill} stroke={stroke} sw={sw} />
-              <text x={cx} y={cy - 8} textAnchor="middle" fill={`rgba(255,255,255,${textOpacity})`} fontSize={12} fontFamily="Plus Jakarta Sans" fontWeight="600">{n.label}</text>
-              {n.sublabel && <text x={cx} y={cy + 10} textAnchor="middle" fill={`rgba(255,255,255,${textOpacity * 0.55})`} fontSize={9} fontFamily="Plus Jakarta Sans" fontWeight="500">{n.sublabel}</text>}
+              <text x={cx} y={cy - 8} textAnchor="middle" fill={`rgba(255,255,255,${textOpacity})`} fontSize={12} fontFamily="Bricolage Grotesque" fontWeight="600">{n.label}</text>
+              {n.sublabel && <text x={cx} y={cy + 10} textAnchor="middle" fill={`rgba(255,255,255,${textOpacity * 0.55})`} fontSize={9} fontFamily="Bricolage Grotesque" fontWeight="500">{n.sublabel}</text>}
             </g>
           )
         }
@@ -96,8 +96,8 @@ export default function FlowDiagram({ nodes, edges, layout }: Props) {
         return (
           <g key={n.id} className={n.active ? 'flow-node-active' : ''}>
             <rect x={p.x} y={p.y} width={W} height={H} rx={isEsc ? H / 2 : 10} fill={fill} stroke={stroke} strokeWidth={sw} />
-            <text x={cx} y={cy - 6} textAnchor="middle" fill={`rgba(255,255,255,${textOpacity})`} fontSize={12} fontFamily="Plus Jakarta Sans" fontWeight="600">{n.label}</text>
-            {n.sublabel && <text x={cx} y={cy + 10} textAnchor="middle" fill={`rgba(255,255,255,${textOpacity * 0.55})`} fontSize={9} fontFamily="Plus Jakarta Sans" fontWeight="500">{n.sublabel}</text>}
+            <text x={cx} y={cy - 6} textAnchor="middle" fill={`rgba(255,255,255,${textOpacity})`} fontSize={12} fontFamily="Bricolage Grotesque" fontWeight="600">{n.label}</text>
+            {n.sublabel && <text x={cx} y={cy + 10} textAnchor="middle" fill={`rgba(255,255,255,${textOpacity * 0.55})`} fontSize={9} fontFamily="Bricolage Grotesque" fontWeight="500">{n.sublabel}</text>}
           </g>
         )
       })}

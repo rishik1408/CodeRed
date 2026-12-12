@@ -72,45 +72,45 @@ export default function ArchitectureView() {
             {/* Channels Layer */}
             <g>
               <rect x="25" y="25" width="130" height="42" rx="10" fill="#1c1c1c" stroke="#333" strokeWidth="1" />
-              <text x="90" y="51" textAnchor="middle" fill="#fff" fontSize="11" fontFamily="Plus Jakarta Sans" fontWeight="600">
+              <text x="90" y="51" textAnchor="middle" fill="#fff" fontSize="11" fontFamily="Bricolage Grotesque" fontWeight="600">
                 Voice (WebSpeech)
               </text>
 
               <rect x="175" y="25" width="130" height="42" rx="10" fill="#1c1c1c" stroke="#333" strokeWidth="1" />
-              <text x="240" y="51" textAnchor="middle" fill="#5DBF8F" fontSize="11" fontFamily="Plus Jakarta Sans" fontWeight="600">
+              <text x="240" y="51" textAnchor="middle" fill="#5DBF8F" fontSize="11" fontFamily="Bricolage Grotesque" fontWeight="600">
                 WhatsApp API
               </text>
 
               <rect x="325" y="25" width="130" height="42" rx="10" fill="#1c1c1c" stroke="#333" strokeWidth="1" />
-              <text x="390" y="51" textAnchor="middle" fill="#4A90E2" fontSize="11" fontFamily="Plus Jakarta Sans" fontWeight="600">
+              <text x="390" y="51" textAnchor="middle" fill="#4A90E2" fontSize="11" fontFamily="Bricolage Grotesque" fontWeight="600">
                 Supervisor WS
               </text>
             </g>
 
             {/* Core Orchestrator Card */}
             <rect x="25" y="105" width="430" height="64" rx="12" fill="#192338" stroke="#4A90E2" strokeWidth="1.5" />
-            <text x="240" y="133" textAnchor="middle" fill="#fff" fontSize="13" fontFamily="Plus Jakarta Sans" fontWeight="700">
+            <text x="240" y="133" textAnchor="middle" fill="#fff" fontSize="13" fontFamily="Bricolage Grotesque" fontWeight="700">
               Patient-Journey Orchestrator
             </text>
-            <text x="240" y="153" textAnchor="middle" fill="rgba(255,255,255,0.55)" fontSize="10" fontFamily="Plus Jakarta Sans" fontWeight="500">
+            <text x="240" y="153" textAnchor="middle" fill="rgba(255,255,255,0.55)" fontSize="10" fontFamily="Bricolage Grotesque" fontWeight="500">
               Intent Classifier · 10-State FSM · RAG Pipeline · 409 Fallback
             </text>
 
             {/* Global Safety Interrupt Gate */}
             <rect x="490" y="105" width="180" height="64" rx="32" fill="#381010" stroke="#E8422C" strokeWidth="2" />
-            <text x="580" y="133" textAnchor="middle" fill="#fff" fontSize="12" fontFamily="Plus Jakarta Sans" fontWeight="600">
+            <text x="580" y="133" textAnchor="middle" fill="#fff" fontSize="12" fontFamily="Bricolage Grotesque" fontWeight="600">
               Safety Gate (&lt;1s)
             </text>
-            <text x="580" y="151" textAnchor="middle" fill="#E8422C" fontSize="9" fontFamily="Plus Jakarta Sans" fontWeight="500">
+            <text x="580" y="151" textAnchor="middle" fill="#E8422C" fontSize="9" fontFamily="Bricolage Grotesque" fontWeight="500">
               Chest Pain / Bleeding / Traps
             </text>
 
             {/* Human Supervisor Console */}
             <rect x="705" y="105" width="185" height="64" rx="12" fill="#1c1c1c" stroke="#333" strokeWidth="1" />
-            <text x="797" y="133" textAnchor="middle" fill="#fff" fontSize="12" fontFamily="Plus Jakarta Sans" fontWeight="600">
+            <text x="797" y="133" textAnchor="middle" fill="#fff" fontSize="12" fontFamily="Bricolage Grotesque" fontWeight="600">
               Supervisor Center
             </text>
-            <text x="797" y="151" textAnchor="middle" fill="rgba(255,255,255,0.45)" fontSize="9" fontFamily="Plus Jakarta Sans" fontWeight="500">
+            <text x="797" y="151" textAnchor="middle" fill="rgba(255,255,255,0.45)" fontSize="9" fontFamily="Bricolage Grotesque" fontWeight="500">
               Live Interims · Claim / Resolve
             </text>
 
@@ -139,7 +139,7 @@ export default function ArchitectureView() {
                     textAnchor="middle"
                     fill="rgba(255,255,255,0.7)"
                     fontSize="10"
-                    fontFamily="Plus Jakarta Sans"
+                    fontFamily="Bricolage Grotesque"
                     fontWeight="500"
                   >
                     {tool.label}
@@ -150,7 +150,7 @@ export default function ArchitectureView() {
 
             {/* Persistence & Audit Layer */}
             <rect x="25" y="275" width="865" height="40" rx="8" fill="#1c1c1c" stroke="#2c2c2c" strokeWidth="1" />
-            <text x="457" y="300" textAnchor="middle" fill="rgba(255,255,255,0.65)" fontSize="11" fontFamily="Plus Jakarta Sans" fontWeight="500">
+            <text x="457" y="300" textAnchor="middle" fill="rgba(255,255,255,0.65)" fontSize="11" fontFamily="Bricolage Grotesque" fontWeight="500">
               PostgreSQL / SQLite ACID Storage · Immutable Audit Logs · PII Masked Data Layer
             </text>
 

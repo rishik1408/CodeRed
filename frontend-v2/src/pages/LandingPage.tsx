@@ -2,8 +2,13 @@ import React, { useRef, useState } from 'react'
 import {
   Activity,
   ArrowRight,
+  Baby,
+  Bone,
+  Building2,
   Calendar,
   CheckCircle2,
+  Clock,
+  HeartPulse,
   Languages,
   Lock,
   Mail,
@@ -11,7 +16,9 @@ import {
   Mic,
   Phone,
   PhoneCall,
+  ScanLine,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Stethoscope,
   User,
@@ -22,6 +29,108 @@ import ShapeGrid from '../components/ShapeGrid'
 import { DsButton, DsCard, DsInput, DsTag } from '../components/ds'
 import { STATIC_DEMO_ACCOUNTS, useAuth } from '../context/AuthContext'
 import { AuthUser } from '../lib/api'
+
+const HOW_IT_WORKS_STEPS = [
+  {
+    step: '01',
+    title: 'Speak or Message Naturally',
+    desc: 'Call or chat with Asha in English, Hindi, or Hinglish. Signed-in patients skip repeating their name or phone number.',
+    badge: 'Voice + WhatsApp',
+  },
+  {
+    step: '02',
+    title: 'Safety & Privacy Gate',
+    desc: 'Every turn runs deterministic red-flag checks (<15 ms) and DPDP PII masking + DOB verification before touching records.',
+    badge: 'Deterministic',
+  },
+  {
+    step: '03',
+    title: 'Live Slot & RAG Orchestration',
+    desc: 'Our 10-state FSM locks OPD slots atomically in SQLite and answers prep or policy queries strictly from grounded hospital KB.',
+    badge: 'ACID + Grounded',
+  },
+  {
+    step: '04',
+    title: 'Prep Sync & Human Handoff',
+    desc: 'Booking cards and fasting reminders sync to WhatsApp & Telegram automatically, while urgent symptoms alert the Supervisor Desk.',
+    badge: 'Human-in-Loop',
+  },
+]
+
+const SPECIALITIES = [
+  {
+    name: 'Cardiology',
+    doctor: 'Dr. Rajesh Sharma',
+    room: 'OPD-204 · ₹900',
+    hours: 'Mon–Sat',
+    desc: 'ECG, 2D Echo, TMT stress testing, Holter monitoring, and hypertension or lipid follow-ups.',
+    icon: HeartPulse,
+    accent: 'text-cove-alert bg-cove-alert/10',
+  },
+  {
+    name: 'General Medicine',
+    doctor: 'Dr. Ananya Deshmukh',
+    room: 'OPD-102 · ₹600',
+    hours: 'Mon–Sat',
+    desc: 'Adult OPD consultations, fever evaluations, diabetes & thyroid management, and preventive health checkups.',
+    icon: Stethoscope,
+    accent: 'text-cove-plum bg-cove-plum/10',
+  },
+  {
+    name: 'Orthopedics',
+    doctor: 'Dr. Vikramaditya Rao',
+    room: 'OPD-301 · ₹800',
+    hours: 'Mon–Sat',
+    desc: 'Joint & knee pain consultations, sports injuries, fracture follow-ups, and physiotherapy coordination.',
+    icon: Bone,
+    accent: 'text-cove-noir bg-cove-sand/40',
+  },
+  {
+    name: 'Pediatrics',
+    doctor: 'Dr. Meera Iyer',
+    room: 'OPD-110 · ₹650',
+    hours: 'Mon–Sat',
+    desc: 'Child wellness visits, routine immunization & vaccination clinics, and pediatric OPD care.',
+    icon: Baby,
+    accent: 'text-cove-success bg-cove-success/10',
+  },
+  {
+    name: 'Gynecology & OBG',
+    doctor: 'Dr. Priya Nair',
+    room: 'OPD-212 · ₹750',
+    hours: 'Mon–Sat',
+    desc: 'Antenatal care (ANC), pregnancy checkups, gynecology consultations, and women’s preventive health.',
+    icon: UserCheck,
+    accent: 'text-cove-plum bg-cove-plum/10',
+  },
+  {
+    name: 'Gastroenterology',
+    doctor: 'Dr. Arjun Kulkarni',
+    room: 'OPD-218 · ₹850',
+    hours: 'Mon–Fri',
+    desc: 'Digestive health, acidity & reflux evaluation, liver care, and Upper GI endoscopy procedures.',
+    icon: Activity,
+    accent: 'text-cove-warning bg-cove-warning/10',
+  },
+  {
+    name: 'Radiology & Diagnostics',
+    doctor: 'Dr. Kavita Menon',
+    room: 'DIAG-B1 · ₹500',
+    hours: '7 AM–8 PM',
+    desc: 'Fasting blood labs from 7 AM plus X-Ray, Abdominal Ultrasound, CT, and MRI imaging.',
+    icon: ScanLine,
+    accent: 'text-cove-noir bg-cove-mauve/15',
+  },
+  {
+    name: '24×7 Emergency & Triage',
+    doctor: 'Triage & Trauma Desk',
+    room: 'Gate 1 ER · Helpline 108',
+    hours: '24×7 Open',
+    desc: 'Immediate sub-second red-flag escalation for cardiac, stroke, or respiratory distress with live nurse handoff.',
+    icon: ShieldAlert,
+    accent: 'text-cove-alert bg-cove-alert/15',
+  },
+]
 
 const ROLE_LABEL: Record<string, { label: string; variant: 'primary' | 'danger' | 'sand' | 'success' }> = {
   patient: { label: 'Patient', variant: 'success' },
@@ -159,17 +268,22 @@ export const LandingPage: React.FC = () => {
         {/* Floating Rounded Navigation Bar */}
         <div className="sticky top-4 z-40 px-4 sm:px-8 pt-4">
           <nav className="max-w-[1320px] mx-auto bg-white/95 backdrop-blur-md border border-cove-mauve/20 rounded-full px-6 py-3 shadow-[0px_8px_36px_-8px_rgba(76,50,75,0.14)] flex items-center justify-between gap-4">
-            <CoveLogo theme="light" size="sm" showTagline={false} />
+            <a href="#home" className="focus:outline-none">
+              <CoveLogo theme="light" size="sm" showTagline={false} />
+            </a>
 
             <div className="hidden md:flex items-center gap-8 text-[14px] font-medium text-cove-noir/80">
-              <a href="#platform" className="hover:text-cove-plum transition-colors">
-                Voice Reception
+              <a href="#home" className="hover:text-cove-plum transition-colors">
+                Home
               </a>
-              <a href="#journeys" className="hover:text-cove-plum transition-colors">
-                Patient Journeys
+              <a href="#features" className="hover:text-cove-plum transition-colors">
+                Features
               </a>
-              <a href="#safety" className="hover:text-cove-plum transition-colors">
-                Clinical Safety Gate
+              <a href="#how-it-works" className="hover:text-cove-plum transition-colors">
+                How It Works
+              </a>
+              <a href="#about" className="hover:text-cove-plum transition-colors">
+                About &amp; Specialities
               </a>
             </div>
 
@@ -191,8 +305,8 @@ export const LandingPage: React.FC = () => {
           </nav>
         </div>
 
-        {/* Hero Section */}
-        <section className="relative z-10 max-w-[1320px] w-full mx-auto px-4 sm:px-8 pt-10 pb-14 lg:pt-14 lg:pb-20">
+        {/* HOME: Hero + Dual-Portal Auth Section */}
+        <section id="home" className="relative z-10 max-w-[1320px] w-full mx-auto px-4 sm:px-8 pt-10 pb-14 lg:pt-14 lg:pb-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
             {/* Left Column: Editorial Hero */}
             <div className="lg:col-span-7 space-y-7 pt-2">
@@ -494,25 +608,53 @@ export const LandingPage: React.FC = () => {
         </section>
       </div>
 
-      {/* Platform & Journeys Showcase */}
-      <section id="platform" className="bg-cove-noir text-cove-ivory py-14 px-4 sm:px-8 border-t border-cove-plum/40">
-        <div className="max-w-[1320px] mx-auto space-y-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <p className="text-[11px] font-mono uppercase tracking-tagline text-cove-sand">
-                Clinical-Grade Architecture
+      {/* FEATURES & HOW IT WORKS */}
+      <section id="features" className="bg-cove-noir text-cove-ivory py-16 px-4 sm:px-8 border-t border-cove-plum/40">
+        <div className="max-w-[1320px] mx-auto space-y-12">
+          {/* How It Works (4 Steps) */}
+          <div id="how-it-works" className="space-y-7">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div>
+                <p className="text-[11px] uppercase tracking-tagline text-cove-sand font-semibold">
+                  Features · How It Works
+                </p>
+                <h2 className="font-sans text-3xl sm:text-4xl font-bold tracking-tight text-cove-ivory mt-1">
+                  Four steps to safer, faster care.
+                </h2>
+              </div>
+              <p className="text-sm text-cove-ivory/70 max-w-md">
+                From the first spoken greeting to slot booking, prep reminders, and human triage escalation — orchestrated under an 800 ms turn budget.
               </p>
-              <h2 className="font-sans text-3xl font-bold tracking-tight text-cove-ivory mt-1">
-                Voice-First Patient Care Meets Live Operations
-              </h2>
             </div>
-            <p className="text-sm text-cove-ivory/70 max-w-md">
-              Primary voice orchestration supplemented by WhatsApp prep cards, patient self-service summaries, and a dedicated Supervisor Command Center.
-            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {HOW_IT_WORKS_STEPS.map((item) => (
+                <div
+                  key={item.step}
+                  className="rounded-2xl bg-cove-noir-subtle border border-cove-plum/50 p-6 flex flex-col justify-between gap-4 hover:border-cove-sand/50 transition-colors"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-2xl font-extrabold text-cove-sand tracking-tight">
+                        {item.step}
+                      </span>
+                      <DsTag variant="sand">{item.badge}</DsTag>
+                    </div>
+                    <h3 className="text-lg font-semibold text-cove-ivory leading-snug">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs text-cove-ivory/75 leading-relaxed">
+                      {item.desc}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
-          <div id="journeys" className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="rounded-[10px] bg-cove-noir-subtle border border-cove-plum/50 p-6 space-y-3">
+          {/* Core Capabilities */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
+            <div className="rounded-2xl bg-cove-noir-subtle border border-cove-plum/50 p-6 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="w-10 h-10 rounded-lg bg-cove-plum/50 text-cove-sand flex items-center justify-center">
                   <Mic className="w-5 h-5" />
@@ -527,7 +669,7 @@ export const LandingPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="rounded-[10px] bg-cove-noir-subtle border border-cove-plum/50 p-6 space-y-3">
+            <div className="rounded-2xl bg-cove-noir-subtle border border-cove-plum/50 p-6 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="w-10 h-10 rounded-lg bg-cove-plum/50 text-cove-sand flex items-center justify-center">
                   <PhoneCall className="w-5 h-5" />
@@ -538,14 +680,14 @@ export const LandingPage: React.FC = () => {
                 WhatsApp &amp; Prep Supplements
               </h3>
               <p className="text-xs text-cove-ivory/75 leading-relaxed">
-                Every booking or fasting instruction spoken on the call automatically syncs to the WhatsApp Companion and your Upcoming Visits card.
+                Every booking or fasting instruction spoken on the call automatically syncs to the WhatsApp Companion, Telegram reminders, and Upcoming Visits.
               </p>
             </div>
 
-            <div id="safety" className="rounded-[10px] bg-cove-noir-subtle border border-cove-alert/40 p-6 space-y-3">
+            <div className="rounded-2xl bg-cove-noir-subtle border border-cove-alert/40 p-6 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="w-10 h-10 rounded-lg bg-cove-alert/20 text-cove-alert flex items-center justify-center">
-                  <Stethoscope className="w-5 h-5" />
+                  <ShieldCheck className="w-5 h-5" />
                 </div>
                 <DsTag variant="danger" dot>
                   Supervisor Handoff
@@ -559,16 +701,101 @@ export const LandingPage: React.FC = () => {
               </p>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div className="pt-4 border-t border-cove-plum/30 flex flex-wrap items-center justify-between gap-4 text-xs text-cove-ivory/60">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-cove-sand" />
-              <span>Cove Brand System · Deep Plum Noir &amp; Warm Alabaster</span>
+      {/* ABOUT & SPECIALITIES */}
+      <section id="about" className="bg-cove-ivory text-cove-noir py-16 px-4 sm:px-8 border-t border-cove-mauve/20">
+        <div className="max-w-[1320px] mx-auto space-y-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
+            <div className="lg:col-span-7 space-y-3">
+              <p className="cove-kicker flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-cove-plum" />
+                About ArogyaCare · Clinical Specialities
+              </p>
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-cove-noir">
+                Multispecialty hospital care with{' '}
+                <span className="text-cove-plum">transparent human oversight.</span>
+              </h2>
+              <p className="text-sm sm:text-base text-cove-noir/75 leading-relaxed max-w-2xl">
+                ArogyaCare Multispecialty Hospital runs OPD consultations Monday–Saturday (9:00 AM – 6:30 PM) alongside a 24×7 Emergency &amp; Trauma Center, ICU, and Pharmacy. Cashless TPA support covers Star Health, HDFC Ergo, ICICI Lombard, Niva Bupa, CGHS, and ECHS.
+              </p>
             </div>
-            <span className="font-mono">CARE THAT FEELS CLOSER.</span>
+
+            <div className="lg:col-span-5 grid grid-cols-2 gap-3">
+              <DsCard variant="subtle" padding="sm">
+                <p className="cove-kicker flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-cove-plum" /> OPD Hours
+                </p>
+                <p className="text-sm font-bold text-cove-noir mt-1">Mon–Sat · 9 AM – 6:30 PM</p>
+                <p className="text-[11px] text-cove-mauve mt-0.5">Emergency &amp; Pharmacy 24×7</p>
+              </DsCard>
+              <DsCard variant="subtle" padding="sm">
+                <p className="cove-kicker flex items-center gap-1">
+                  <Languages className="w-3 h-3 text-cove-success" /> Care Access
+                </p>
+                <p className="text-sm font-bold text-cove-noir mt-1">EN · HI · Hinglish</p>
+                <p className="text-[11px] text-cove-mauve mt-0.5">DPDP masked &amp; DOB verified</p>
+              </DsCard>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {SPECIALITIES.map((spec) => {
+              const Icon = spec.icon
+              return (
+                <div
+                  key={spec.name}
+                  className="bg-white rounded-2xl border border-cove-mauve/25 p-5 shadow-cove flex flex-col justify-between gap-4 hover:border-cove-plum/45 transition-all"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${spec.accent}`}>
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-cove-ivory text-cove-plum border border-cove-mauve/25">
+                        {spec.hours}
+                      </span>
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-cove-noir">{spec.name}</h3>
+                      <p className="text-xs font-medium text-cove-plum mt-0.5">{spec.doctor}</p>
+                    </div>
+                    <p className="text-xs text-cove-noir/70 leading-relaxed">{spec.desc}</p>
+                  </div>
+                  <div className="pt-3 border-t border-cove-mauve/15 flex items-center justify-between text-[11px] text-cove-mauve font-medium">
+                    <span>{spec.room}</span>
+                    <button
+                      type="button"
+                      onClick={() => scrollToLogin('patient')}
+                      className="text-cove-plum font-semibold hover:underline"
+                    >
+                      Book →
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </div>
       </section>
+
+      {/* Footer */}
+      <footer className="bg-cove-noir text-cove-ivory py-8 px-4 sm:px-8 border-t border-cove-plum/40">
+        <div className="max-w-[1320px] mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-cove-ivory/70">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-cove-sand" />
+            <span>ArogyaCare Multispecialty Hospital · Cove Voice Orchestrator</span>
+          </div>
+          <div className="flex items-center gap-6">
+            <a href="#home" className="hover:text-cove-sand transition-colors">Home</a>
+            <a href="#features" className="hover:text-cove-sand transition-colors">Features</a>
+            <a href="#how-it-works" className="hover:text-cove-sand transition-colors">How It Works</a>
+            <a href="#about" className="hover:text-cove-sand transition-colors">Specialities</a>
+          </div>
+          <span className="font-semibold tracking-wider text-cove-sand uppercase">CARE THAT FEELS CLOSER.</span>
+        </div>
+      </footer>
     </div>
   )
 }
