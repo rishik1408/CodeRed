@@ -61,6 +61,8 @@ export function useAshaVoice() {
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const relistenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendingGuardRef = useRef(false);
+  const calibratingUntilRef = useRef(0);
+  const isRecordingRef = useRef(false);
 
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
@@ -77,6 +79,10 @@ export function useAshaVoice() {
   useEffect(() => {
     isCallActiveRef.current = isCallActive;
   }, [isCallActive]);
+
+  useEffect(() => {
+    isRecordingRef.current = recorderState.isRecording;
+  }, [recorderState.isRecording]);
 
   // Normalize dB metering (-60..0) -> 0..1 for HeroVoiceOrb animation
   const meteringLevel =
@@ -115,6 +121,7 @@ export function useAshaVoice() {
     speechFramesRef.current = 0;
     speechDetectedRef.current = false;
     noiseFloorDbRef.current = -48;
+    calibratingUntilRef.current = Date.now() + 500;
 
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
@@ -241,7 +248,7 @@ export function useAshaVoice() {
     setIsCallActive(false);
     isCallActiveRef.current = false;
     clearTimers();
-    if (recorderState.isRecording) {
+    if (isRecordingRef.current) {
       try {
         await recorder.stop();
       } catch {
@@ -251,7 +258,7 @@ export function useAshaVoice() {
     await stopPlayback();
     setOrbStatus('idle');
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, [clearTimers, recorder, recorderState.isRecording, stopPlayback]);
+  }, [clearTimers, recorder, stopPlayback]);
 
   const startFreshJourney = useCallback(async () => {
     setInitializing(true);
@@ -308,7 +315,9 @@ export function useAshaVoice() {
       }
       void stopPlayback();
     };
-  }, [clearTimers, startFreshJourney, stopPlayback]);
+    // Initialize once per patient/language session (not on recorder state changes)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.patient_id]);
 
   const sendTextTurn = useCallback(
     async (text: string) => {
@@ -426,7 +435,7 @@ export function useAshaVoice() {
 
     try {
       await recorder.stop();
-      const uri = recorder.uri;
+      const uri = recorder.uri || recorderState.url;
       if (!uri) {
         scheduleAutoRelisten();
         return;
@@ -435,12 +444,8 @@ export function useAshaVoice() {
       const stt = await coveApi.transcribeAudio(uri, preferredLanguage);
       const transcript = (stt.text || '').trim();
       if (!transcript) {
-        if (isCallActiveRef.current) {
-          scheduleAutoRelisten();
-        } else {
-          setOrbStatus('idle');
-          setErrorBanner("Didn't catch clear speech — tap the orb to speak again or type below.");
-        }
+        setOrbStatus('idle');
+        setErrorBanner("Didn't catch clear speech — tap the orb to speak again or type below.");
         return;
       }
       await sendTextTurn(transcript);
@@ -454,7 +459,7 @@ export function useAshaVoice() {
     } finally {
       sendingGuardRef.current = false;
     }
-  }, [clearTimers, preferredLanguage, recorder, scheduleAutoRelisten, sendTextTurn]);
+  }, [clearTimers, preferredLanguage, recorder, recorderState.url, scheduleAutoRelisten, sendTextTurn]);
 
   // Adaptive VAD Silence Detection while recording (matches website useVoice.ts)
   useEffect(() => {
@@ -463,15 +468,23 @@ export function useAshaVoice() {
     }
 
     const db = recorderState.metering;
-    const threshold = Math.min(-18, Math.max(-36, noiseFloorDbRef.current + 12));
+    if (Date.now() < calibratingUntilRef.current) {
+      // Calibrate ambient room floor during the first 500ms without triggering speech
+      if (db > -120 && db < -15) {
+        noiseFloorDbRef.current = noiseFloorDbRef.current * 0.8 + db * 0.2;
+      }
+      return;
+    }
 
-    if (db < threshold) {
+    const threshold = Math.min(-16, Math.max(-32, noiseFloorDbRef.current + 14));
+
+    if (db < threshold && db > -120) {
       noiseFloorDbRef.current = noiseFloorDbRef.current * 0.94 + db * 0.06;
     }
 
     if (db >= threshold) {
       speechFramesRef.current += 1;
-      if (speechFramesRef.current >= 2) {
+      if (speechFramesRef.current >= 4) {
         speechDetectedRef.current = true;
       }
       if (silenceTimerRef.current) {
@@ -484,7 +497,7 @@ export function useAshaVoice() {
         if (orbStatusRef.current === 'listening') {
           void stopRecordingAndSend();
         }
-      }, 1100);
+      }, 1500);
     }
   }, [orbStatus, recorderState.metering, stopRecordingAndSend]);
 
@@ -505,18 +518,14 @@ export function useAshaVoice() {
     }
 
     if (orbStatus === 'listening') {
-      if (speechDetectedRef.current) {
-        await stopRecordingAndSend();
-      } else {
-        await endVoiceCall();
-      }
+      await stopRecordingAndSend();
       return;
     }
 
     setIsCallActive(true);
     isCallActiveRef.current = true;
     await startRecordingTurn();
-  }, [endVoiceCall, journeyId, orbStatus, startRecordingTurn, stopPlayback, stopRecordingAndSend]);
+  }, [journeyId, orbStatus, startRecordingTurn, stopPlayback, stopRecordingAndSend]);
 
   return {
     journeyId,
