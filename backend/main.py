@@ -194,6 +194,61 @@ async def create_journey(req: CreateJourneyReq, authorization: str | None = Head
     return journey
 
 
+def _hydrate_journey_row(row: Any) -> dict[str, Any]:
+    """Decode journey JSON columns and mask sensitive slot fields."""
+    d = dict(row)
+    d["slots"] = mask_dict_values(json.loads(d.pop("slots_json") or "{}"))
+    d["intake"] = json.loads(d.pop("intake_json") or "{}")
+    return d
+
+
+def _fetch_journey_telemetry(conn: Any, journey_id: str) -> dict[str, Any]:
+    """Load masked turns, tool calls, escalations, notifications, and audit logs for a journey."""
+    turns = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT turn_id, journey_id, channel, speaker, language, masked_text, interrupted, latency_json, created_at "
+            "FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id ASC",
+            (journey_id,),
+        ).fetchall()
+    ]
+    tools = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM tool_calls WHERE journey_id = ? ORDER BY call_id ASC",
+            (journey_id,),
+        ).fetchall()
+    ]
+    escalations = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM escalations WHERE journey_id = ? ORDER BY created_at DESC",
+            (journey_id,),
+        ).fetchall()
+    ]
+    notifications = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM notifications WHERE journey_id = ? ORDER BY created_at ASC",
+            (journey_id,),
+        ).fetchall()
+    ]
+    audit_logs = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM audit_logs WHERE journey_id = ? ORDER BY audit_id DESC LIMIT 40",
+            (journey_id,),
+        ).fetchall()
+    ]
+    return {
+        "turns": turns,
+        "tool_calls": tools,
+        "escalations": escalations,
+        "notifications": notifications,
+        "audit_logs": audit_logs,
+    }
+
+
 @app.get("/api/journeys")
 def list_journeys(limit: int = 30) -> dict[str, Any]:
     with db_session() as conn:
@@ -201,12 +256,7 @@ def list_journeys(limit: int = 30) -> dict[str, Any]:
             "SELECT * FROM journeys ORDER BY updated_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
-        journeys = []
-        for r in rows:
-            d = dict(r)
-            d["slots"] = mask_dict_values(json.loads(d.pop("slots_json") or "{}"))
-            d["intake"] = json.loads(d.pop("intake_json") or "{}")
-            journeys.append(d)
+        journeys = [_hydrate_journey_row(r) for r in rows]
     return {"journeys": journeys}
 
 
@@ -219,41 +269,10 @@ def get_journey_detail(journey_id: str) -> dict[str, Any]:
 
     journey["slots"] = mask_dict_values(journey["slots"])
     with db_session() as conn:
-        turns = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT turn_id, journey_id, channel, speaker, language, masked_text, interrupted, latency_json, created_at "
-                "FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id ASC",
-                (journey_id,),
-            ).fetchall()
-        ]
-        tools = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM tool_calls WHERE journey_id = ? ORDER BY call_id ASC",
-                (journey_id,),
-            ).fetchall()
-        ]
-        escalations = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM escalations WHERE journey_id = ? ORDER BY created_at DESC",
-                (journey_id,),
-            ).fetchall()
-        ]
-        notifications = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM notifications WHERE journey_id = ? ORDER BY created_at ASC",
-                (journey_id,),
-            ).fetchall()
-        ]
+        telemetry = _fetch_journey_telemetry(conn, journey_id)
     return {
         "journey": journey,
-        "turns": turns,
-        "tool_calls": tools,
-        "escalations": escalations,
-        "notifications": notifications,
+        **telemetry,
     }
 
 
@@ -398,9 +417,10 @@ async def update_escalation(escalation_id: str, req: EscalationActionReq) -> dic
             "UPDATE escalations SET status = ?, assigned_staff = ?, staff_notes = ?, updated_at = ? WHERE escalation_id = ?",
             (new_status, req.staff_name, req.notes, utc_now_iso(), escalation_id),
         )
-        if new_status == "RESOLVED":
-            transition_state(row["journey_id"], JourneyState.ESCALATED_TO_HUMAN.value, JourneyState.COMPLETED, f"Resolved by {req.staff_name}")
         updated = dict(conn.execute("SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)).fetchone())
+
+    if new_status == "RESOLVED":
+        transition_state(updated["journey_id"], JourneyState.ESCALATED_TO_HUMAN.value, JourneyState.COMPLETED, f"Resolved by {req.staff_name}")
 
     log_audit(updated["journey_id"], f"ESCALATION_{new_status}", req.staff_name, "INFO", {"escalation_id": escalation_id, "notes": req.notes})
     await ws_hub.broadcast_supervisor("escalation_updated", updated)
@@ -827,6 +847,143 @@ def get_my_patient_summary(authorization: str | None = Header(default=None)) -> 
         "appointments": res.get("appointments", []),
         "reports_and_billing": reports,
         "notifications": notifs,
+    }
+
+
+@app.get("/api/patients")
+def list_all_patients_for_supervisor() -> dict[str, Any]:
+    """Return all registered patients with latest AI journey state, record counts, and unlinked calls."""
+    with db_session() as conn:
+        patient_rows = conn.execute("SELECT * FROM patients ORDER BY created_at DESC").fetchall()
+        journey_rows = conn.execute("SELECT * FROM journeys ORDER BY updated_at DESC").fetchall()
+        appt_counts = {
+            r["patient_id"]: r["cnt"]
+            for r in conn.execute("SELECT patient_id, COUNT(*) AS cnt FROM appointments GROUP BY patient_id").fetchall()
+        }
+        report_counts = {
+            r["patient_id"]: r["cnt"]
+            for r in conn.execute("SELECT patient_id, COUNT(*) AS cnt FROM billing_and_reports GROUP BY patient_id").fetchall()
+        }
+        esc_counts = {
+            r["patient_id"]: r["cnt"]
+            for r in conn.execute(
+                "SELECT patient_id, COUNT(*) AS cnt FROM escalations WHERE status = 'OPEN' AND patient_id IS NOT NULL GROUP BY patient_id"
+            ).fetchall()
+        }
+
+    patient_ids = {r["patient_id"] for r in patient_rows}
+    journeys_by_patient: dict[str, list[dict[str, Any]]] = {}
+    unlinked_journeys: list[dict[str, Any]] = []
+    for jr in journey_rows:
+        j = _hydrate_journey_row(jr)
+        pid = j.get("patient_id")
+        if pid and pid in patient_ids:
+            journeys_by_patient.setdefault(pid, []).append(j)
+        else:
+            unlinked_journeys.append(j)
+
+    items: list[dict[str, Any]] = []
+    for pr in patient_rows:
+        masked_p = mask_patient_record(dict(pr)) or {}
+        pid = masked_p["patient_id"]
+        p_journeys = journeys_by_patient.get(pid, [])
+        latest_j = p_journeys[0] if p_journeys else None
+        items.append(
+            {
+                "patient": masked_p,
+                "latest_journey": latest_j,
+                "journey_count": len(p_journeys),
+                "appointment_count": appt_counts.get(pid, 0),
+                "report_count": report_counts.get(pid, 0),
+                "open_escalation_count": esc_counts.get(pid, 0),
+            }
+        )
+
+    # Surface patients with the most recent AI activity first
+    items.sort(
+        key=lambda item: (
+            1 if item["latest_journey"] else 0,
+            (item["latest_journey"] or {}).get("updated_at") or item["patient"].get("created_at") or "",
+        ),
+        reverse=True,
+    )
+    return {
+        "patients": items,
+        "unlinked_journeys": unlinked_journeys[:20],
+    }
+
+
+@app.get("/api/patients/{patient_id}")
+def get_patient_supervisor_detail(patient_id: str, journey_id: str | None = None) -> dict[str, Any]:
+    """Return full masked EHR records, appointments, billing/reports, journeys, and selected live chat telemetry."""
+    with db_session() as conn:
+        patient_row = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (patient_id,)).fetchone()
+        if not patient_row:
+            raise HTTPException(status_code=404, detail="Patient not found")
+
+        appointments = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT a.*, d.name AS doctor_name, d.qualification AS doctor_qualification, d.room_no AS room_no "
+                "FROM appointments a JOIN doctors d ON a.doctor_id = d.doctor_id "
+                "WHERE a.patient_id = ? ORDER BY a.slot_date DESC, a.slot_time DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+        reports = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM billing_and_reports WHERE patient_id = ? ORDER BY updated_at DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+        notifications = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM notifications WHERE patient_id = ? ORDER BY created_at DESC LIMIT 30",
+                (patient_id,),
+            ).fetchall()
+        ]
+        journeys = [
+            _hydrate_journey_row(r)
+            for r in conn.execute(
+                "SELECT * FROM journeys WHERE patient_id = ? ORDER BY updated_at DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+        patient_escalations = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM escalations WHERE patient_id = ? ORDER BY created_at DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+
+        selected_journey: dict[str, Any] | None = None
+        if journey_id:
+            selected_journey = next((j for j in journeys if j["journey_id"] == journey_id), None)
+        if selected_journey is None and journeys:
+            selected_journey = journeys[0]
+
+        telemetry: dict[str, Any] = {
+            "turns": [],
+            "tool_calls": [],
+            "escalations": [],
+            "notifications": [],
+            "audit_logs": [],
+        }
+        if selected_journey:
+            telemetry = _fetch_journey_telemetry(conn, selected_journey["journey_id"])
+
+    return {
+        "patient": mask_patient_record(dict(patient_row)),
+        "appointments": appointments,
+        "reports_and_billing": reports,
+        "notifications": notifications,
+        "patient_escalations": patient_escalations,
+        "journeys": journeys,
+        "selected_journey": selected_journey,
+        **telemetry,
     }
 
 

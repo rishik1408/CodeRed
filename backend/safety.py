@@ -150,11 +150,14 @@ CLINICAL_ADVICE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "medication_dosage_advice",
         re.compile(
-            r"\b(which\s+(?:\w+\s+){0,2}(medicine|tablet|pill|antibiotic|painkiller|syrup|drug)\s*(should|can|to)\s*i\s*take|"
-            r"what\s+medicine\s*(for|to\s*take)|can\s*i\s*(stop|double|increase|skip)\s*my\s*(dose|insulin|bp\s*tablet|medicine)|"
-            r"prescribe\s*me|suggest\s*a\s*(medicine|antibiotic)|"
-            r"kaun\s*si\s+(?:[\w]+\s+){0,3}(dawa|dawai|goli|tablet|medicine)|dawa\s*bata\s*do|"
-            r"कौन\s*सी\s*(दवा|गोली))\b",
+            r"\b((?:which|what)\s+(?:\w+\s+){0,3}(medicine|medicines|medication|medications|meds|tablet|tablets|pill|pills|antibiotic|antibiotics|painkiller|syrup|drug|remedy)\b.*\b(should|can|do|may|to)\b.*\btake\b|"
+            r"what\s+(medicine|medicines|medication|meds|tablet|pill|syrup)\s*(for|to\s*take|helps?)|"
+            r"what\s+(?:should|can|do)\s+i\s+(?:take|use)\s+for\s+(?:a\s+|an\s+|my\s+)?(cold|cough|fever|pain|headache|ache|throat|flu|vomiting|diarrhea|acidity|infection|rash|allergy|bukhar|khansi|sardi|dard)|"
+            r"(?:can|should)\s+i\s+take\s+(?:a\s+|any\s+|some\s+)?(paracetamol|dolo|crocin|ibuprofen|aspirin|antibiotic|antibiotics|painkiller|cough\s*syrup|medicine|tablet|pill)|"
+            r"can\s+i\s*(stop|double|increase|skip)\s*my\s*(dose|insulin|bp\s*tablet|medicine)|"
+            r"(prescribe|recommend|suggest|give)\s*(?:me\s+)?(?:a\s+|an\s+|some\s+|any\s+)?(medicine|medication|antibiotic|tablet|syrup|painkiller|dawa|dawai)|"
+            r"kaun\s*si\s+(?:[\w]+\s+){0,3}(dawa|dawai|goli|tablet|medicine)|(?:kya\s+)?dawa\s*(?:bata|le\s*(?:lu|sakta|sakti)|du)|"
+            r"कौन\s*सी\s*(दवा|गोली)|क्या\s*दवा\s*ले)\b",
             re.IGNORECASE,
         ),
     ),

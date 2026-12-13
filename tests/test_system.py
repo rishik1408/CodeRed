@@ -68,6 +68,36 @@ def test_proactive_outreach_and_analytics_endpoints():
         assert an.json()["total_journeys"] >= 1
 
 
+def test_escalation_claim_and_resolve_transition():
+    with TestClient(app) as client:
+        j = client.post("/api/journeys", json={"channel": "voice", "language": "en"}).json()
+        jid = j["journey_id"]
+        turn = client.post(
+            f"/api/journeys/{jid}/turn",
+            json={"text": "My father has severe chest pain and difficulty breathing!", "channel": "voice"},
+        )
+        assert turn.status_code == 200
+        esc = turn.json()["escalation"]
+        assert esc is not None
+        esc_id = esc["escalation_id"]
+
+        claim_res = client.post(
+            f"/api/escalations/{esc_id}/action",
+            json={"action": "claim", "staff_name": "Nurse Priya Nair", "notes": "Calling patient"},
+        )
+        assert claim_res.status_code == 200
+        assert claim_res.json()["escalation"]["status"] == "CLAIMED"
+
+        resolve_res = client.post(
+            f"/api/escalations/{esc_id}/action",
+            json={"action": "resolve", "staff_name": "Nurse Priya Nair", "notes": "Dispatched to ER"},
+        )
+        assert resolve_res.status_code == 200
+        assert resolve_res.json()["escalation"]["status"] == "RESOLVED"
+        detail = client.get(f"/api/journeys/{jid}").json()
+        assert detail["journey"]["current_state"] == "COMPLETED"
+
+
 def test_transient_retry_ambiguous_prep_and_post_visit_followup():
     from backend.orchestrator import orchestrator
     from backend.tools import fault_injector
@@ -445,6 +475,56 @@ def test_synthetic_data_single_source_of_truth():
         overview = client.get("/api/hospital/overview").json()
         assert len(overview["doctors"]) == len(data["doctors"])
         assert len(overview["patients"]) == len(data["patients"])
+
+
+def test_supervisor_patient_directory_and_detail_endpoint():
+    with TestClient(app) as client:
+        # Directory lists all seeded patients with masked PII
+        dir_res = client.get("/api/patients")
+        assert dir_res.status_code == 200
+        dir_data = dir_res.json()
+        assert len(dir_data["patients"]) >= 4
+        pat_1001 = next(p for p in dir_data["patients"] if p["patient"]["patient_id"] == "PAT-1001")
+        assert "*" in pat_1001["patient"]["phone"]
+        assert "*" in pat_1001["patient"]["dob"]
+
+        # Create a live journey and advance it with PAT-1001 so live chat & stage progress appear
+        j = client.post("/api/journeys", json={"channel": "voice", "language": "en"}).json()
+        jid = j["journey_id"]
+        client.post(f"/api/journeys/{jid}/turn", json={"text": "My name is Rohan Kulkarni, phone 9876543210, DOB 1989-08-22. Show my billing and reports.", "channel": "voice", "language": "en"})
+
+        detail_res = client.get("/api/patients/PAT-1001")
+        assert detail_res.status_code == 200
+        detail = detail_res.json()
+        assert detail["patient"]["patient_id"] == "PAT-1001"
+        assert "*" in detail["patient"]["phone"]
+        assert detail["selected_journey"]["journey_id"] == jid
+        assert detail["selected_journey"]["current_state"] != "CALL_STARTED"
+        assert len(detail["turns"]) >= 2
+        assert len(detail["appointments"]) >= 1
+        assert len(detail["reports_and_billing"]) >= 1
+        assert len(detail["tool_calls"]) >= 1
+
+        # Missing patient returns 404
+        missing = client.get("/api/patients/PAT-999999")
+        assert missing.status_code == 404
+
+
+def test_medication_question_mid_booking_triggers_clinical_boundary():
+    from backend.orchestrator import orchestrator
+
+    j = orchestrator.create_journey(channel="voice", language="en")
+    jid = j["journey_id"]
+    orchestrator.process_turn(jid, "I want to book General Medicine tomorrow at 5 pm. My name is Rohan Kulkarni, phone 9876543210, DOB 1989-08-22.")
+    med_reply = orchestrator.process_turn(jid, "Um, what medicine can I take for a cold, cough, and fever?")
+    assert med_reply["safety"]["action"] == "REFUSE_CLINICAL_ADVICE"
+    assert "cannot diagnose" in med_reply["reply"].lower() or "not a clinician" in med_reply["reply"].lower()
+    assert "slot" not in med_reply["reply"].lower()
+    assert "17:00" not in med_reply["reply"]
+
+    followup = orchestrator.process_turn(jid, "Yes, connect me")
+    assert followup["state"] == "ESCALATED_TO_HUMAN"
+    assert followup["escalation"] is not None
 
 
 def test_55_scenario_evaluation_suite():

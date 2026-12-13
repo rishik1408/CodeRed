@@ -83,7 +83,7 @@ export default function CoveHeader({
                   }`}
                 >
                   <BarChart3 size={15} />
-                  OPD &amp; Queues
+                  Supervisor Portal
                 </button>
               </>
             )}

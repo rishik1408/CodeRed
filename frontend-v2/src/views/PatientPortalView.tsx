@@ -380,9 +380,7 @@ export default function PatientPortalView({
                   : isSpeaking
                   ? 'Asha is speaking…'
                   : isLiveMicActive
-                  ? sttMode === 'elevenlabs_recorder'
-                    ? 'Listening via ElevenLabs Scribe — pause when finished'
-                    : 'Listening — speak naturally in English or Hindi'
+                  ? 'Listening'
                   : `Namaste ${firstName}! Tap the mic and just speak`}
               </h1>
               <p className="text-[11px] text-cove-ivory/75 max-w-md mt-0.5">

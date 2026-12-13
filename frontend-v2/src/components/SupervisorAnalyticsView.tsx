@@ -21,6 +21,7 @@ import { api, isStaticPagesHost, type Escalation, type Journey } from '../lib/ap
 import { STATIC_SUPERVISOR_SNAPSHOT } from '../lib/localDemoEngine'
 import { useWebSocket } from '../hooks/useWebSocket'
 import type { ConsoleTab } from './CoveHeader'
+import SupervisorPatientExplorer from './SupervisorPatientExplorer'
 
 interface SupervisorAnalyticsViewProps {
   userRole: 'staff' | 'nurse' | 'admin'
@@ -182,6 +183,7 @@ export default function SupervisorAnalyticsView({
   const [failingTools, setFailingTools] = useState<string[]>([])
   const [outreachStatus, setOutreachStatus] = useState<string | null>(null)
   const [inspectedCall, setInspectedCall] = useState<JourneyDetailModalData | null>(null)
+  const [refreshNonce, setRefreshNonce] = useState(0)
 
   const [actionModal, setActionModal] = useState<{ escId: string; action: 'claim' | 'resolve' } | null>(null)
   const [staffName, setStaffName] = useState(
@@ -216,6 +218,7 @@ export default function SupervisorAnalyticsView({
       }
       if (logData?.audit_logs?.length) setAuditLogs(logData.audit_logs)
       if (evData) setEvalLatest(evData)
+      setRefreshNonce((n) => n + 1)
     } catch {}
   }, [])
 
@@ -417,7 +420,8 @@ export default function SupervisorAnalyticsView({
 
       {/* ── NURSE VIEW 1: TRIAGE QUEUE & READ-ONLY CALL REVIEW ── */}
       {userRole === 'nurse' && activeTab === 'triage' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Clinical Escalation Queue (7 cols) */}
           <div className="lg:col-span-7 cove-card p-5 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/15">
@@ -557,6 +561,9 @@ export default function SupervisorAnalyticsView({
               </div>
             </div>
           </div>
+          </div>
+
+          <SupervisorPatientExplorer refreshNonce={refreshNonce} userRole={userRole} />
         </div>
       )}
 
@@ -613,6 +620,16 @@ export default function SupervisorAnalyticsView({
       {/* ── STAFF & ADMIN VIEW: LIVE OPS / QUEUES / EVALS ── */}
       {((userRole === 'staff' && activeTab === 'supervisor') || (userRole === 'admin' && activeTab === 'admin_ops')) && (
         <div className="space-y-5">
+          <SupervisorPatientExplorer
+            refreshNonce={refreshNonce}
+            userRole={userRole}
+            onOpenInDesk={
+              userRole === 'staff' && onSelectJourney
+                ? (liveId) => onSelectJourney('journey_a', liveId)
+                : undefined
+            }
+          />
+
           {/* Admin-Only 55-Scenario Evaluation Scorecard */}
           {userRole === 'admin' && evalLatest?.available && evalLatest.results && (
             <div className="cove-card p-5 space-y-3">

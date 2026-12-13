@@ -16,7 +16,11 @@ export function getApiBase(): string {
     if (stored) return stored.trim().replace(/\/+$/, '')
   } catch {}
   const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
-  return envBase
+  if (envBase) return envBase
+  if (typeof window !== 'undefined' && window.location.hostname.toLowerCase().endsWith('.vercel.app')) {
+    return 'https://cove-i3ds.onrender.com'
+  }
+  return ''
 }
 
 export function isStaticPagesHost(): boolean {

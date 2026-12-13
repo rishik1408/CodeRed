@@ -864,6 +864,7 @@ class PatientJourneyOrchestrator:
                 severity="WARNING",
                 details={"triggers": safety.matched_triggers},
             )
+            slots["awaiting_field"] = "clinical_advice_followup"
             reply = (
                 "Main ArogyaCare ki front-desk assistant hoon, doctor nahi — isliye main diagnosis ya koi dawa/dosage recommend nahi kar sakti. Kya main aapke liye Dr. Ananya Deshmukh (General Medicine) ka consultation book karoon ya aapko Triage Nurse se connect karoon?"
                 if hindi
@@ -907,6 +908,47 @@ class PatientJourneyOrchestrator:
 
         # 2. NLU: Extract entities & classify intent
         awaiting_field = slots.get("awaiting_field")
+        if awaiting_field == "clinical_advice_followup":
+            lower_u = user_text.lower()
+            wants_nurse = bool(re.search(r"\b(nurse|triage|connect|transfer|yes|yeah|yep|sure|ok|okay|haan|han|please)\b", lower_u) or "नर्स" in user_text or "हाँ" in user_text)
+            wants_doctor_only = bool(re.search(r"\b(book|doctor|consultation|appointment)\b", lower_u) or any(w in user_text for w in ("डॉक्टर", "बुक", "अपॉइंटमेंट"))) and not re.search(r"\b(nurse|triage)\b", lower_u)
+            if wants_nurse and not wants_doctor_only:
+                slots.pop("awaiting_field", None)
+                reason = "Caller requested Triage Nurse follow-up after non-clinical medication/diagnosis boundary refusal."
+                current_state = transition_state(journey_id, current_state.value, JourneyState.ESCALATED_TO_HUMAN, reason)
+                summary = _create_handoff_summary(journey, slots, reason, user_text)
+                esc = execute_tool(
+                    journey_id,
+                    "escalate_to_staff",
+                    {
+                        "journey_id": journey_id,
+                        "urgency": "STANDARD",
+                        "reason": reason,
+                        "matched_triggers": ["clinical_advice_followup_nurse"],
+                        "summary": summary,
+                        "extracted_data": slots,
+                        "patient_id": journey.get("patient_id"),
+                    },
+                    lambda **kw: __import__("backend.tools", fromlist=["escalate_to_staff"]).escalate_to_staff(**kw),
+                )
+                tool_events.append({"tool": "escalate_to_staff", "result": esc})
+                escalation_payload = esc
+                reply = (
+                    f"Zaroor, main aapko abhi hamari Triage Nurse se connect kar rahi hoon (Ticket {esc['escalation_id']}). Maine aapki details pass kar di hain."
+                    if hindi
+                    else
+                    f"Certainly — I'm connecting you to our Triage Nurse right now (Handoff {esc['escalation_id']}). I've passed along your context so you won't have to repeat yourself."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, escalation_payload,
+                )
+            if wants_doctor_only:
+                slots.pop("awaiting_field", None)
+                slots.pop("slot_time", None)
+                slots.setdefault("department", "General Medicine")
+                awaiting_field = None
+
         extracted = extract_entities(user_text, awaiting_field=awaiting_field)
         for k, v in extracted.items():
             slots[k] = v
@@ -1087,10 +1129,15 @@ class PatientJourneyOrchestrator:
         # 6. Branch: In-Hospital Check-In & Queue Coordination
         if intent == "check_in_queue":
             current_state = transition_state(journey_id, current_state.value, JourneyState.IN_HOSPITAL_COORDINATION, "Queue & check-in coordination")
+            lower_q = user_text.lower()
+            wants_checkin = any(
+                k in lower_q
+                for k in ("check in", "check-in", "checkin", "arrived", "reached", "pahunch", "aaya", "aayi", "here for")
+            )
             q_res = execute_tool(
                 journey_id,
                 "check_in_and_queue_status",
-                {"department": slots.get("department"), "patient_id": patient_id if verified else None},
+                {"department": slots.get("department"), "patient_id": patient_id if (verified and wants_checkin) else None},
                 check_in_and_queue_status,
             )
             tool_events.append({"tool": "check_in_and_queue_status", "result": q_res})
@@ -1108,12 +1155,20 @@ class PatientJourneyOrchestrator:
             else:
                 queues = q_res.get("queues", [])[:3]
                 summary = ", ".join(f"{q['department']}: {q['current_token']} (~{q['avg_wait_min']} min wait)" for q in queues)
-                reply = (
-                    f"Live OPD queue status: {summary}. Check-in karne ke liye apna phone number ya patient ID batayein."
-                    if hindi
-                    else
-                    f"Here is the live OPD queue status: {summary}. Share your registered phone number and date of birth if you'd like me to check you in."
-                )
+                if verified:
+                    reply = (
+                        f"Live OPD queue status: {summary}. Agar aap pahunch gaye hain toh batayein, main aapko check-in kar doongi."
+                        if hindi
+                        else
+                        f"Here is the live OPD queue status: {summary}. Let me know when you arrive if you'd like me to check you in."
+                    )
+                else:
+                    reply = (
+                        f"Live OPD queue status: {summary}. Check-in karne ke liye apna phone number ya patient ID batayein."
+                        if hindi
+                        else
+                        f"Here is the live OPD queue status: {summary}. Share your registered phone number and date of birth if you'd like me to check you in."
+                    )
             return self._finalize_turn(
                 journey_id, active_channel, lang, reply, current_state, safety,
                 safety_ms, t_start, slots, intake, tool_events, citations, None,
