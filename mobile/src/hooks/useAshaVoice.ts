@@ -52,19 +52,17 @@ export function useAshaVoice() {
   const interruptedNextTurnRef = useRef(false);
   const currentTtsFileRef = useRef<File | null>(null);
 
-  // Hands-free VAD, barge-in & auto-relisten refs
+  // Hands-free VAD & auto-relisten refs
   const isCallActiveRef = useRef(false);
   const orbStatusRef = useRef<OrbStatus>('idle');
   const speechFramesRef = useRef(0);
-  const bargeInFramesRef = useRef(0);
   const speechDetectedRef = useRef(false);
   const noiseFloorDbRef = useRef(-48);
+  const peakSpeechDbRef = useRef(-48);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const relistenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendingGuardRef = useRef(false);
   const calibratingUntilRef = useRef(0);
-  const bargeInGuardUntilRef = useRef(0);
-  const bargeInTriggeredRef = useRef(false);
   const isRecordingRef = useRef(false);
   const journeyIdRef = useRef<string | null>(null);
 
@@ -127,10 +125,10 @@ export function useAshaVoice() {
     setErrorBanner(null);
     clearTimers();
     speechFramesRef.current = 0;
-    bargeInFramesRef.current = 0;
     speechDetectedRef.current = false;
     noiseFloorDbRef.current = -48;
-    calibratingUntilRef.current = Date.now() + 350;
+    peakSpeechDbRef.current = -48;
+    calibratingUntilRef.current = Date.now() + 400;
 
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
@@ -165,14 +163,6 @@ export function useAshaVoice() {
 
   const scheduleAutoRelisten = useCallback(async () => {
     if (relistenTimerRef.current) clearTimeout(relistenTimerRef.current);
-    // Stop barge-in monitor clip if one was running during speech
-    if (isRecordingRef.current) {
-      try {
-        await recorder.stop();
-      } catch {
-        // ignore
-      }
-    }
     if (!isCallActiveRef.current) {
       setOrbStatus('idle');
       return;
@@ -182,8 +172,8 @@ export function useAshaVoice() {
       if (isCallActiveRef.current && orbStatusRef.current === 'idle') {
         void startRecordingTurn();
       }
-    }, 320);
-  }, [recorder, startRecordingTurn]);
+    }, 450);
+  }, [startRecordingTurn]);
 
   // Detect ElevenLabs MP3 playback completion cleanly -> auto-relisten if call active
   useEffect(() => {
@@ -192,26 +182,6 @@ export function useAshaVoice() {
     }
   }, [playerStatus.didJustFinish, playerStatus.playing, orbStatus, scheduleAutoRelisten]);
 
-  const startBargeInMonitor = useCallback(async () => {
-    if (!isCallActiveRef.current) return;
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) return;
-
-    bargeInFramesRef.current = 0;
-    bargeInTriggeredRef.current = false;
-    bargeInGuardUntilRef.current = Date.now() + 550;
-
-    try {
-      if (isRecordingRef.current) {
-        await recorder.stop();
-      }
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-    } catch {
-      // non-fatal if device blocks simultaneous monitor
-    }
-  }, [recorder]);
-
   const speakReply = useCallback(
     async (rawText: string, language?: string) => {
       if (!voiceRepliesEnabled || !rawText.trim()) {
@@ -219,15 +189,23 @@ export function useAshaVoice() {
         return;
       }
 
+      // Stop mic recording completely while Asha speaks so loudspeaker output never echoes into mic
+      if (isRecordingRef.current) {
+        try {
+          await recorder.stop();
+        } catch {
+          // ignore
+        }
+      }
+
       const spoken = cleanSpokenText(rawText);
       setOrbStatus('speaking');
       orbStatusRef.current = 'speaking';
 
-      // Keep PlayAndRecord routed to loudspeaker (shouldRouteThroughEarpiece: false)
-      // so voice barge-in monitoring works simultaneously on iOS & Android
+      // Pure loudspeaker playback mode (allowsRecording: false)
       try {
         await setAudioModeAsync({
-          allowsRecording: isCallActiveRef.current,
+          allowsRecording: false,
           playsInSilentMode: true,
           shouldRouteThroughEarpiece: false,
         });
@@ -249,7 +227,6 @@ export function useAshaVoice() {
 
         player.replace(cacheFile.uri);
         player.play();
-        void startBargeInMonitor();
       } catch {
         // Fallback to native device TTS if ElevenLabs isn't configured or offline
         Speech.speak(spoken, {
@@ -263,10 +240,9 @@ export function useAshaVoice() {
             void scheduleAutoRelisten();
           },
         });
-        void startBargeInMonitor();
       }
     },
-    [player, scheduleAutoRelisten, startBargeInMonitor, voiceRepliesEnabled]
+    [player, recorder, scheduleAutoRelisten, voiceRepliesEnabled]
   );
 
   const connectVoiceSocket = useCallback((jid: string) => {
@@ -526,8 +502,6 @@ export function useAshaVoice() {
   }, [clearTimers, preferredLanguage, recorder, recorderState.url, scheduleAutoRelisten, sendTextTurn]);
 
   const triggerBargeIn = useCallback(async () => {
-    if (bargeInTriggeredRef.current) return;
-    bargeInTriggeredRef.current = true;
     interruptedNextTurnRef.current = true;
     await stopPlayback();
     if (journeyIdRef.current) {
@@ -539,61 +513,59 @@ export function useAshaVoice() {
     await startRecordingTurn();
   }, [startRecordingTurn, stopPlayback]);
 
-  // Adaptive VAD Silence Detection + Automatic Voice Barge-In while Asha speaks
+  // Adaptive Peak-Hysteresis VAD Stop-Detection (only active while listening, never while Asha speaks)
   useEffect(() => {
-    if (typeof recorderState.metering !== 'number') return;
-    const db = recorderState.metering;
-
-    // 1. Automatic Voice Barge-In detection while Asha is speaking
-    if (orbStatus === 'speaking') {
-      if (Date.now() < bargeInGuardUntilRef.current) return;
-      const bargeInThreshold = Math.max(-14, noiseFloorDbRef.current + 17);
-      if (db >= bargeInThreshold) {
-        bargeInFramesRef.current += 1;
-        if (bargeInFramesRef.current >= 3) {
-          bargeInFramesRef.current = 0;
-          void triggerBargeIn();
-        }
-      } else {
-        bargeInFramesRef.current = 0;
-      }
+    if (orbStatus !== 'listening' || typeof recorderState.metering !== 'number') {
       return;
     }
 
-    // 2. Adaptive VAD Stop-Detection while listening
-    if (orbStatus !== 'listening') return;
-
+    const db = recorderState.metering;
     if (Date.now() < calibratingUntilRef.current) {
-      if (db > -120 && db < -15) {
+      if (db > -120 && db < -12) {
         noiseFloorDbRef.current = noiseFloorDbRef.current * 0.8 + db * 0.2;
       }
       return;
     }
 
-    const threshold = Math.min(-18, Math.max(-40, noiseFloorDbRef.current + 9));
+    const startThreshold = Math.min(-18, Math.max(-42, noiseFloorDbRef.current + 8));
 
-    if (db < threshold && db > -120) {
-      noiseFloorDbRef.current = noiseFloorDbRef.current * 0.94 + db * 0.06;
+    if (!speechDetectedRef.current) {
+      if (db < startThreshold && db > -120) {
+        noiseFloorDbRef.current = noiseFloorDbRef.current * 0.94 + db * 0.06;
+      }
+      if (db >= startThreshold) {
+        speechFramesRef.current += 1;
+        peakSpeechDbRef.current = Math.max(peakSpeechDbRef.current, db);
+        if (speechFramesRef.current >= 3) {
+          speechDetectedRef.current = true;
+        }
+      }
+      return;
     }
 
-    if (db >= threshold) {
-      speechFramesRef.current += 1;
-      if (speechFramesRef.current >= 3) {
-        speechDetectedRef.current = true;
-      }
+    // Once user has started speaking, track peak voice level and use hysteresis to detect pause cleanly
+    if (db > peakSpeechDbRef.current) {
+      peakSpeechDbRef.current = db;
+    }
+    const continueThreshold = Math.max(
+      startThreshold,
+      Math.min(-14, peakSpeechDbRef.current - 14)
+    );
+
+    if (db >= continueThreshold) {
       if (silenceTimerRef.current) {
         clearTimeout(silenceTimerRef.current);
         silenceTimerRef.current = null;
       }
-    } else if (speechDetectedRef.current && !silenceTimerRef.current) {
+    } else if (!silenceTimerRef.current) {
       silenceTimerRef.current = setTimeout(() => {
         silenceTimerRef.current = null;
         if (orbStatusRef.current === 'listening') {
           void stopRecordingAndSend();
         }
-      }, 900);
+      }, 950);
     }
-  }, [orbStatus, recorderState.metering, stopRecordingAndSend, triggerBargeIn]);
+  }, [orbStatus, recorderState.metering, stopRecordingAndSend]);
 
   const handleOrbPress = useCallback(async () => {
     if (orbStatus === 'thinking') return;
