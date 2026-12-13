@@ -12,7 +12,6 @@ import {
   Languages,
   Lock,
   Mail,
-  MessageSquare,
   Mic,
   Phone,
   PhoneCall,
@@ -306,10 +305,10 @@ export const LandingPage: React.FC = () => {
         </div>
 
         {/* HOME: Hero + Dual-Portal Auth Section */}
-        <section id="home" className="relative z-10 max-w-[1320px] w-full mx-auto px-4 sm:px-8 pt-10 pb-14 lg:pt-14 lg:pb-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+        <section id="home" className="relative z-10 max-w-[1320px] w-full mx-auto px-4 sm:px-8 min-h-[calc(100vh-88px)] flex items-center py-10 lg:py-14">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center w-full">
             {/* Left Column: Editorial Hero */}
-            <div className="lg:col-span-7 space-y-7 pt-2">
+            <div className="lg:col-span-7 space-y-6">
               <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-cove-noir text-cove-sand text-[11px] font-mono tracking-ethos uppercase shadow-sm">
                 <Sparkles className="w-3.5 h-3.5 text-cove-sand" />
                 Trust · Care · Guidance · Together
@@ -318,27 +317,13 @@ export const LandingPage: React.FC = () => {
               <div className="space-y-4">
                 <h1 className="font-sans text-4xl sm:text-5xl lg:text-[52px] font-bold text-cove-noir leading-[1.08] tracking-tight">
                   Voice-First Hospital Care,{' '}
-                  <span className="text-cove-plum font-bold">That Knows You.</span>
+                  <span className="font-accent italic font-semibold text-cove-plum tracking-normal">
+                    That Knows You.
+                  </span>
                 </h1>
-                <p className="text-base sm:text-lg text-cove-noir/75 leading-relaxed max-w-xl">
-                  Speak naturally with <strong>Asha</strong> to book appointments, check lab reports, or get fasting prep instructions — with your profile already recognized so you never repeat your name or phone number. Supervisors get a dedicated real-time triage command center.
+                <p className="text-base sm:text-lg text-cove-noir/75 leading-relaxed max-w-lg">
+                  Speak naturally with <strong>Asha</strong> to book visits, check reports, and get prep guidance — with live nurse triage when needed.
                 </p>
-              </div>
-
-              {/* Capability Pills */}
-              <div className="flex flex-wrap gap-2.5">
-                <DsTag variant="primary" icon={<Mic className="w-3 h-3" />}>
-                  Voice-First Interface
-                </DsTag>
-                <DsTag variant="success" icon={<UserCheck className="w-3 h-3" />}>
-                  Zero-Repeat Login Profile
-                </DsTag>
-                <DsTag variant="sand" icon={<MessageSquare className="w-3 h-3" />}>
-                  WhatsApp &amp; SMS Companion
-                </DsTag>
-                <DsTag variant="danger" icon={<ShieldAlert className="w-3 h-3" />}>
-                  Sub-1s Clinical Safety Gate
-                </DsTag>
               </div>
 
               {/* Role Separation Highlights */}

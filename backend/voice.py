@@ -6,10 +6,26 @@ import re
 from typing import Any, AsyncIterator
 
 import httpx
+from dotenv import dotenv_values
 
-from backend.config import settings, update_env_vars
+from backend.config import BASE_DIR, settings, update_env_vars
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io/v1"
+_ENV_PATH = BASE_DIR / ".env"
+_LAST_ENV_MTIME: float = _ENV_PATH.stat().st_mtime if _ENV_PATH.exists() else 0.0
+
+
+def _sync_env_if_modified() -> None:
+    """Hot-reload ELEVENLABS_API_KEY if .env is edited on disk while uvicorn is running."""
+    global _LAST_ENV_MTIME
+    if not _ENV_PATH.exists():
+        return
+    mtime = _ENV_PATH.stat().st_mtime
+    if mtime > _LAST_ENV_MTIME:
+        _LAST_ENV_MTIME = mtime
+        vals = dotenv_values(_ENV_PATH)
+        if "ELEVENLABS_API_KEY" in vals:
+            settings.elevenlabs_api_key = (vals.get("ELEVENLABS_API_KEY") or "").strip() or None
 
 PRESET_VOICES: list[dict[str, str]] = [
     {
@@ -59,6 +75,7 @@ class VoiceUpstreamError(RuntimeError):
 
 
 def _require_api_key() -> str:
+    _sync_env_if_modified()
     key = (settings.elevenlabs_api_key or "").strip()
     if not key:
         raise VoiceNotConfiguredError("ELEVENLABS_API_KEY is not configured.")
@@ -99,16 +116,19 @@ async def synthesize_elevenlabs_tts(
         },
     }
 
-    async with httpx.AsyncClient(timeout=25.0) as client:
-        resp = await client.post(
-            url,
-            params={"output_format": "mp3_44100_128"},
-            headers=headers,
-            json=payload,
-        )
-        if resp.status_code >= 400:
-            raise VoiceUpstreamError(resp.status_code, resp.text[:400])
-        return resp.content
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            resp = await client.post(
+                url,
+                params={"output_format": "mp3_44100_128"},
+                headers=headers,
+                json=payload,
+            )
+    except httpx.HTTPError as exc:
+        raise VoiceUpstreamError(503, f"Unable to reach ElevenLabs API: {exc}") from exc
+    if resp.status_code >= 400:
+        raise VoiceUpstreamError(resp.status_code, resp.text[:400])
+    return resp.content
 
 
 async def stream_elevenlabs_tts(
@@ -141,24 +161,27 @@ async def transcribe_elevenlabs_stt(
     if language == "hi":
         form_data["language_code"] = "hin"
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(
-            url,
-            headers=headers,
-            data=form_data,
-            files={"file": (filename, audio_bytes, content_type)},
-        )
-        if resp.status_code >= 400:
-            raise VoiceUpstreamError(resp.status_code, resp.text[:400])
-        body = resp.json()
-        raw_text = (body.get("text") or "").strip()
-        # Strip any residual parenthesized/bracketed non-speech event tags
-        clean_text = re.sub(r"(\([^)]*\)|\[[^\]]*\])", "", raw_text).strip()
-        return {
-            "text": clean_text,
-            "language_code": body.get("language_code"),
-            "provider": "elevenlabs_scribe",
-        }
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                url,
+                headers=headers,
+                data=form_data,
+                files={"file": (filename, audio_bytes, content_type)},
+            )
+    except httpx.HTTPError as exc:
+        raise VoiceUpstreamError(503, f"Unable to reach ElevenLabs API: {exc}") from exc
+    if resp.status_code >= 400:
+        raise VoiceUpstreamError(resp.status_code, resp.text[:400])
+    body = resp.json()
+    raw_text = (body.get("text") or "").strip()
+    # Strip any residual parenthesized/bracketed non-speech event tags
+    clean_text = re.sub(r"(\([^)]*\)|\[[^\]]*\])", "", raw_text).strip()
+    return {
+        "text": clean_text,
+        "language_code": body.get("language_code"),
+        "provider": "elevenlabs_scribe",
+    }
 
 
 async def fetch_elevenlabs_voices() -> list[dict[str, Any]]:

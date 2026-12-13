@@ -356,7 +356,7 @@ export default function PatientPortalView({
                       ? 'bg-cove-sand text-cove-noir ring-4 ring-cove-sand/30'
                       : 'bg-white text-cove-plum hover:scale-105'
                   }`}
-                  title={isLiveMicActive ? 'Stop Microphone' : 'Tap to Speak with Asha'}
+                  title={isLiveMicActive ? 'Turn Microphone Off' : 'Tap to Speak with Asha'}
                 >
                   {isLiveMicActive ? (
                     <>
@@ -365,7 +365,7 @@ export default function PatientPortalView({
                     </>
                   ) : (
                     <>
-                      <MicOff size={24} />
+                      <Mic size={24} />
                       <span className="text-[9px] uppercase tracking-wider">Tap to Speak</span>
                     </>
                   )}
@@ -391,6 +391,17 @@ export default function PatientPortalView({
 
               {/* Voice Control Action Row */}
               <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
+                {isLiveMicActive && (
+                  <button
+                    type="button"
+                    onClick={onToggleLiveMic}
+                    className="px-3.5 py-1.5 rounded-full bg-cove-alert text-white text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+                    title="Turn microphone off"
+                  >
+                    <MicOff size={13} />
+                    Mic Off
+                  </button>
+                )}
                 {isLiveMicActive && sttMode === 'elevenlabs_recorder' && (
                   <button
                     type="button"

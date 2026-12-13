@@ -327,13 +327,13 @@ export default function ConversationPanel({
               onClick={onToggleLiveMic}
               className={`px-3.5 py-1.5 rounded-full text-[13px] font-medium flex items-center gap-1.5 transition-all flex-shrink-0 ${
                 isLiveMicActive
-                  ? 'bg-cove-alert text-white shadow-sm animate-pulse'
+                  ? 'bg-cove-alert text-white shadow-sm hover:opacity-90'
                   : 'bg-cove-plum text-cove-ivory hover:bg-cove-noir'
               }`}
-              title={isLiveMicActive ? 'Stop Microphone' : 'Start Speaking'}
+              title={isLiveMicActive ? 'Turn microphone off' : 'Start Speaking'}
             >
-              {isLiveMicActive ? <Mic size={14} /> : <MicOff size={14} />}
-              <span>{isLiveMicActive ? 'Listening' : 'Speak'}</span>
+              {isLiveMicActive ? <MicOff size={14} /> : <Mic size={14} />}
+              <span>{isLiveMicActive ? 'Mic Off' : 'Speak'}</span>
             </button>
           )}
 

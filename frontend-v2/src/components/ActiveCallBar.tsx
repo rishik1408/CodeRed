@@ -150,15 +150,17 @@ export default function ActiveCallBar({
         {/* Right: Essential Controls Only */}
         <div className="flex items-center gap-2.5">
           <button
+            type="button"
             onClick={onToggleMic}
+            title={isLiveMicActive ? 'Turn microphone off' : 'Turn microphone on'}
             className={`px-4 py-2 rounded-full text-[13px] font-medium inline-flex items-center gap-2 transition-all border ${
               isLiveMicActive
-                ? 'bg-cove-alert text-white border-cove-alert shadow-sm'
+                ? 'bg-cove-alert text-white border-cove-alert shadow-sm hover:opacity-90'
                 : 'bg-cove-noir text-cove-ivory border-cove-noir hover:bg-cove-plum'
             }`}
           >
-            {isLiveMicActive ? <Mic size={15} className="animate-pulse" /> : <MicOff size={15} />}
-            <span>{isLiveMicActive ? 'Mic Live' : 'Speak'}</span>
+            {isLiveMicActive ? <MicOff size={15} /> : <Mic size={15} />}
+            <span>{isLiveMicActive ? 'Mic Off' : 'Speak'}</span>
           </button>
 
           {isSpeaking && !isEscalated && (

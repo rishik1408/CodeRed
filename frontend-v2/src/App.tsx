@@ -263,6 +263,18 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             isSpeakingRef.current = false
             return
           }
+          const msg = err instanceof Error ? err.message : ''
+          if (
+            msg.includes('quota_exceeded') ||
+            msg.includes('401') ||
+            msg.includes('402') ||
+            msg.includes('502') ||
+            msg.includes('503') ||
+            msg.includes('Unable to reach ElevenLabs')
+          ) {
+            setElevenLabsConfigured(false)
+            elevenLabsConfiguredRef.current = false
+          }
           playBrowserSpeech(next.text, next.lang, finishItem)
         })
     } else {
@@ -609,7 +621,30 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           handleSendTextTurn(res.text, 'voice')
         }
       } catch (err) {
-        setSttCustomError(err instanceof Error ? err.message : 'Voice transcription failed.')
+        const msg = err instanceof Error ? err.message : 'Voice transcription failed.'
+        if (msg.includes('quota_exceeded') || msg.includes('credits remaining') || msg.includes('(401)')) {
+          setElevenLabsConfigured(false)
+          elevenLabsConfiguredRef.current = false
+          setSttCustomError(
+            'ElevenLabs credits are exhausted on this account — switched automatically to free Browser Voice mode. Tap Speak again or type below.'
+          )
+          stopListening()
+          setIsLiveMicActive(false)
+        } else if (
+          msg.includes('(502)') ||
+          msg.includes('(503)') ||
+          msg.includes('Unable to reach ElevenLabs')
+        ) {
+          setElevenLabsConfigured(false)
+          elevenLabsConfiguredRef.current = false
+          setSttCustomError(
+            'ElevenLabs voice service is unreachable right now — switched automatically to free Browser Voice mode. Tap Speak again or type below.'
+          )
+          stopListening()
+          setIsLiveMicActive(false)
+        } else {
+          setSttCustomError(msg)
+        }
       } finally {
         setIsTranscribing(false)
       }
@@ -626,6 +661,10 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     if (isLiveMicActive) {
       stopListening()
       setIsLiveMicActive(false)
+      setJourneyData((prev) => ({
+        ...prev,
+        turnStatus: prev.turnStatus === 'listening' ? 'idle' : prev.turnStatus,
+      }))
     } else {
       // Immediately halt any ongoing AI speech when user taps Voice Listening
       const wasSpeaking = isSpeakingRef.current || journeyData.turnStatus === 'speaking'

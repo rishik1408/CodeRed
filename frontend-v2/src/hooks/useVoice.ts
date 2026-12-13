@@ -274,6 +274,7 @@ export function useVoice({
     recognitionRef.current = null
 
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      discardClipRef.current = true
       try {
         mediaRecorderRef.current.stop()
       } catch {}

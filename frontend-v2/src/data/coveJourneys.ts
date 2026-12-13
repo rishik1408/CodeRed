@@ -130,7 +130,7 @@ export interface CoveJourneyData {
   callerName: string
   language: 'English (en-IN)' | 'Hindi / Hinglish' | 'Auto-Detected'
   activeChannel: 'Voice (Inbound)' | 'Voice + WhatsApp' | 'Emergency Bridge'
-  turnStatus: 'listening' | 'speaking' | 'thinking' | 'barge_in' | 'escalated'
+  turnStatus: 'idle' | 'listening' | 'speaking' | 'thinking' | 'barge_in' | 'escalated'
   measuredLatencyMs: number
   patient: PatientRecord
   appointment: AppointmentRecord
