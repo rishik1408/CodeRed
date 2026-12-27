@@ -82,12 +82,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return
       }
 
-      try {
-        const demos = await api<{ accounts: AuthUser[] }>('/api/auth/demo-accounts')
-        if (active && demos.accounts?.length) setDemoAccounts(demos.accounts)
-      } catch {
-        // Fallback demo list if offline
-      }
+      // Refresh demo accounts in background so landing page never blocks on cold Render spin-up
+      api<{ accounts: AuthUser[] }>('/api/auth/demo-accounts')
+        .then((demos) => {
+          if (active && demos.accounts?.length) setDemoAccounts(demos.accounts)
+        })
+        .catch(() => {})
 
       const token = localStorage.getItem(AUTH_TOKEN_KEY)
       if (!token) {

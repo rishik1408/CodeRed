@@ -191,6 +191,8 @@ export default function SupervisorAnalyticsView({
   )
   const [staffNotes, setStaffNotes] = useState('')
 
+  const evalLoadedRef = React.useRef(false)
+
   const loadAllData = useCallback(async () => {
     if (isStaticPagesHost()) {
       setJourneys(STATIC_SUPERVISOR_SNAPSHOT.journeys)
@@ -206,7 +208,9 @@ export default function SupervisorAnalyticsView({
         api<AnalyticsPayload>('/api/analytics').catch(() => null),
         api<HospitalData>('/api/hospital/overview').catch(() => null),
         api<{ audit_logs: AuditEntry[] }>('/api/audit-logs?limit=40').catch(() => ({ audit_logs: [] })),
-        api<EvalLatestPayload>('/api/evals/latest').catch(() => null),
+        evalLoadedRef.current
+          ? Promise.resolve(null)
+          : api<EvalLatestPayload>('/api/evals/latest').catch(() => null),
       ])
 
       if (jData?.journeys?.length) setJourneys(jData.journeys)
@@ -217,7 +221,10 @@ export default function SupervisorAnalyticsView({
         if (hData.failing_tools) setFailingTools(hData.failing_tools)
       }
       if (logData?.audit_logs?.length) setAuditLogs(logData.audit_logs)
-      if (evData) setEvalLatest(evData)
+      if (evData) {
+        evalLoadedRef.current = true
+        setEvalLatest(evData)
+      }
       setRefreshNonce((n) => n + 1)
     } catch {}
   }, [])

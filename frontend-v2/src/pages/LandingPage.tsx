@@ -246,19 +246,19 @@ export const LandingPage: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-cove-ivory text-cove-noir">
       {/* Interactive ShapeGrid Authentication & Hero Backdrop */}
       <div className="relative overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none z-0">
+        <div className="absolute top-0 left-0 right-0 h-[820px] pointer-events-none z-0">
           <ShapeGrid
             shape="hexagon"
             direction="diagonal"
             lineColor="rgba(138, 108, 134, 0.22)"
             hoverColor="#4C324B"
             hoverFillColor="#E6C8B2"
-            fillOpacity={0.25}
-            cellSize={44}
+            fillOpacity={0.22}
+            cellSize={46}
             lineWidth={1}
-            speed={0.45}
-            glow={0.35}
-            twinkle={0.12}
+            speed={0.22}
+            glow={0}
+            twinkle={0}
             fade={0.95}
             clickCascade={true}
           />
@@ -266,7 +266,7 @@ export const LandingPage: React.FC = () => {
 
         {/* Floating Rounded Navigation Bar */}
         <div className="sticky top-4 z-40 px-4 sm:px-8 pt-4">
-          <nav className="max-w-[1320px] mx-auto bg-white/95 backdrop-blur-md border border-cove-mauve/20 rounded-full px-6 py-3 shadow-[0px_8px_36px_-8px_rgba(76,50,75,0.14)] flex items-center justify-between gap-4">
+          <nav className="max-w-[1320px] mx-auto bg-white/95 border border-cove-mauve/20 rounded-full px-6 py-3 shadow-[0px_8px_36px_-8px_rgba(76,50,75,0.14)] flex items-center justify-between gap-4">
             <a href="#home" className="focus:outline-none">
               <CoveLogo theme="light" size="sm" showTagline={false} />
             </a>

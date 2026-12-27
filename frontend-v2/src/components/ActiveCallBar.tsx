@@ -46,7 +46,7 @@ export default function ActiveCallBar({
 
   return (
     <div className="px-5 sm:px-8 pt-3 flex-shrink-0">
-      <div className="max-w-[1680px] mx-auto bg-white/90 backdrop-blur-md border border-cove-mauve/20 rounded-2xl shadow-[0px_4px_20px_-4px_rgba(27,11,30,0.06)] px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="max-w-[1680px] mx-auto bg-white/95 border border-cove-mauve/20 rounded-2xl shadow-[0px_4px_20px_-4px_rgba(27,11,30,0.06)] px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
         {/* Left: Caller Identity */}
         <div className="flex items-center gap-3.5 min-w-0">
           <div

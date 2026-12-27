@@ -143,7 +143,11 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         if (cfg.presets?.length) setVoiceOptions(cfg.presets)
       })
       .catch(() => {})
+  }, [])
 
+  // Load full custom ElevenLabs voices list only when modal is opened
+  useEffect(() => {
+    if (!isVoiceModalOpen) return
     api<{ elevenlabs_configured: boolean; active_voice_id: string; voices: VoiceOption[] }>('/api/voice/voices')
       .then((data) => {
         if (data.voices?.length) setVoiceOptions(data.voices)
@@ -151,7 +155,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         setElevenLabsConfigured(data.elevenlabs_configured)
       })
       .catch(() => {})
-  }, [])
+  }, [isVoiceModalOpen])
 
   // Load demo scenarios & voice config from backend (or keep static GitHub Pages fallbacks)
   useEffect(() => {
@@ -163,14 +167,14 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     loadVoiceSetup()
   }, [loadVoiceSetup])
 
-  // Global Supervisor WebSocket for notifications
+  // Global Supervisor WebSocket for Front Desk Reception Console notifications
   const onSupervisorWs = useCallback((data: unknown) => {
     const msg = data as { type?: string; payload?: Record<string, unknown> }
     if (msg.type === 'escalation_alert') {
       setIsSafetyDrawerOpen(true)
     }
   }, [])
-  useWebSocket('/ws/supervisor', onSupervisorWs)
+  useWebSocket('/ws/supervisor', onSupervisorWs, !isPatient && currentTab === 'operations')
 
   const stopAllSpeech = useCallback(() => {
     ttsAbortRef.current?.abort()
@@ -986,12 +990,12 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           lineColor="rgba(138, 108, 134, 0.22)"
           hoverColor="#4C324B"
           hoverFillColor="#E6C8B2"
-          fillOpacity={0.25}
-          cellSize={44}
+          fillOpacity={0.22}
+          cellSize={46}
           lineWidth={1}
-          speed={0.45}
-          glow={0.35}
-          twinkle={0.12}
+          speed={0.2}
+          glow={0}
+          twinkle={0}
           fade={0.95}
           clickCascade={true}
         />

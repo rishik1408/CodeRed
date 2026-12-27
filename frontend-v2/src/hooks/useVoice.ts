@@ -196,6 +196,8 @@ export function useVoice({
     const analyser = analyserRef.current
     if (!analyser) return
     const buf = new Uint8Array(analyser.fftSize)
+    let lastEnergyUpdate = 0
+    let lastEnergyValue = 0
 
     const tick = () => {
       if (!shouldListenRef.current || !analyserRef.current) return
@@ -203,7 +205,12 @@ export function useVoice({
       let sum = 0
       for (const v of buf) sum += (v - 128) ** 2
       const rms = Math.sqrt(sum / buf.length) / 128
-      setEnergy(rms)
+      const now = performance.now()
+      if (now - lastEnergyUpdate >= 80 && Math.abs(rms - lastEnergyValue) > 0.012) {
+        lastEnergyUpdate = now
+        lastEnergyValue = rms
+        setEnergy(rms)
+      }
 
       const inEchoWindow = isSpeakingRef.current || Date.now() < echoCooldownUntilRef.current
 

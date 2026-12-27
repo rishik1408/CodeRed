@@ -199,12 +199,12 @@ export default function PatientPortalView({
           lineColor="rgba(138, 108, 134, 0.22)"
           hoverColor="#4C324B"
           hoverFillColor="#E6C8B2"
-          fillOpacity={0.25}
-          cellSize={44}
+          fillOpacity={0.22}
+          cellSize={46}
           lineWidth={1}
-          speed={0.45}
-          glow={0.35}
-          twinkle={0.12}
+          speed={0.2}
+          glow={0}
+          twinkle={0}
           fade={0.95}
           clickCascade={true}
         />
@@ -212,7 +212,7 @@ export default function PatientPortalView({
 
       <div className="relative z-10 flex-1 flex flex-col min-h-0">
       {/* Patient Portal Header — Bigger & Clear */}
-      <header className="sticky top-0 z-40 w-full bg-cove-noir/95 backdrop-blur-md text-cove-ivory border-b border-cove-plum/45 shadow-cove-deep flex-shrink-0">
+      <header className="sticky top-0 z-40 w-full bg-cove-noir text-cove-ivory border-b border-cove-plum/45 shadow-cove-deep flex-shrink-0">
         <div className="max-w-[1600px] mx-auto px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <CoveLogo theme="dark" size="lg" showTagline={true} />
@@ -319,7 +319,7 @@ export default function PatientPortalView({
 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           {/* PRIMARY VOICE-FIRST CONSOLE (7 cols) */}
-          <section className="lg:col-span-7 cove-card p-4 sm:p-5 flex flex-col gap-3.5 lg:h-full lg:min-h-0 bg-white/95 backdrop-blur-sm">
+          <section className="lg:col-span-7 cove-card p-4 sm:p-5 flex flex-col gap-3.5 lg:h-full lg:min-h-0 bg-white">
             {/* Voice Hero Stage */}
             <div className="rounded-2xl bg-gradient-to-br from-cove-noir via-[#28152B] to-cove-plum text-cove-ivory p-5 flex flex-col items-center text-center relative overflow-hidden flex-shrink-0">
               <div className="w-full flex items-center justify-between text-[11px] font-mono text-cove-sand/85 mb-2">
@@ -513,7 +513,7 @@ export default function PatientPortalView({
 
           {/* SUPPLEMENTARY PATIENT PANEL (5 cols): My Visits/Reports + WhatsApp Companion */}
           <aside className="lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col">
-            <div className="cove-card p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-4 bg-white/95 backdrop-blur-sm">
+            <div className="cove-card p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-4 bg-white">
               {/* Clean Patient Category Switcher */}
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25 flex-shrink-0">
                 <button
