@@ -9,6 +9,7 @@ import SupervisorAnalyticsView from './components/SupervisorAnalyticsView'
 import PatientPortalView from './views/PatientPortalView'
 import WhatsAppCompanion, { type WhatsAppMessage } from './components/WhatsAppCompanion'
 import CoveLogo from './components/CoveLogo'
+import { CoveLoadingScreen } from './components/CoveLoadingScreen'
 import ShapeGrid from './components/ShapeGrid'
 import { LandingPage } from './pages/LandingPage'
 import { useAuth } from './context/AuthContext'
@@ -42,6 +43,23 @@ import { useWebSocket } from './hooks/useWebSocket'
 
 export default function App() {
   const { user, loading, logout } = useAuth()
+  const [postLoginTransition, setPostLoginTransition] = useState(false)
+  const hadUserRef = useRef<boolean | null>(null)
+
+  useEffect(() => {
+    if (loading) return
+    if (hadUserRef.current === false && user !== null) {
+      setPostLoginTransition(true)
+      const timer = window.setTimeout(() => {
+        setPostLoginTransition(false)
+      }, 1670)
+      hadUserRef.current = true
+      return () => window.clearTimeout(timer)
+    }
+    hadUserRef.current = user !== null
+    if (!user) setPostLoginTransition(false)
+    return undefined
+  }, [user, loading])
 
   if (loading) {
     return (
@@ -57,6 +75,17 @@ export default function App() {
 
   if (!user) {
     return <LandingPage />
+  }
+
+  if (postLoginTransition) {
+    const isPatient = user.role === 'patient'
+    return (
+      <CoveLoadingScreen
+        kicker={isPatient ? 'Patient Portal' : 'Staff Console'}
+        title={isPatient ? `Welcome, ${user.full_name}` : 'Entering Cove Workspace'}
+        subtitle={isPatient ? 'Loading your voice receptionist…' : 'Syncing live hospital operations…'}
+      />
+    )
   }
 
   return <CoveConsole user={user} onLogout={logout} />

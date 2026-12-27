@@ -25,9 +25,10 @@ export default {
         },
       },
       fontFamily: {
-        serif: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
-        sans: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        serif: ['"Playfair Display"', 'Georgia', 'serif'],
+        sans: ['"Inter"', '"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
         accent: ['"Playfair Display"', 'Georgia', 'serif'],
       },
       boxShadow: {
