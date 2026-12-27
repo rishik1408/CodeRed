@@ -1,786 +1,799 @@
-import React, { useRef, useState } from 'react'
+import React, { useState } from 'react'
 import {
-  Activity,
-  ArrowRight,
-  Baby,
-  Bone,
-  Building2,
-  Calendar,
-  CheckCircle2,
-  Clock,
-  HeartPulse,
-  Languages,
-  Lock,
-  Mail,
-  Mic,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Menu,
   Phone,
-  PhoneCall,
-  ScanLine,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-  Stethoscope,
-  User,
-  UserCheck,
+  X,
 } from 'lucide-react'
+import AgentRelay, { type RelayAgent } from '../components/AgentRelay'
+import { AuthModal } from '../components/AuthModal'
 import CoveLogo from '../components/CoveLogo'
-import ShapeGrid from '../components/ShapeGrid'
-import { DsButton, DsCard, DsInput, DsTag } from '../components/ds'
-import { STATIC_DEMO_ACCOUNTS, useAuth } from '../context/AuthContext'
-import { AuthUser } from '../lib/api'
+import StrokeText from '../components/StrokeText'
 
-const HOW_IT_WORKS_STEPS = [
+const HOW_STEPS = [
   {
-    step: '01',
-    title: 'Speak or Message Naturally',
-    desc: 'Call or chat with Asha in English, Hindi, or Hinglish. Signed-in patients skip repeating their name or phone number.',
-    badge: 'Voice + WhatsApp',
+    num: '01',
+    title: 'Answer',
+    body: 'Cove picks up on the first ring, at any hour, on as many lines as you need.',
   },
   {
-    step: '02',
-    title: 'Safety & Privacy Gate',
-    desc: 'Every turn runs deterministic red-flag checks (<15 ms) and DPDP PII masking + DOB verification before touching records.',
-    badge: 'Deterministic',
+    num: '02',
+    title: 'Understand',
+    body: 'It works out what the patient needs and checks it against your hospital’s rules and schedules.',
   },
   {
-    step: '03',
-    title: 'Live Slot & RAG Orchestration',
-    desc: 'Our 10-state FSM locks OPD slots atomically in SQLite and answers prep or policy queries strictly from grounded hospital KB.',
-    badge: 'ACID + Grounded',
+    num: '03',
+    title: 'Resolve',
+    body: 'Routine requests like bookings, changes and directions are completed on the call.',
   },
   {
-    step: '04',
-    title: 'Prep Sync & Human Handoff',
-    desc: 'Booking cards and fasting reminders sync to WhatsApp & Telegram automatically, while urgent symptoms alert the Supervisor Desk.',
-    badge: 'Human-in-Loop',
+    num: '04',
+    title: 'Hand off',
+    body: 'Anything urgent or complex goes to the right person on your team, with a summary attached.',
   },
 ]
 
-const SPECIALITIES = [
+const HANDOFF_DESKS: RelayAgent[] = [
+  { id: 'triage', name: 'Triage nurse line', task: 'Urgent symptoms & red-flag escalations', color: '#D9383A' },
+  { id: 'billing', name: 'Billing & TPA desk', task: 'Pre-approvals, deposits & invoices', color: '#4C324B' },
+  { id: 'diagnostics', name: 'Diagnostics desk', task: 'Lab reports & radiology status', color: '#2E7D5B' },
+  { id: 'opd', name: 'OPD front desk', task: 'Speciality changes & walk-in tokens', color: '#8A6C86' },
+  { id: 'oncall', name: 'On-call team', task: 'After-hours ward & ICU queries', color: '#1B0B1E' },
+]
+
+const HANDOFF_SUMMARIES = [
   {
-    name: 'Cardiology',
-    doctor: 'Dr. Rajesh Sharma',
-    room: 'OPD-204 · ₹900',
-    hours: 'Mon–Sat',
-    desc: 'ECG, 2D Echo, TMT stress testing, Holter monitoring, and hypertension or lipid follow-ups.',
-    icon: HeartPulse,
-    accent: 'text-cove-alert bg-cove-alert/10',
+    id: 'triage',
+    title: 'Summary to Triage nurse line',
+    caller: 'Anita S.',
+    reason: 'Chest pain while booking',
+    note: 'Transferred live. Symptoms and history passed on.',
   },
   {
-    name: 'General Medicine',
-    doctor: 'Dr. Ananya Deshmukh',
-    room: 'OPD-102 · ₹600',
-    hours: 'Mon–Sat',
-    desc: 'Adult OPD consultations, fever evaluations, diabetes & thyroid management, and preventive health checkups.',
-    icon: Stethoscope,
-    accent: 'text-cove-plum bg-cove-plum/10',
+    id: 'billing',
+    title: 'Summary to Billing & TPA desk',
+    caller: 'Ravi K.',
+    reason: 'MRI pre-approval',
+    note: 'Callback requested before 5 PM. Policy number noted.',
   },
   {
-    name: 'Orthopedics',
-    doctor: 'Dr. Vikramaditya Rao',
-    room: 'OPD-301 · ₹800',
-    hours: 'Mon–Sat',
-    desc: 'Joint & knee pain consultations, sports injuries, fracture follow-ups, and physiotherapy coordination.',
-    icon: Bone,
-    accent: 'text-cove-noir bg-cove-sand/40',
-  },
-  {
-    name: 'Pediatrics',
-    doctor: 'Dr. Meera Iyer',
-    room: 'OPD-110 · ₹650',
-    hours: 'Mon–Sat',
-    desc: 'Child wellness visits, routine immunization & vaccination clinics, and pediatric OPD care.',
-    icon: Baby,
-    accent: 'text-cove-success bg-cove-success/10',
-  },
-  {
-    name: 'Gynecology & OBG',
-    doctor: 'Dr. Priya Nair',
-    room: 'OPD-212 · ₹750',
-    hours: 'Mon–Sat',
-    desc: 'Antenatal care (ANC), pregnancy checkups, gynecology consultations, and women’s preventive health.',
-    icon: UserCheck,
-    accent: 'text-cove-plum bg-cove-plum/10',
-  },
-  {
-    name: 'Gastroenterology',
-    doctor: 'Dr. Arjun Kulkarni',
-    room: 'OPD-218 · ₹850',
-    hours: 'Mon–Fri',
-    desc: 'Digestive health, acidity & reflux evaluation, liver care, and Upper GI endoscopy procedures.',
-    icon: Activity,
-    accent: 'text-cove-warning bg-cove-warning/10',
-  },
-  {
-    name: 'Radiology & Diagnostics',
-    doctor: 'Dr. Kavita Menon',
-    room: 'DIAG-B1 · ₹500',
-    hours: '7 AM–8 PM',
-    desc: 'Fasting blood labs from 7 AM plus X-Ray, Abdominal Ultrasound, CT, and MRI imaging.',
-    icon: ScanLine,
-    accent: 'text-cove-noir bg-cove-mauve/15',
-  },
-  {
-    name: '24×7 Emergency & Triage',
-    doctor: 'Triage & Trauma Desk',
-    room: 'Gate 1 ER · Helpline 108',
-    hours: '24×7 Open',
-    desc: 'Immediate sub-second red-flag escalation for cardiac, stroke, or respiratory distress with live nurse handoff.',
-    icon: ShieldAlert,
-    accent: 'text-cove-alert bg-cove-alert/15',
+    id: 'diagnostics',
+    title: 'Summary to Diagnostics desk',
+    caller: 'Meera J.',
+    reason: 'Report not received',
+    note: 'Test date and ordering doctor attached.',
   },
 ]
 
-const ROLE_LABEL: Record<string, { label: string; variant: 'primary' | 'danger' | 'sand' | 'success' }> = {
-  patient: { label: 'Patient', variant: 'success' },
-  staff: { label: 'Front Desk', variant: 'primary' },
-  nurse: { label: 'Triage Nurse', variant: 'danger' },
-  admin: { label: 'Hospital Admin', variant: 'sand' },
-}
+const LAB_NOTES = [
+  {
+    id: 'waveform',
+    title: 'What makes a phone call feel natural',
+    body: 'Latency, interruptions and turn-taking on a real hospital phone line.',
+  },
+  {
+    id: 'handoff-graph',
+    title: 'Teaching an agent when to hand off',
+    body: 'How Cove decides a call needs a person, and what it passes on.',
+  },
+  {
+    id: 'eval-suite',
+    title: 'Testing a voice agent before it ships',
+    body: 'Building evals from call scenarios that reflect how patients really ask.',
+  },
+]
 
 export const LandingPage: React.FC = () => {
-  const { login, registerPatientAccount, loginAsDemo, demoAccounts } = useAuth()
-  const allAccounts = demoAccounts.length > 0 ? demoAccounts : STATIC_DEMO_ACCOUNTS
-  const patientAccounts = allAccounts.filter((a) => a.role === 'patient')
-  const staffAccounts = allAccounts.filter((a) => a.role !== 'patient')
+  const [authModalOpen, setAuthModalOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'patient' | 'staff'>('staff')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [selectedDesk, setSelectedDesk] = useState('triage')
 
-  const [portalMode, setPortalMode] = useState<'patient' | 'staff'>('patient')
-  const [patientAuthTab, setPatientAuthTab] = useState<'signin' | 'signup'>('signin')
-
-  // Sign-in form state
-  const [email, setEmail] = useState('rohan@patient.cove.in')
-  const [password, setPassword] = useState('cove-demo-2026')
-
-  // Patient sign-up state
-  const [regName, setRegName] = useState('')
-  const [regPhone, setRegPhone] = useState('')
-  const [regDob, setRegDob] = useState('')
-  const [regEmail, setRegEmail] = useState('')
-  const [regPassword, setRegPassword] = useState('')
-
-  const [error, setError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-  const [demoLoadingEmail, setDemoLoadingEmail] = useState<string | null>(null)
-
-  const loginCardRef = useRef<HTMLDivElement>(null)
-  const isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-
-  const switchPortal = (mode: 'patient' | 'staff') => {
-    setPortalMode(mode)
-    setError(null)
-    if (mode === 'patient') {
-      setEmail('rohan@patient.cove.in')
-      setPassword('cove-demo-2026')
-    } else {
-      setEmail('reception@covehospital.in')
-      setPassword('cove-demo-2026')
-    }
+  const openAuth = (mode: 'patient' | 'staff') => {
+    setAuthMode(mode)
+    setAuthModalOpen(true)
+    setMobileMenuOpen(false)
   }
-
-  const handleSignIn = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError(null)
-    if (!isEmailValid) {
-      setError('Please enter a valid email address.')
-      return
-    }
-    if (!password) {
-      setError('Password is required.')
-      return
-    }
-    setSubmitting(true)
-    try {
-      await login(email, password)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError(null)
-    if (!regName.trim() || !regPhone.trim() || !regDob.trim() || !regEmail.trim() || !regPassword) {
-      setError('Please fill in all registration fields.')
-      return
-    }
-    setSubmitting(true)
-    try {
-      await registerPatientAccount({
-        full_name: regName.trim(),
-        phone: regPhone.trim(),
-        dob: regDob.trim(),
-        email: regEmail.trim(),
-        password: regPassword,
-      })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  const handleDemoClick = async (acct: AuthUser) => {
-    setError(null)
-    setEmail(acct.email)
-    setPassword('cove-demo-2026')
-    setDemoLoadingEmail(acct.email)
-    try {
-      await loginAsDemo(acct.email)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo sign-in failed')
-    } finally {
-      setDemoLoadingEmail(null)
-    }
-  }
-
-  const scrollToLogin = (mode: 'patient' | 'staff') => {
-    switchPortal(mode)
-    loginCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }
-
-  const visibleAccounts = portalMode === 'patient' ? patientAccounts : staffAccounts
 
   return (
-    <div className="min-h-screen flex flex-col bg-cove-ivory text-cove-noir">
-      {/* Interactive ShapeGrid Authentication & Hero Backdrop */}
-      <div className="relative overflow-hidden">
-        <div className="absolute top-0 left-0 right-0 h-[820px] pointer-events-none z-0">
-          <ShapeGrid
-            shape="hexagon"
-            direction="diagonal"
-            lineColor="rgba(138, 108, 134, 0.22)"
-            hoverColor="#4C324B"
-            hoverFillColor="#E6C8B2"
-            fillOpacity={0.22}
-            cellSize={46}
-            lineWidth={1}
-            speed={0.22}
-            glow={0}
-            twinkle={0}
-            fade={0.95}
-            clickCascade={true}
-          />
+    <div className="min-h-screen bg-cove-ivory text-cove-noir editorial-grain relative selection:bg-cove-sand/60 selection:text-cove-noir">
+      {/* 1. Announcement Bar & Sticky Navigation */}
+      <div className="border-b border-cove-mauve/25 bg-cove-ivory-dark/70">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-2 flex items-center justify-center text-center">
+          <button
+            type="button"
+            onClick={() => openAuth('staff')}
+            className="inline-flex items-center gap-2 font-mono text-[11px] text-cove-plum hover:text-cove-noir transition-colors"
+          >
+            <Phone className="w-3 h-3 text-cove-plum shrink-0" />
+            <span>
+              <strong className="font-semibold text-cove-noir">Introducing Cove</strong> — The AI receptionist that answers every call to your hospital, day and night.
+            </span>
+            <ArrowUpRight className="w-3 h-3 shrink-0" />
+          </button>
         </div>
+      </div>
 
-        {/* Floating Rounded Navigation Bar */}
-        <div className="sticky top-4 z-40 px-4 sm:px-8 pt-4">
-          <nav className="max-w-[1320px] mx-auto bg-white/95 border border-cove-mauve/20 rounded-full px-6 py-3 shadow-[0px_8px_36px_-8px_rgba(76,50,75,0.14)] flex items-center justify-between gap-4">
-            <a href="#home" className="focus:outline-none">
-              <CoveLogo theme="light" size="sm" showTagline={false} />
+      <header className="sticky top-0 z-40 bg-cove-ivory/92 backdrop-blur-md border-b border-cove-mauve/25">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+          {/* Left Nav */}
+          <nav className="hidden md:flex items-center gap-7 text-[13px] font-normal text-cove-noir/75">
+            <a href="#use-cases" className="inline-flex items-center gap-1 hover:text-cove-noir transition-colors">
+              Use cases <ChevronDown className="w-3.5 h-3.5 opacity-60" />
             </a>
+            <a href="#how-it-works" className="hover:text-cove-noir transition-colors">
+              How it works
+            </a>
+            <a href="#handoffs" className="hover:text-cove-noir transition-colors">
+              Handoffs
+            </a>
+          </nav>
 
-            <div className="hidden md:flex items-center gap-8 text-[14px] font-medium text-cove-noir/80">
-              <a href="#home" className="hover:text-cove-plum transition-colors">
-                Home
-              </a>
-              <a href="#features" className="hover:text-cove-plum transition-colors">
-                Features
-              </a>
-              <a href="#how-it-works" className="hover:text-cove-plum transition-colors">
-                How It Works
-              </a>
-              <a href="#about" className="hover:text-cove-plum transition-colors">
-                About &amp; Specialities
-              </a>
-            </div>
+          {/* Mobile Menu Button */}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className="md:hidden p-2 -ml-2 rounded-md text-cove-noir hover:bg-cove-ivory-dark"
+            aria-label="Toggle navigation menu"
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
 
-            <div className="flex items-center gap-2">
-              <DsTag variant="success" dot className="hidden sm:inline-flex">
-                Voice-First AI
-              </DsTag>
+          {/* Center Cove Logo */}
+          <a href="#top" className="focus:outline-none">
+            <CoveLogo theme="light" size="sm" showTagline={false} />
+          </a>
+
+          {/* Right Nav + Main CTA */}
+          <div className="flex items-center gap-6">
+            <div className="hidden md:flex items-center gap-7 text-[13px] font-normal text-cove-noir/75">
+              <a href="#lab-notes" className="hover:text-cove-noir transition-colors">
+                Lab notes
+              </a>
               <button
                 type="button"
-                onClick={() => scrollToLogin('staff')}
-                className="text-xs font-medium text-cove-plum hover:text-cove-noir px-3 py-1.5 rounded-full border border-cove-mauve/30 bg-cove-ivory/70 transition-colors"
+                onClick={() => openAuth('patient')}
+                className="hover:text-cove-noir transition-colors"
               >
-                Supervisor Login
+                Patient portal
               </button>
-              <DsButton shape="rounded" size="md" onClick={() => scrollToLogin('patient')} rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
-                Patient Voice
-              </DsButton>
             </div>
-          </nav>
+
+            <button
+              type="button"
+              onClick={() => openAuth('staff')}
+              className="bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum px-4 py-2 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
+            >
+              Sign in
+            </button>
+          </div>
         </div>
 
-        {/* HOME: Hero + Dual-Portal Auth Section */}
-        <section id="home" className="relative z-10 max-w-[1320px] w-full mx-auto px-4 sm:px-8 min-h-[calc(100vh-88px)] flex items-center py-10 lg:py-14">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center w-full">
-            {/* Left Column: Editorial Hero */}
-            <div className="lg:col-span-7 space-y-6">
-              <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-cove-noir text-cove-sand text-[11px] font-mono tracking-ethos uppercase shadow-sm">
-                <Sparkles className="w-3.5 h-3.5 text-cove-sand" />
-                Trust · Care · Guidance · Together
-              </div>
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
+          <div className="md:hidden border-t border-cove-mauve/25 bg-cove-ivory px-4 py-4 space-y-3 text-sm">
+            <a href="#use-cases" onClick={() => setMobileMenuOpen(false)} className="block py-1 text-cove-noir">
+              Use cases
+            </a>
+            <a href="#how-it-works" onClick={() => setMobileMenuOpen(false)} className="block py-1 text-cove-noir">
+              How it works
+            </a>
+            <a href="#handoffs" onClick={() => setMobileMenuOpen(false)} className="block py-1 text-cove-noir">
+              Handoffs
+            </a>
+            <a href="#lab-notes" onClick={() => setMobileMenuOpen(false)} className="block py-1 text-cove-noir">
+              Lab notes
+            </a>
+            <div className="pt-2 border-t border-cove-mauve/25 flex gap-2">
+              <button
+                type="button"
+                onClick={() => openAuth('patient')}
+                className="flex-1 py-2 rounded-[6px] border border-cove-mauve/40 bg-white text-cove-noir text-xs font-medium"
+              >
+                Patient portal
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuth('staff')}
+                className="flex-1 py-2 rounded-[6px] bg-cove-plum text-cove-ivory border border-cove-plum text-xs font-medium"
+              >
+                Staff sign in
+              </button>
+            </div>
+          </div>
+        )}
+      </header>
 
-              <div className="space-y-4">
-                <h1 className="font-sans text-4xl sm:text-5xl lg:text-[52px] font-bold text-cove-noir leading-[1.08] tracking-tight">
-                  Voice-First Hospital Care,{' '}
-                  <span className="font-accent italic font-semibold text-cove-plum tracking-normal">
-                    That Knows You.
-                  </span>
-                </h1>
-                <p className="text-base sm:text-lg text-cove-noir/75 leading-relaxed max-w-lg">
-                  Speak naturally with <strong>Asha</strong> to book visits, check reports, and get prep guidance — with live nurse triage when needed.
-                </p>
-              </div>
+      {/* 2. Centered Hero with Cove StrokeText + Subtle Grid */}
+      <section id="top" className="relative border-b border-cove-mauve/25 overflow-hidden">
+        <div
+          className="absolute inset-0 editorial-grid-bg pointer-events-none"
+          style={{
+            maskImage: 'radial-gradient(ellipse 75% 80% at 50% 45%, black 35%, transparent 100%)',
+            WebkitMaskImage: 'radial-gradient(ellipse 75% 80% at 50% 45%, black 35%, transparent 100%)',
+          }}
+        />
 
-              {/* Role Separation Highlights */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 max-w-xl">
-                <DsCard variant="subtle" padding="sm">
-                  <p className="cove-kicker flex items-center gap-1.5">
-                    <Mic className="w-3.5 h-3.5 text-cove-plum" />
-                    Patient Experience
-                  </p>
-                  <p className="text-sm font-semibold text-cove-noir mt-1">Hands-Free Voice Concierge</p>
-                  <p className="text-[11px] text-cove-mauve mt-0.5">
-                    Speak directly with Asha, view your visits &amp; lab reports, and get WhatsApp prep cards.
-                  </p>
-                </DsCard>
-                <DsCard variant="subtle" padding="sm">
-                  <p className="cove-kicker flex items-center gap-1.5">
-                    <Activity className="w-3.5 h-3.5 text-cove-alert" />
-                    Supervisor Command
-                  </p>
-                  <p className="text-sm font-semibold text-cove-noir mt-1">Live Triage &amp; Ops Console</p>
-                  <p className="text-[11px] text-cove-mauve mt-0.5">
-                    Claim escalations, monitor live calls, inspect FSM slots, manage queues &amp; audit logs.
-                  </p>
-                </DsCard>
-              </div>
+        <div className="relative max-w-[920px] mx-auto px-4 sm:px-8 py-20 sm:py-28 text-center">
+          <div className="flex items-center justify-center gap-4 sm:gap-5 max-w-[460px] mx-auto">
+            {/* Synced Cove Shelter Crest Logo */}
+            <svg
+              viewBox="0 0 120 96"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              className="w-16 h-14 sm:w-20 sm:h-16 shrink-0 cove-logo-sync"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="heroCoveArc" x1="12" y1="78" x2="105" y2="18" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#1B0B1E" />
+                  <stop offset="58%" stopColor="#4C324B" />
+                  <stop offset="100%" stopColor="#8A6C86" />
+                </linearGradient>
+                <linearGradient id="heroCoveWave" x1="14" y1="78" x2="112" y2="70" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#1B0B1E" />
+                  <stop offset="55%" stopColor="#4C324B" />
+                  <stop offset="100%" stopColor="#8A6C86" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M12 78C10 42 36 14 68 14C92 14 108 30 112 52C102 36 88 28 70 28C44 28 24 46 18 72L12 78Z"
+                fill="url(#heroCoveArc)"
+              />
+              <path
+                d="M12 78C26 56 44 48 64 56C82 64 96 72 114 66C106 82 88 86 70 80C50 74 34 62 14 78H12Z"
+                fill="url(#heroCoveWave)"
+              />
+              <path
+                d="M90 36L93 45L102 48L93 51L90 60L87 51L78 48L87 45L90 36Z"
+                fill="#4C324B"
+                className="cove-sparkle-sync"
+              />
+            </svg>
 
-              {/* Live Metrics Strip */}
-              <div className="grid grid-cols-3 gap-4 max-w-xl">
-                <DsCard variant="subtle" padding="sm">
-                  <p className="cove-kicker">Turn Budget</p>
-                  <p className="text-xl font-bold font-mono text-cove-noir mt-1">&lt; 750ms</p>
-                  <p className="text-[11px] text-cove-mauve mt-0.5">Real-time voice HUD</p>
-                </DsCard>
-                <DsCard variant="subtle" padding="sm">
-                  <p className="cove-kicker">Eval Suite</p>
-                  <p className="text-xl font-bold font-mono text-cove-success mt-1">55 / 55</p>
-                  <p className="text-[11px] text-cove-mauve mt-0.5">Safety &amp; RAG verified</p>
-                </DsCard>
-                <DsCard variant="subtle" padding="sm">
-                  <p className="cove-kicker">Languages</p>
-                  <p className="text-xl font-bold font-mono text-cove-plum mt-1">EN · HI</p>
-                  <p className="text-[11px] text-cove-mauve mt-0.5">Hinglish code-switch</p>
-                </DsCard>
+            <div className="w-[220px] sm:w-[290px]">
+              <StrokeText
+                text="Cove"
+                strokeColor="#4C324B"
+                fillColor="#1B0B1E"
+                strokeWidth={1.6}
+                drawDuration={1.75}
+                fillDelay={0.2}
+                stagger={0.095}
+                ease="power2.out"
+                trigger="mount"
+                fillMode="wipe"
+                wipeFrom="left"
+                fontSize={96}
+                fontWeight={800}
+                letterSpacing={-3}
+                hoverRedraw={true}
+              />
+            </div>
+          </div>
+
+          <p className="font-serif italic text-3xl sm:text-5xl lg:text-[54px] font-normal text-cove-plum mt-2 leading-tight">
+            your AI receptionist
+          </p>
+
+          <p className="mt-7 max-w-[540px] mx-auto text-base sm:text-[18px] font-light text-cove-noir/75 leading-[1.6]">
+            Cove answers every call to your hospital on the first ring, books and reschedules appointments, and hands patients to your staff with the full context.
+          </p>
+
+          <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5">
+            <button
+              type="button"
+              onClick={() => openAuth('staff')}
+              className="bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => openAuth('patient')}
+              className="bg-white hover:bg-cove-ivory-dark/60 text-cove-plum border border-cove-plum/30 px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors"
+            >
+              Patient portal
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Use Cases Intro (Purple Background + Cream Typography) */}
+      <section id="use-cases" className="border-b border-cove-noir/30 bg-cove-plum text-cove-ivory">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-20 sm:py-24">
+          <div className="max-w-[660px]">
+            <p className="font-mono text-[11px] text-cove-sand tracking-wide">
+              Use cases
+            </p>
+            <h2 className="mt-3 font-display text-3xl sm:text-[44px] font-bold tracking-[-0.025em] text-cove-ivory leading-[1.1]">
+              Everything patients call
+              <span className="block font-serif italic font-normal text-cove-sand mt-1">
+                the front desk about
+              </span>
+            </h2>
+            <p className="mt-5 text-[16px] sm:text-[17px] font-light text-cove-ivory/85 leading-[1.65]">
+              Routine requests are completed on the call. Anything urgent or complex goes to the right person on your team, with a summary attached.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. "How it works": Four-Step Timeline + Example Conversation Mockup */}
+      <section id="how-it-works" className="border-b border-cove-mauve/25">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-20 sm:py-28">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
+            {/* Left: Heading + 4-Step Vertical Timeline */}
+            <div className="lg:col-span-5">
+              <p className="font-mono text-[11px] text-cove-mauve">
+                How a call works
+              </p>
+              <h2 className="mt-3 font-display text-3xl sm:text-[40px] font-bold tracking-[-0.025em] text-cove-noir leading-[1.12]">
+                From first ring to resolved,
+                <span className="block font-serif italic font-normal text-cove-plum mt-1">
+                  in one conversation
+                </span>
+              </h2>
+
+              <div className="mt-10 relative pl-7 space-y-8">
+                <div className="absolute left-[4px] top-2 bottom-2 w-px bg-cove-mauve/35" />
+
+                {HOW_STEPS.map((s) => (
+                  <div key={s.num} className="relative">
+                    <span className="absolute -left-[27px] top-1.5 w-[9px] h-[9px] rounded-full bg-cove-plum ring-4 ring-cove-ivory" />
+                    <p className="font-mono text-[11px] text-cove-mauve">{s.num}</p>
+                    <h3 className="mt-1 font-display text-[18px] font-bold text-cove-noir">
+                      {s.title}
+                    </h3>
+                    <p className="mt-1.5 text-[14px] font-light text-cove-noir/75 leading-[1.6]">
+                      {s.body}
+                    </p>
+                  </div>
+                ))}
               </div>
             </div>
 
-            {/* Right Column: Dual-Portal Auth Card (Patient vs Supervisor) */}
-            <div className="lg:col-span-5" ref={loginCardRef}>
-              <div className="bg-white rounded-[12px] border border-cove-mauve/25 shadow-[0px_12px_40px_-8px_rgba(27,11,30,0.14)] px-[26px] py-[28px] space-y-5">
-                {/* Portal Role Toggle */}
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25">
-                  <button
-                    type="button"
-                    onClick={() => switchPortal('patient')}
-                    className={`py-2 px-3 rounded-[7px] text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-                      portalMode === 'patient'
-                        ? 'bg-cove-plum text-white shadow-sm'
-                        : 'text-cove-noir/70 hover:text-cove-noir'
-                    }`}
-                  >
-                    <Mic className="w-3.5 h-3.5" />
-                    Patient Voice
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchPortal('staff')}
-                    className={`py-2 px-3 rounded-[7px] text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-                      portalMode === 'staff'
-                        ? 'bg-cove-noir text-cove-sand shadow-sm'
-                        : 'text-cove-noir/70 hover:text-cove-noir'
-                    }`}
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    Supervisor / Staff
-                  </button>
+            {/* Right: HTML/CSS Example Call Mockup */}
+            <div className="lg:col-span-7">
+              <div className="bg-white border border-cove-mauve/25 rounded-[12px] shadow-cove overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-cove-mauve/20 flex items-center justify-between font-mono text-[11px] text-cove-mauve">
+                  <span>Main line · ArogyaCare Hospital</span>
+                  <span>Example call</span>
                 </div>
 
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h2 className="text-[20px] font-bold text-cove-noir tracking-tight leading-none">
-                      {portalMode === 'patient'
-                        ? patientAuthTab === 'signup'
-                          ? 'Create Patient Account'
-                          : 'Patient Sign In'
-                        : 'Supervisor & Staff Sign In'}
-                    </h2>
-                    <p className="text-xs text-cove-mauve mt-1.5">
-                      {portalMode === 'patient'
-                        ? 'Signed-in patients never need to repeat their name or phone on voice calls.'
-                        : 'Access Triage Escalations, Live Call Inspector, Queues & Analytics.'}
+                <div className="p-5 sm:p-6 space-y-4 bg-cove-ivory/40">
+                  <p className="text-center font-mono text-[11px] text-cove-mauve">
+                    Incoming call · 08:42 AM
+                  </p>
+
+                  <div className="max-w-[85%] bg-white border border-cove-mauve/25 rounded-[10px] px-4 py-3 shadow-xs">
+                    <p className="font-mono text-[10px] text-cove-mauve">Cove</p>
+                    <p className="mt-1 text-[13px] text-cove-noir leading-relaxed">
+                      Good morning, ArogyaCare Hospital. How can I help you today?
                     </p>
                   </div>
-                  {portalMode === 'patient' && (
-                    <div className="flex gap-1 bg-cove-ivory p-0.5 rounded-lg border border-cove-mauve/25 text-[11px] shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPatientAuthTab('signin')
-                          setError(null)
-                        }}
-                        className={`px-2.5 py-1 rounded-md font-medium ${
-                          patientAuthTab === 'signin' ? 'bg-white text-cove-noir shadow-sm' : 'text-cove-mauve'
-                        }`}
-                      >
-                        Sign In
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPatientAuthTab('signup')
-                          setError(null)
-                        }}
-                        className={`px-2.5 py-1 rounded-md font-medium ${
-                          patientAuthTab === 'signup' ? 'bg-white text-cove-noir shadow-sm' : 'text-cove-mauve'
-                        }`}
-                      >
-                        Register
-                      </button>
-                    </div>
-                  )}
-                </div>
 
-                {error && (
-                  <div className="rounded-[8px] bg-cove-alert-bg border border-cove-alert/35 px-3.5 py-2.5 text-xs text-cove-alert font-medium">
-                    {error}
+                  <div className="flex flex-col items-end gap-2">
+                    <div className="max-w-[85%] bg-cove-noir text-cove-ivory rounded-[10px] px-4 py-3">
+                      <p className="font-mono text-[10px] text-cove-sand/80">Patient</p>
+                      <p className="mt-1 text-[13px] leading-relaxed">
+                        Hi, I need to move my cardiology follow-up on Thursday.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      <span className="px-2.5 py-0.5 rounded-full border border-cove-mauve/30 bg-white font-mono text-[10px] text-cove-plum">
+                        Caller verified
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full border border-cove-mauve/30 bg-white font-mono text-[10px] text-cove-plum">
+                        Reschedule
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full border border-cove-mauve/30 bg-white font-mono text-[10px] text-cove-plum">
+                        Cardiology OPD
+                      </span>
+                    </div>
                   </div>
-                )}
 
-                {portalMode === 'patient' && patientAuthTab === 'signup' ? (
-                  <form onSubmit={handleSignUp} className="space-y-3">
-                    <DsInput
-                      label="Full Name"
-                      type="text"
-                      value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
-                      placeholder="e.g. Aarav Sharma"
-                      leftIcon={<User className="w-4 h-4" />}
-                    />
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <DsInput
-                        label="10-Digit Phone"
-                        type="tel"
-                        value={regPhone}
-                        onChange={(e) => setRegPhone(e.target.value)}
-                        placeholder="9876543210"
-                        leftIcon={<Phone className="w-4 h-4" />}
-                      />
-                      <DsInput
-                        label="Date of Birth"
-                        type="text"
-                        value={regDob}
-                        onChange={(e) => setRegDob(e.target.value)}
-                        placeholder="14/08/2007"
-                        leftIcon={<Calendar className="w-4 h-4" />}
-                      />
+                  <div className="max-w-[85%] bg-white border border-cove-mauve/25 rounded-[10px] px-4 py-3 shadow-xs">
+                    <p className="font-mono text-[10px] text-cove-mauve">Cove</p>
+                    <p className="mt-1 text-[13px] text-cove-noir leading-relaxed">
+                      Of course. Dr. Sharma has Friday at 9:15 AM or 2:00 PM. Which would you prefer?
+                    </p>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <div className="max-w-[85%] bg-cove-noir text-cove-ivory rounded-[10px] px-4 py-3">
+                      <p className="font-mono text-[10px] text-cove-sand/80">Patient</p>
+                      <p className="mt-1 text-[13px] leading-relaxed">
+                        Friday morning, please. Can you text me the details?
+                      </p>
                     </div>
-                    <DsInput
-                      label="Email"
-                      type="email"
-                      value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      leftIcon={<Mail className="w-4 h-4" />}
-                    />
-                    <DsInput
-                      label="Password"
-                      type="password"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      placeholder="Min 6 characters"
-                      leftIcon={<Lock className="w-4 h-4" />}
-                    />
-                    <DsButton
-                      type="submit"
-                      size="lg"
-                      loading={submitting}
-                      className="w-full"
-                      rightIcon={<ArrowRight className="w-4 h-4" />}
-                    >
-                      Register &amp; Start Voice Session
-                    </DsButton>
-                  </form>
-                ) : (
-                  <form onSubmit={handleSignIn} className="space-y-3.5">
-                    <DsInput
-                      label="Email"
-                      secondLabel="Mandatory"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={portalMode === 'patient' ? 'rohan@patient.cove.in' : 'staff@covehospital.in'}
-                      status={email ? (isEmailValid ? 'success' : 'error') : 'default'}
-                      leftIcon={<Mail className="w-4 h-4" />}
-                      autoComplete="email"
-                    />
+                  </div>
 
-                    <DsInput
-                      label="Password"
-                      secondLabel="Mandatory"
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      helperText="Demo password: cove-demo-2026"
-                      leftIcon={<Lock className="w-4 h-4" />}
-                      autoComplete="current-password"
-                    />
-
-                    <DsButton
-                      type="submit"
-                      size="lg"
-                      loading={submitting}
-                      className="w-full"
-                      rightIcon={<ArrowRight className="w-4 h-4" />}
-                    >
-                      {portalMode === 'patient' ? 'Enter Patient Voice Portal' : 'Open Supervisor Command'}
-                    </DsButton>
-                  </form>
-                )}
-
-                {/* One-Click Demo Accounts */}
-                <div className="pt-3.5 border-t border-cove-mauve/20 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="cove-kicker">
-                      {portalMode === 'patient' ? '1-Click Patient Profiles' : '1-Click Supervisor & Staff'}
+                  <div className="bg-cove-ivory-dark/80 border border-cove-mauve/25 rounded-[10px] px-4 py-3 flex items-center gap-3">
+                    <span className="w-6 h-6 rounded-full bg-cove-plum text-cove-ivory flex items-center justify-center shrink-0">
+                      <Check className="w-3.5 h-3.5" />
                     </span>
-                    <span className="text-[10px] font-mono text-cove-mauve">JWT Authenticated</span>
+                    <div>
+                      <p className="text-[13px] font-medium text-cove-noir">
+                        Rescheduled to Fri, 9:15 AM
+                      </p>
+                      <p className="text-[11px] font-light text-cove-plum">
+                        Confirmation sent by SMS &amp; WhatsApp
+                      </p>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 gap-2">
-                    {visibleAccounts.map((acct) => {
-                      const meta = ROLE_LABEL[acct.role] ?? ROLE_LABEL.staff
-                      const isLoading = demoLoadingEmail === acct.email
-                      return (
-                        <button
-                          key={acct.user_id}
-                          type="button"
-                          disabled={!!demoLoadingEmail}
-                          onClick={() => handleDemoClick(acct)}
-                          className="w-full text-left px-3.5 py-2.5 rounded-[8px] border border-cove-mauve/25 bg-cove-ivory/50 hover:bg-cove-sand/25 hover:border-cove-plum/45 transition-all flex items-center justify-between gap-3 group"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold text-cove-noir truncate">
-                                {acct.full_name}
-                              </span>
-                              <DsTag variant={meta.variant} border={false}>
-                                {meta.label}
-                              </DsTag>
-                            </div>
-                            <p className="text-[11px] text-cove-mauve truncate mt-0.5">
-                              {acct.patient_id
-                                ? `${acct.patient_id} · ••••••${(acct.phone || '').slice(-4)} · Pre-verified`
-                                : `${acct.email} · ${acct.department}`}
-                            </p>
-                          </div>
-                          <span className="text-xs font-medium text-cove-plum group-hover:translate-x-0.5 transition-transform shrink-0">
-                            {isLoading ? 'Signing in…' : 'Enter →'}
-                          </span>
-                        </button>
-                      )
-                    })}
+
+                  <div className="flex justify-end">
+                    <div className="max-w-[85%] bg-cove-noir text-cove-ivory rounded-[10px] px-4 py-3">
+                      <p className="font-mono text-[10px] text-cove-sand/80">Patient</p>
+                      <p className="mt-1 text-[13px] leading-relaxed">
+                        One more thing. I’ve had some chest tightness since yesterday.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="max-w-[85%] bg-white border border-cove-mauve/25 rounded-[10px] px-4 py-3 shadow-xs">
+                    <p className="font-mono text-[10px] text-cove-mauve">Cove</p>
+                    <p className="mt-1 text-[13px] text-cove-noir leading-relaxed">
+                      Thank you for telling me. I’m connecting you to our triage nurse now, and I’ll pass on what you’ve said.
+                    </p>
+                  </div>
+
+                  <div className="bg-cove-alert-bg border border-cove-alert/30 rounded-[10px] px-4 py-3 flex items-center gap-3">
+                    <span className="w-6 h-6 rounded-full bg-cove-alert text-white flex items-center justify-center shrink-0">
+                      <Check className="w-3.5 h-3.5" />
+                    </span>
+                    <div>
+                      <p className="text-[13px] font-medium text-cove-noir">
+                        Transferred to the triage nurse line
+                      </p>
+                      <p className="text-[11px] font-light text-cove-plum">
+                        Summary of the call attached
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
-      {/* FEATURES & HOW IT WORKS */}
-      <section id="features" className="bg-cove-noir text-cove-ivory py-16 px-4 sm:px-8 border-t border-cove-plum/40">
-        <div className="max-w-[1320px] mx-auto space-y-12">
-          {/* How It Works (4 Steps) */}
-          <div id="how-it-works" className="space-y-7">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-              <div>
-                <p className="text-[11px] uppercase tracking-tagline text-cove-sand font-semibold">
-                  Features · How It Works
-                </p>
-                <h2 className="font-sans text-3xl sm:text-4xl font-bold tracking-tight text-cove-ivory mt-1">
-                  Four steps to safer, faster care.
-                </h2>
+      {/* 5. Grounded in Your Hospital's Own Rules + After Hours (Purple Background + Cream Typography) */}
+      <section className="border-b border-cove-noir/30 bg-cove-plum text-cove-ivory">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-20 sm:py-28 space-y-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
+            {/* Left: Rules Adapter UI Mockup */}
+            <div className="lg:col-span-7 order-2 lg:order-1">
+              <div className="bg-white border border-cove-mauve/25 rounded-[12px] shadow-cove overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-cove-mauve/20 flex items-center justify-between font-mono text-[11px] text-cove-mauve">
+                  <span>Hospital context</span>
+                  <span>Example rules</span>
+                </div>
+
+                <div className="p-5 sm:p-6 space-y-4 bg-cove-ivory/40">
+                  <div className="flex justify-end">
+                    <div className="max-w-[85%] bg-cove-noir text-cove-ivory rounded-[10px] px-4 py-3">
+                      <p className="font-mono text-[10px] text-cove-sand/80">Patient</p>
+                      <p className="mt-1 text-[13px]">
+                        Can I book a cardiology follow-up with any available doctor tomorrow?
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Rules Table */}
+                  <div className="bg-white border border-cove-mauve/25 rounded-[10px] overflow-hidden text-[12px]">
+                    <div className="px-4 py-2.5 bg-cove-ivory-dark/70 border-b border-cove-mauve/20 flex items-center justify-between gap-4">
+                      <span className="font-mono text-[11px] text-cove-mauve w-32 shrink-0">
+                        Booking rules
+                      </span>
+                      <span className="text-cove-noir font-medium flex-1">
+                        Follow-ups stay with the same doctor
+                      </span>
+                      <Check className="w-3.5 h-3.5 text-cove-plum shrink-0" />
+                    </div>
+                    <div className="px-4 py-2.5 border-b border-cove-mauve/20 flex items-center justify-between gap-4">
+                      <span className="font-mono text-[11px] text-cove-mauve w-32 shrink-0">
+                        Departments
+                      </span>
+                      <span className="text-cove-noir/80 flex-1">
+                        Cardiology OPD, Room 204
+                      </span>
+                    </div>
+                    <div className="px-4 py-2.5 flex items-center justify-between gap-4">
+                      <span className="font-mono text-[11px] text-cove-mauve w-32 shrink-0">
+                        Escalation paths
+                      </span>
+                      <span className="text-cove-noir/80 flex-1">
+                        Chest pain goes straight to the triage nurse line
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="max-w-[85%] bg-white border border-cove-mauve/25 rounded-[10px] px-4 py-3 shadow-xs">
+                    <p className="font-mono text-[10px] text-cove-mauve">Cove</p>
+                    <p className="mt-1 text-[13px] text-cove-noir leading-relaxed">
+                      Dr. Sharma’s clinic runs Monday to Saturday, so the earliest follow-up is Monday at 11:00 AM. Shall I book it?
+                    </p>
+                  </div>
+                </div>
               </div>
-              <p className="text-sm text-cove-ivory/70 max-w-md">
-                From the first spoken greeting to slot booking, prep reminders, and human triage escalation — orchestrated under an 800 ms turn budget.
+            </div>
+
+            {/* Right: Copy */}
+            <div className="lg:col-span-5 order-1 lg:order-2">
+              <p className="font-mono text-[11px] text-cove-sand">
+                Hospital context
+              </p>
+              <h2 className="mt-3 font-display text-3xl sm:text-[40px] font-bold tracking-[-0.025em] text-cove-ivory leading-[1.12]">
+                Grounded in your hospital’s own rules
+              </h2>
+              <p className="mt-5 text-[16px] font-light text-cove-ivory/85 leading-[1.65]">
+                Departments, doctors’ schedules, booking policies and escalation paths shape every answer, so patients hear what your staff would tell them.
+              </p>
+              <div className="mt-7 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => openAuth('staff')}
+                  className="bg-cove-noir hover:bg-cove-noir-subtle text-cove-ivory border border-cove-sand/40 px-5 py-2.5 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAuth('patient')}
+                  className="bg-cove-ivory hover:bg-cove-sand text-cove-noir border border-cove-ivory px-5 py-2.5 rounded-[6px] text-[13px] font-medium transition-colors"
+                >
+                  Patient portal
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* After Hours Band */}
+          <div className="pt-8 border-t border-cove-ivory/20">
+            <div className="max-w-[580px]">
+              <p className="font-mono text-[11px] text-cove-sand">
+                After hours
+              </p>
+              <h2 className="mt-3 font-display text-3xl sm:text-[42px] font-bold tracking-[-0.025em] text-cove-ivory leading-[1.1]">
+                The front desk closes at night.
+                <span className="block font-serif italic font-normal text-cove-sand mt-1">
+                  Cove doesn’t.
+                </span>
+              </h2>
+              <p className="mt-4 text-[16px] font-light text-cove-ivory/85 leading-[1.65]">
+                Patients don’t only call between nine and five. Cove answers every line at every hour, and still hands anything urgent to your on-call team.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {HOW_IT_WORKS_STEPS.map((item) => (
-                <div
-                  key={item.step}
-                  className="rounded-2xl bg-cove-noir-subtle border border-cove-plum/50 p-6 flex flex-col justify-between gap-4 hover:border-cove-sand/50 transition-colors"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-2xl font-extrabold text-cove-sand tracking-tight">
-                        {item.step}
-                      </span>
-                      <DsTag variant="sand">{item.badge}</DsTag>
-                    </div>
-                    <h3 className="text-lg font-semibold text-cove-ivory leading-snug">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs text-cove-ivory/75 leading-relaxed">
-                      {item.desc}
-                    </p>
-                  </div>
+            <div className="mt-8 bg-white border border-cove-mauve/25 rounded-[12px] shadow-cove p-5 grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {[
+                { window: '00:00 – 06:00', status: 'On-call triage & night queries', count: '14 calls' },
+                { window: '06:00 – 09:00', status: 'Fasting lab prep & early OPD', count: '42 calls' },
+                { window: '09:00 – 18:00', status: 'Peak OPD booking & overflow', count: '218 calls' },
+                { window: '18:00 – 24:00', status: 'Report status & next-day prep', count: '38 calls' },
+              ].map((slot) => (
+                <div key={slot.window} className="p-3.5 rounded-[8px] bg-cove-ivory/70 border border-cove-mauve/20">
+                  <p className="font-mono text-[11px] text-cove-mauve">{slot.window}</p>
+                  <p className="mt-1.5 text-[13px] font-medium text-cove-noir">{slot.status}</p>
+                  <p className="mt-1 font-mono text-[11px] text-cove-plum">{slot.count}</p>
                 </div>
               ))}
             </div>
           </div>
-
-          {/* Core Capabilities */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
-            <div className="rounded-2xl bg-cove-noir-subtle border border-cove-plum/50 p-6 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="w-10 h-10 rounded-lg bg-cove-plum/50 text-cove-sand flex items-center justify-center">
-                  <Mic className="w-5 h-5" />
-                </div>
-                <DsTag variant="sand">Voice-First</DsTag>
-              </div>
-              <h3 className="text-lg font-semibold text-cove-ivory">
-                Zero-Friction Spoken Booking
-              </h3>
-              <p className="text-xs text-cove-ivory/75 leading-relaxed">
-                Signed-in patients skip repeating their name or phone number. Speak in English, Hindi, or Hinglish to lock OPD slots instantly.
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-cove-noir-subtle border border-cove-plum/50 p-6 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="w-10 h-10 rounded-lg bg-cove-plum/50 text-cove-sand flex items-center justify-center">
-                  <PhoneCall className="w-5 h-5" />
-                </div>
-                <DsTag variant="sand">Omnichannel</DsTag>
-              </div>
-              <h3 className="text-lg font-semibold text-cove-ivory">
-                WhatsApp &amp; Prep Supplements
-              </h3>
-              <p className="text-xs text-cove-ivory/75 leading-relaxed">
-                Every booking or fasting instruction spoken on the call automatically syncs to the WhatsApp Companion, Telegram reminders, and Upcoming Visits.
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-cove-noir-subtle border border-cove-alert/40 p-6 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="w-10 h-10 rounded-lg bg-cove-alert/20 text-cove-alert flex items-center justify-center">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <DsTag variant="danger" dot>
-                  Supervisor Handoff
-                </DsTag>
-              </div>
-              <h3 className="text-lg font-semibold text-cove-ivory">
-                Sub-1s Triage &amp; Dedicated Staff UI
-              </h3>
-              <p className="text-xs text-cove-ivory/75 leading-relaxed">
-                Urgent red-flag symptoms trigger an immediate safety halt and dispatch a masked handoff ticket to the Supervisor Command Center.
-              </p>
-            </div>
-          </div>
         </div>
       </section>
 
-      {/* ABOUT & SPECIALITIES */}
-      <section id="about" className="bg-cove-ivory text-cove-noir py-16 px-4 sm:px-8 border-t border-cove-mauve/20">
-        <div className="max-w-[1320px] mx-auto space-y-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
-            <div className="lg:col-span-7 space-y-3">
-              <p className="cove-kicker flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-cove-plum" />
-                About ArogyaCare · Clinical Specialities
-              </p>
-              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-cove-noir">
-                Multispecialty hospital care with{' '}
-                <span className="text-cove-plum">transparent human oversight.</span>
+      {/* 6. Handoffs: React Bits <AgentRelay /> + Summary Cards */}
+      <section id="handoffs" className="border-b border-cove-mauve/25">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-20 sm:py-28">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
+            {/* Left Copy */}
+            <div className="lg:col-span-5">
+              <p className="font-mono text-[11px] text-cove-mauve">Handoffs</p>
+              <h2 className="mt-3 font-display text-3xl sm:text-[42px] font-bold tracking-[-0.025em] text-cove-noir leading-[1.1]">
+                Knows when to say
+                <span className="block font-serif italic font-normal text-cove-plum mt-1">
+                  “let me get someone for you”
+                </span>
               </h2>
-              <p className="text-sm sm:text-base text-cove-noir/75 leading-relaxed max-w-2xl">
-                ArogyaCare Multispecialty Hospital runs OPD consultations Monday–Saturday (9:00 AM – 6:30 PM) alongside a 24×7 Emergency &amp; Trauma Center, ICU, and Pharmacy. Cashless TPA support covers Star Health, HDFC Ergo, ICICI Lombard, Niva Bupa, CGHS, and ECHS.
+              <p className="mt-5 text-[16px] font-light text-cove-noir/75 leading-[1.65]">
+                Cove hands the call to your staff along with a summary of the conversation, so the patient doesn’t have to repeat themselves. Select a desk to preview how calls route.
               </p>
+
+              <ul className="mt-6 space-y-2.5 text-[14px] text-cove-noir/85">
+                <li className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-cove-plum mt-0.5 shrink-0" />
+                  <span>Urgent symptoms go straight to your triage team</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-cove-plum mt-0.5 shrink-0" />
+                  <span>Billing, reports and referrals reach the desk that owns them</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-cove-plum mt-0.5 shrink-0" />
+                  <span>Every handoff lands with the structured call summary attached</span>
+                </li>
+              </ul>
             </div>
 
-            <div className="lg:col-span-5 grid grid-cols-2 gap-3">
-              <DsCard variant="subtle" padding="sm">
-                <p className="cove-kicker flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-cove-plum" /> OPD Hours
-                </p>
-                <p className="text-sm font-bold text-cove-noir mt-1">Mon–Sat · 9 AM – 6:30 PM</p>
-                <p className="text-[11px] text-cove-mauve mt-0.5">Emergency &amp; Pharmacy 24×7</p>
-              </DsCard>
-              <DsCard variant="subtle" padding="sm">
-                <p className="cove-kicker flex items-center gap-1">
-                  <Languages className="w-3 h-3 text-cove-success" /> Care Access
-                </p>
-                <p className="text-sm font-bold text-cove-noir mt-1">EN · HI · Hinglish</p>
-                <p className="text-[11px] text-cove-mauve mt-0.5">DPDP masked &amp; DOB verified</p>
-              </DsCard>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {SPECIALITIES.map((spec) => {
-              const Icon = spec.icon
-              return (
-                <div
-                  key={spec.name}
-                  className="bg-white rounded-2xl border border-cove-mauve/25 p-5 shadow-cove flex flex-col justify-between gap-4 hover:border-cove-plum/45 transition-all"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${spec.accent}`}>
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-cove-ivory text-cove-plum border border-cove-mauve/25">
-                        {spec.hours}
-                      </span>
-                    </div>
-                    <div>
-                      <h3 className="text-base font-bold text-cove-noir">{spec.name}</h3>
-                      <p className="text-xs font-medium text-cove-plum mt-0.5">{spec.doctor}</p>
-                    </div>
-                    <p className="text-xs text-cove-noir/70 leading-relaxed">{spec.desc}</p>
-                  </div>
-                  <div className="pt-3 border-t border-cove-mauve/15 flex items-center justify-between text-[11px] text-cove-mauve font-medium">
-                    <span>{spec.room}</span>
-                    <button
-                      type="button"
-                      onClick={() => scrollToLogin('patient')}
-                      className="text-cove-plum font-semibold hover:underline"
-                    >
-                      Book →
-                    </button>
-                  </div>
+            {/* Right: React Bits AgentRelay + 3 Summary Cards */}
+            <div className="lg:col-span-7">
+              <div className="bg-white border border-cove-mauve/25 rounded-[12px] shadow-cove p-5 sm:p-6 space-y-5 bg-cove-ivory/35">
+                <div className="bg-white border border-cove-mauve/20 rounded-[10px] p-5 sm:p-6 flex justify-center overflow-x-auto">
+                  <AgentRelay
+                    agents={HANDOFF_DESKS}
+                    value={selectedDesk}
+                    onChange={(id) => setSelectedDesk(id)}
+                    label="Cove"
+                    width={460}
+                    spacing={10}
+                    duration={680}
+                  />
                 </div>
-              )
-            })}
+
+                {/* 3 Summary Cards */}
+                {HANDOFF_SUMMARIES.map((card) => {
+                  const isActive = selectedDesk === card.id
+                  return (
+                    <div
+                      key={card.title}
+                      className={`rounded-[10px] p-4 border transition-all ${
+                        isActive
+                          ? 'bg-cove-sand/20 border-cove-plum/45 shadow-xs'
+                          : 'bg-white border-cove-mauve/25'
+                      }`}
+                    >
+                      <p className="font-mono text-[11px] text-cove-mauve">{card.title}</p>
+                      <div className="mt-2.5 grid grid-cols-12 gap-3 text-[12px]">
+                        <div className="col-span-3">
+                          <p className="font-mono text-[10px] text-cove-mauve">Caller</p>
+                          <p className="mt-0.5 font-medium text-cove-noir">{card.caller}</p>
+                        </div>
+                        <div className="col-span-4">
+                          <p className="font-mono text-[10px] text-cove-mauve">Reason</p>
+                          <p className="mt-0.5 text-cove-noir/85">{card.reason}</p>
+                        </div>
+                        <div className="col-span-5">
+                          <p className="font-mono text-[10px] text-cove-mauve">Note</p>
+                          <p className="mt-0.5 font-light text-cove-noir/75">{card.note}</p>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="bg-cove-noir text-cove-ivory py-8 px-4 sm:px-8 border-t border-cove-plum/40">
-        <div className="max-w-[1320px] mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-cove-ivory/70">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-cove-sand" />
-            <span>ArogyaCare Multispecialty Hospital · Cove Voice Orchestrator</span>
+      {/* 7. Three Blog / Resource Cards (Purple Background + Cream Headings) */}
+      <section id="lab-notes" className="border-b border-cove-noir/30 bg-cove-plum text-cove-ivory">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-20 sm:py-28">
+          <p className="font-mono text-[11px] text-cove-sand">Lab notes</p>
+          <h2 className="mt-3 font-display text-3xl sm:text-[40px] font-bold tracking-[-0.025em] text-cove-ivory">
+            Writing from the lab
+          </h2>
+
+          <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-6">
+            {LAB_NOTES.map((note) => (
+              <article key={note.id} className="bg-white border border-cove-mauve/25 rounded-[12px] shadow-cove overflow-hidden flex flex-col">
+                <div className="h-44 editorial-dot-bg border-b border-cove-mauve/20 flex items-center justify-center p-6">
+                  {note.id === 'waveform' && (
+                    <div className="flex items-center gap-1.5 h-16" aria-hidden="true">
+                      {[28, 48, 34, 62, 42, 74, 52, 68, 38, 56, 30, 44].map((h, idx) => (
+                        <span
+                          key={idx}
+                          className="w-1.5 rounded-full bg-cove-plum"
+                          style={{ height: `${h}%` }}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {note.id === 'handoff-graph' && (
+                    <svg viewBox="0 0 220 90" className="w-48 h-24" aria-hidden="true">
+                      <line x1="20" y1="45" x2="95" y2="45" stroke="#8A6C86" strokeWidth="1.5" strokeDasharray="4 4" />
+                      <path d="M 118 45 C 145 45, 155 20, 195 20" fill="none" stroke="#2E7D5B" strokeWidth="1.5" strokeDasharray="4 4" />
+                      <path d="M 118 45 C 145 45, 155 70, 195 70" fill="none" stroke="#D9383A" strokeWidth="1.5" />
+                      <circle cx="20" cy="45" r="7" fill="#FAF4EC" stroke="#2E7D5B" strokeWidth="1.5" />
+                      <rect x="95" y="32" width="26" height="26" rx="6" fill="#1B0B1E" />
+                      <circle cx="195" cy="20" r="7" fill="#FAF4EC" stroke="#2E7D5B" strokeWidth="1.5" />
+                      <circle cx="195" cy="70" r="7" fill="#FAF4EC" stroke="#D9383A" strokeWidth="1.5" />
+                    </svg>
+                  )}
+
+                  {note.id === 'eval-suite' && (
+                    <div className="w-52 bg-white border border-cove-mauve/30 rounded-[8px] p-3.5 space-y-2 shadow-xs" aria-hidden="true">
+                      {[
+                        { ok: true, w: 'w-28' },
+                        { ok: true, w: 'w-24' },
+                        { ok: false, w: 'w-26' },
+                        { ok: true, w: 'w-20' },
+                      ].map((item, idx) => (
+                        <div key={idx} className="flex items-center gap-2.5">
+                          <span className={`font-mono text-[10px] ${item.ok ? 'text-cove-success' : 'text-cove-alert'}`}>
+                            {item.ok ? '✓' : '×'}
+                          </span>
+                          <span className={`h-1.5 rounded-full bg-cove-mauve/25 ${item.w}`} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-5 sm:p-6 flex-1 flex flex-col">
+                  <p className="font-mono text-[11px] text-cove-mauve">Lab note · In progress</p>
+                  <h3 className="mt-2 font-display text-[17px] font-bold text-cove-noir leading-snug">
+                    {note.title}
+                  </h3>
+                  <p className="mt-2 text-[13px] font-light text-cove-noir/75 leading-relaxed">
+                    {note.body}
+                  </p>
+                </div>
+              </article>
+            ))}
           </div>
-          <div className="flex items-center gap-6">
-            <a href="#home" className="hover:text-cove-sand transition-colors">Home</a>
-            <a href="#features" className="hover:text-cove-sand transition-colors">Features</a>
-            <a href="#how-it-works" className="hover:text-cove-sand transition-colors">How It Works</a>
-            <a href="#about" className="hover:text-cove-sand transition-colors">Specialities</a>
-          </div>
-          <span className="font-semibold tracking-wider text-cove-sand uppercase">CARE THAT FEELS CLOSER.</span>
         </div>
+      </section>
+
+      {/* 8. Closing Call to Action & Footer (Cream Background) */}
+      <section className="border-b border-cove-mauve/25 bg-cove-ivory-dark/60">
+        <div className="max-w-[900px] mx-auto px-4 sm:px-8 py-20 sm:py-24 text-center">
+          <p className="font-mono text-[11px] text-cove-mauve">Get started</p>
+          <h2 className="mt-3 font-display text-3xl sm:text-[46px] font-bold tracking-[-0.025em] text-cove-noir leading-[1.08]">
+            Ready when your lines are
+            <span className="block font-serif italic font-normal text-cove-plum mt-1">
+              try Cove live
+            </span>
+          </h2>
+          <p className="mt-4 max-w-[480px] mx-auto text-[15px] font-light text-cove-noir/75 leading-relaxed">
+            Speak directly with the patient voice receptionist or sign in to test live workflows.
+          </p>
+
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3.5">
+            <button
+              type="button"
+              onClick={() => openAuth('staff')}
+              className="bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => openAuth('patient')}
+              className="bg-white hover:bg-cove-ivory text-cove-plum border border-cove-plum/30 px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors"
+            >
+              Patient portal
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <footer className="max-w-[1200px] mx-auto px-4 sm:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-[12px] text-cove-plum">
+        <CoveLogo theme="light" size="sm" showTagline={false} />
+
+        <div className="flex items-center gap-6 font-mono text-[11px] text-cove-mauve">
+          <a href="#use-cases" className="hover:text-cove-noir transition-colors">Use cases</a>
+          <a href="#how-it-works" className="hover:text-cove-noir transition-colors">How it works</a>
+          <a href="#handoffs" className="hover:text-cove-noir transition-colors">Handoffs</a>
+          <a href="#lab-notes" className="hover:text-cove-noir transition-colors">Lab notes</a>
+        </div>
+
+        <p className="font-mono text-[11px] text-cove-mauve">
+          Safety gate active · Zero diagnosis policy
+        </p>
       </footer>
+
+      <AuthModal
+        isOpen={authModalOpen}
+        initialMode={authMode}
+        onClose={() => setAuthModalOpen(false)}
+      />
     </div>
   )
 }

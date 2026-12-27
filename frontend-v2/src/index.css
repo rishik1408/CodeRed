@@ -99,3 +99,100 @@
 .cove-wave-bar {
   animation: coveWave 0.75s ease-in-out infinite alternate;
 }
+
+@keyframes coveLogoSync {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translateY(6px);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.03) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes coveSparkleSync {
+  0%, 45% {
+    opacity: 0;
+    transform: scale(0.3) rotate(-25deg);
+  }
+  80% {
+    opacity: 1;
+    transform: scale(1.15) rotate(6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.cove-logo-sync {
+  animation: coveLogoSync 1.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cove-sparkle-sync {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: coveSparkleSync 1.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Editorial Landing Page Surfaces & Textures */
+.editorial-paper {
+  background-color: #faf8f6;
+  color: #1b0b1e;
+}
+
+.editorial-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(27, 11, 30, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(27, 11, 30, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.editorial-dot-bg {
+  background-image: radial-gradient(rgba(27, 11, 30, 0.12) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+
+.editorial-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
+}
+
+.editorial-card {
+  background-color: #ffffff;
+  border: 1px solid #e7e1dd;
+  border-radius: 12px;
+  box-shadow: 0 2px 14px -4px rgba(27, 11, 30, 0.06);
+}
+
+.editorial-btn-blush {
+  background-color: #fdf1ec;
+  color: #1b0b1e;
+  border: 1px solid #cbb5b2;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+.editorial-btn-blush:hover {
+  background-color: #f9e4dc;
+  border-color: #9e8188;
+}
+.editorial-btn-blush:active {
+  transform: scale(0.985);
+}
+
+.editorial-btn-outline {
+  background-color: #ffffff;
+  color: #1b0b1e;
+  border: 1px solid #ded7d2;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+.editorial-btn-outline:hover {
+  background-color: #f5f1ed;
+  border-color: #b7aca6;
+}
+.editorial-btn-outline:active {
+  transform: scale(0.985);
+}
