@@ -9,3 +9,5 @@ data/*.db-shm
 node_modules/
 frontend/.vite/
 frontend-v2/node_modules/
+mobile/node_modules/
+mobile/.expo/

@@ -25,9 +25,10 @@ export default {
         },
       },
       fontFamily: {
-        serif: ['"Playfair Display"', 'Georgia', 'serif'],
-        sans: ['"Inter"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'monospace'],
+        serif: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        accent: ['"Playfair Display"', 'Georgia', 'serif'],
       },
       boxShadow: {
         cove: '0 4px 20px -2px rgba(27, 11, 30, 0.08), 0 2px 6px -1px rgba(27, 11, 30, 0.04)',

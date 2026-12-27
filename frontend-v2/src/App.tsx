@@ -1,13 +1,15 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react'
-import CoveHeader from './components/CoveHeader'
+import CoveHeader, { type ConsoleTab } from './components/CoveHeader'
 import ActiveCallBar from './components/ActiveCallBar'
 import JourneyStepper from './components/JourneyStepper'
 import ConversationPanel from './components/ConversationPanel'
 import ExtractedContextPanel from './components/ExtractedContextPanel'
 import ClinicalSafetyDrawer from './components/ClinicalSafetyDrawer'
 import SupervisorAnalyticsView from './components/SupervisorAnalyticsView'
+import PatientPortalView from './views/PatientPortalView'
 import WhatsAppCompanion, { type WhatsAppMessage } from './components/WhatsAppCompanion'
 import CoveLogo from './components/CoveLogo'
+import ShapeGrid from './components/ShapeGrid'
 import { LandingPage } from './pages/LandingPage'
 import { useAuth } from './context/AuthContext'
 import {
@@ -18,12 +20,28 @@ import {
   type CoveJourneyData,
   type TurnDialogue,
 } from './data/coveJourneys'
-import { api, wsUrl, type TurnResponse, type DemoScenario } from './lib/api'
+import {
+  api,
+  wsUrl,
+  fetchElevenLabsTts,
+  transcribeWithBackendStt,
+  isStaticPagesHost,
+  type AuthUser,
+  type TurnResponse,
+  type DemoScenario,
+  type VoiceConfig,
+  type VoiceOption,
+} from './lib/api'
+import {
+  FALLBACK_DEMO_SCENARIOS,
+  FALLBACK_VOICE_PRESETS,
+  processLocalDemoTurn,
+} from './lib/localDemoEngine'
 import { useVoice } from './hooks/useVoice'
 import { useWebSocket } from './hooks/useWebSocket'
 
 export default function App() {
-  const { user, loading } = useAuth()
+  const { user, loading, logout } = useAuth()
 
   if (loading) {
     return (
@@ -41,20 +59,41 @@ export default function App() {
     return <LandingPage />
   }
 
-  return <CoveConsole />
+  return <CoveConsole user={user} onLogout={logout} />
 }
 
-function CoveConsole() {
-  const [currentTab, setCurrentTab] = useState<'operations' | 'supervisor'>('operations')
+function defaultTabForRole(role: AuthUser['role']): ConsoleTab {
+  if (role === 'nurse') return 'triage'
+  if (role === 'admin') return 'admin_ops'
+  return 'operations'
+}
+
+function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
+  const isPatient = user.role === 'patient'
+  const isAdmin = user.role === 'admin'
+  const [currentTab, setCurrentTab] = useState<ConsoleTab>(defaultTabForRole(user.role))
+
+  useEffect(() => {
+    setCurrentTab(defaultTabForRole(user.role))
+  }, [user.user_id, user.role])
   const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('journey_a')
   const [journeyData, setJourneyData] = useState<CoveJourneyData>(SAMPLE_JOURNEYS.journey_a)
   const [isSafetyDrawerOpen, setIsSafetyDrawerOpen] = useState(false)
-  const [isMicMuted, setIsMicMuted] = useState(false)
   const [interimTranscript, setInterimTranscript] = useState('')
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
-  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'auto'>('en')
+  const [isTranscribing, setIsTranscribing] = useState(false)
+  const [sttCustomError, setSttCustomError] = useState<string | null>(null)
+  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'auto'>('auto')
   const [ttsEnabled, setTtsEnabled] = useState(true)
   const [isSendingTurn, setIsSendingTurn] = useState(false)
+
+  // ElevenLabs Voice State
+  const [voiceOptions, setVoiceOptions] = useState<VoiceOption[]>(FALLBACK_VOICE_PRESETS)
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>('EXAVITQu4vr4xnSDxMaL')
+  const [elevenLabsConfigured, setElevenLabsConfigured] = useState(false)
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false)
+  const [apiKeyInput, setApiKeyInput] = useState('')
+  const [voiceSaveStatus, setVoiceSaveStatus] = useState<string | null>(null)
 
   // WhatsApp Companion state
   const [isWhatsAppOpen, setIsWhatsAppOpen] = useState(false)
@@ -69,65 +108,192 @@ function CoveConsole() {
   ])
 
   // Flagship Demo Scenarios
-  const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>([])
+  const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>(FALLBACK_DEMO_SCENARIOS)
   const [runningScenarioId, setRunningScenarioId] = useState<string | null>(null)
 
-  // Active WebSocket reference for current voice journey
+  // Active WebSocket & Audio playback refs
   const voiceWsRef = useRef<WebSocket | null>(null)
   const isSpeakingRef = useRef(false)
   const ttsQueueRef = useRef<{ text: string; lang: string }[]>([])
+  const audioElRef = useRef<HTMLAudioElement | null>(null)
+  const audioUrlRef = useRef<string | null>(null)
+  const ttsAbortRef = useRef<AbortController | null>(null)
+  const elevenLabsConfiguredRef = useRef(false)
+  const selectedVoiceIdRef = useRef(selectedVoiceId)
+  const ttsEnabledRef = useRef(ttsEnabled)
+  const interimRef = useRef(interimTranscript)
 
-  // Load demo scenarios from backend
+  useEffect(() => {
+    elevenLabsConfiguredRef.current = elevenLabsConfigured
+  }, [elevenLabsConfigured])
+  useEffect(() => {
+    selectedVoiceIdRef.current = selectedVoiceId
+  }, [selectedVoiceId])
+  useEffect(() => {
+    ttsEnabledRef.current = ttsEnabled
+  }, [ttsEnabled])
+  useEffect(() => {
+    interimRef.current = interimTranscript
+  }, [interimTranscript])
+
+  const loadVoiceSetup = useCallback(() => {
+    api<VoiceConfig>('/api/voice/config')
+      .then((cfg) => {
+        setElevenLabsConfigured(cfg.elevenlabs_configured)
+        if (cfg.voice_id) setSelectedVoiceId(cfg.voice_id)
+        if (cfg.presets?.length) setVoiceOptions(cfg.presets)
+      })
+      .catch(() => {})
+  }, [])
+
+  // Load full custom ElevenLabs voices list only when modal is opened
+  useEffect(() => {
+    if (!isVoiceModalOpen) return
+    api<{ elevenlabs_configured: boolean; active_voice_id: string; voices: VoiceOption[] }>('/api/voice/voices')
+      .then((data) => {
+        if (data.voices?.length) setVoiceOptions(data.voices)
+        if (data.active_voice_id) setSelectedVoiceId(data.active_voice_id)
+        setElevenLabsConfigured(data.elevenlabs_configured)
+      })
+      .catch(() => {})
+  }, [isVoiceModalOpen])
+
+  // Load demo scenarios & voice config from backend (or keep static GitHub Pages fallbacks)
   useEffect(() => {
     api<{ scenarios: DemoScenario[] }>('/api/demo/scenarios')
       .then((data) => {
         if (data?.scenarios?.length) setDemoScenarios(data.scenarios)
       })
       .catch(() => {})
-  }, [])
+    loadVoiceSetup()
+  }, [loadVoiceSetup])
 
-  // Global Supervisor WebSocket for notifications
+  // Global Supervisor WebSocket for Front Desk Reception Console notifications
   const onSupervisorWs = useCallback((data: unknown) => {
     const msg = data as { type?: string; payload?: Record<string, unknown> }
     if (msg.type === 'escalation_alert') {
       setIsSafetyDrawerOpen(true)
     }
   }, [])
-  useWebSocket('/ws/supervisor', onSupervisorWs)
+  useWebSocket('/ws/supervisor', onSupervisorWs, !isPatient && currentTab === 'operations')
 
-  // TTS Speech Player
+  const stopAllSpeech = useCallback(() => {
+    ttsAbortRef.current?.abort()
+    ttsAbortRef.current = null
+    if (audioElRef.current) {
+      try {
+        audioElRef.current.pause()
+        audioElRef.current.currentTime = 0
+      } catch {}
+      audioElRef.current = null
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current)
+      audioUrlRef.current = null
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    ttsQueueRef.current = []
+    isSpeakingRef.current = false
+  }, [])
+
+  // Browser SpeechSynthesis fallback player
+  const playBrowserSpeech = useCallback((text: string, lang: string, onDone: () => void) => {
+    if (!('speechSynthesis' in window)) {
+      onDone()
+      return
+    }
+    const utt = new SpeechSynthesisUtterance(text)
+    utt.lang = lang === 'hi' ? 'hi-IN' : 'en-IN'
+    utt.rate = 1.03
+    utt.onend = onDone
+    utt.onerror = onDone
+    window.speechSynthesis.speak(utt)
+  }, [])
+
+  // Unified TTS Player (ElevenLabs first, seamless browser fallback)
   const playNextTts = useCallback(() => {
-    if (!ttsEnabled || ttsQueueRef.current.length === 0 || isSpeakingRef.current) return
+    if (!ttsEnabledRef.current || ttsQueueRef.current.length === 0 || isSpeakingRef.current) return
     const next = ttsQueueRef.current.shift()
     if (!next) return
 
     isSpeakingRef.current = true
-    const utt = new SpeechSynthesisUtterance(next.text)
-    utt.lang = next.lang === 'hi' ? 'hi-IN' : 'en-IN'
-    utt.rate = 1.05
-    utt.onend = () => {
+    setJourneyData((prev) => ({ ...prev, turnStatus: 'speaking' }))
+
+    const finishItem = () => {
       isSpeakingRef.current = false
       if (ttsQueueRef.current.length > 0) {
         playNextTts()
       } else {
-        setJourneyData((prev) => ({ ...prev, turnStatus: 'idle' }))
+        setJourneyData((prev) => ({
+          ...prev,
+          turnStatus: 'listening',
+        }))
       }
     }
-    utt.onerror = () => {
-      isSpeakingRef.current = false
-      setJourneyData((prev) => ({ ...prev, turnStatus: 'idle' }))
+
+    if (elevenLabsConfiguredRef.current) {
+      const controller = new AbortController()
+      ttsAbortRef.current = controller
+      fetchElevenLabsTts(next.text, selectedVoiceIdRef.current, next.lang, controller.signal)
+        .then((blob) => {
+          if (controller.signal.aborted) return
+          const url = URL.createObjectURL(blob)
+          audioUrlRef.current = url
+          const audio = new Audio(url)
+          audioElRef.current = audio
+          audio.onended = () => {
+            if (audioUrlRef.current === url) {
+              URL.revokeObjectURL(url)
+              audioUrlRef.current = null
+            }
+            audioElRef.current = null
+            finishItem()
+          }
+          audio.onerror = () => {
+            if (audioUrlRef.current === url) {
+              URL.revokeObjectURL(url)
+              audioUrlRef.current = null
+            }
+            audioElRef.current = null
+            playBrowserSpeech(next.text, next.lang, finishItem)
+          }
+          audio.play().catch(() => {
+            playBrowserSpeech(next.text, next.lang, finishItem)
+          })
+        })
+        .catch((err) => {
+          if (err?.name === 'AbortError') {
+            isSpeakingRef.current = false
+            return
+          }
+          const msg = err instanceof Error ? err.message : ''
+          if (
+            msg.includes('quota_exceeded') ||
+            msg.includes('401') ||
+            msg.includes('402') ||
+            msg.includes('502') ||
+            msg.includes('503') ||
+            msg.includes('Unable to reach ElevenLabs')
+          ) {
+            setElevenLabsConfigured(false)
+            elevenLabsConfiguredRef.current = false
+          }
+          playBrowserSpeech(next.text, next.lang, finishItem)
+        })
+    } else {
+      playBrowserSpeech(next.text, next.lang, finishItem)
     }
-    setJourneyData((prev) => ({ ...prev, turnStatus: 'speaking' }))
-    window.speechSynthesis.speak(utt)
-  }, [ttsEnabled])
+  }, [isLiveMicActive, playBrowserSpeech])
 
   const enqueueTts = useCallback(
     (chunk: string, lang = 'en') => {
-      if (!ttsEnabled || !chunk?.trim()) return
+      if (!ttsEnabledRef.current || !chunk?.trim()) return
       ttsQueueRef.current.push({ text: chunk, lang })
       playNextTts()
     },
-    [ttsEnabled, playNextTts]
+    [playNextTts]
   )
 
   // Mute / Unmute AI Voice (immediately stops any active TTS speech)
@@ -149,6 +315,7 @@ function CoveConsole() {
   // Connect WebSocket to active voice journey
   const connectVoiceWs = useCallback(
     (journeyId: string) => {
+      if (isStaticPagesHost()) return
       if (voiceWsRef.current) {
         try {
           voiceWsRef.current.close()
@@ -163,16 +330,17 @@ function CoveConsole() {
               setJourneyData((prev) => ({ ...prev, turnStatus: 'thinking' }))
             }
           } else if (msg.type === 'tts_chunk') {
-            if (ttsEnabled && msg.payload?.chunk) {
+            // For browser fallback, stream sentence-by-sentence; for ElevenLabs we synthesize the complete reply once on turn_complete
+            if (!elevenLabsConfiguredRef.current && ttsEnabledRef.current && msg.payload?.chunk) {
               enqueueTts(msg.payload.chunk, msg.payload.language)
             }
           } else if (msg.type === 'turn_complete') {
             const res = msg.payload as TurnResponse
-            handleProcessBackendTurnResponse(res)
+            handleProcessBackendTurnResponse(res, !elevenLabsConfiguredRef.current)
           } else if (msg.type === 'tool_event') {
             const tc = msg.payload
-            if (tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification') {
-              const msgText = tc.result || tc.payload?.message || 'Hospital notification delivered.'
+            if (tc?.tool_name === 'send_patient_notification' || tc?.tool === 'send_patient_notification' || tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification') {
+              const msgText = tc.result?.body || tc.result || tc.payload?.message || 'Hospital notification delivered.'
               setWhatsAppMessages((prev) => [
                 ...prev,
                 {
@@ -189,11 +357,11 @@ function CoveConsole() {
       }
       voiceWsRef.current = ws
     },
-    [ttsEnabled, enqueueTts]
+    [enqueueTts]
   )
 
   // Handle incoming backend turn response
-  const handleProcessBackendTurnResponse = (res: TurnResponse) => {
+  const handleProcessBackendTurnResponse = (res: TurnResponse, alreadyStreamedChunks = false) => {
     const isEscalation = Boolean(res.escalation)
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
@@ -202,7 +370,7 @@ function CoveConsole() {
       const newTurn: TurnDialogue = {
         id: `ai-${Date.now()}`,
         speaker: isEscalation ? 'system' : 'cove',
-        speakerName: isEscalation ? 'Sub-1s Safety Gate' : 'Cove Voice',
+        speakerName: isEscalation ? 'Sub-1s Safety Gate' : 'Asha (Cove Voice)',
         text: res.reply,
         timestamp: now,
         sentiment: isEscalation ? 'urgent' : 'positive',
@@ -224,7 +392,7 @@ function CoveConsole() {
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ])
-    } else if (ttsEnabled && res.reply) {
+    } else if (!alreadyStreamedChunks && ttsEnabledRef.current && res.reply) {
       enqueueTts(res.reply, res.language)
     }
 
@@ -233,15 +401,18 @@ function CoveConsole() {
     }
   }
 
-  // Create real backend journey
-  const startNewBackendJourney = async (forcedLang?: 'en' | 'hi' | 'auto', preserveExistingDialogue = false) => {
+  // Create real backend journey (auto-links logged-in patient profile so Asha never asks name/phone again)
+  const startNewBackendJourney = useCallback(async (forcedLang?: 'en' | 'hi' | 'auto') => {
     const lang = forcedLang || currentLanguage
+    const firstName = user.full_name.split(' ')[0] || user.full_name
+    const maskedPhone = user.phone ? `+91 ••••••${user.phone.slice(-4)}` : 'Verified'
     try {
       const res = await api<{ journey_id: string; current_state: string; active_channel: string }>('/api/journeys', {
         method: 'POST',
         body: JSON.stringify({
           channel: 'voice',
           language: lang === 'auto' ? 'en' : lang,
+          patient_id: isPatient ? user.patient_id : undefined,
         }),
       })
 
@@ -249,9 +420,11 @@ function CoveConsole() {
       const initialDialogue: TurnDialogue[] = [
         {
           id: `sys-${Date.now()}`,
-          speaker: 'system',
-          speakerName: 'Cove Orchestrator',
-          text: `Live session started (${res.journey_id}). Connected to hospital orchestrator.`,
+          speaker: 'cove',
+          speakerName: 'Asha (Cove Voice)',
+          text: isPatient
+            ? `Namaste ${firstName}! Your profile is already verified (${maskedPhone}), so you don't need to repeat your name or phone number. Tap Speak and tell me how I can help today.`
+            : `Inbound voice call initiated. Session ID: ${res.journey_id}. Listening for caller intent...`,
           timestamp: now,
         },
       ]
@@ -259,12 +432,22 @@ function CoveConsole() {
       setJourneyData((prev) => ({
         ...prev,
         id: res.journey_id,
-        journeyTag: 'Live Active Inbound Call',
-        title: 'Live Voice Session (Inbound Reception)',
-        subtitle: `Real-time patient intake session on session ${res.journey_id}.`,
-        activeStageId: 'INTENT_CLASSIFICATION',
-        turnStatus: preserveExistingDialogue ? 'thinking' : 'listening',
-        dialogue: preserveExistingDialogue ? prev.dialogue : initialDialogue,
+        journeyTag: isPatient ? 'Personal Voice Session' : 'Live Active Inbound Call',
+        title: isPatient ? `Voice Care for ${user.full_name}` : 'Live Voice Session (Inbound Reception)',
+        subtitle: `Session ${res.journey_id}`,
+        callerName: isPatient ? user.full_name : prev.callerName,
+        callerNumberMasked: isPatient ? maskedPhone : prev.callerNumberMasked,
+        patient: isPatient
+          ? {
+              ...prev.patient,
+              uhid: user.patient_id || prev.patient.uhid,
+              fullName: user.full_name,
+              phoneMasked: maskedPhone,
+            }
+          : prev.patient,
+        activeStageId: isPatient ? 'PRE_VISIT_INTAKE' : 'INTENT_CLASSIFICATION',
+        turnStatus: 'listening',
+        dialogue: initialDialogue,
         escalation: {
           isActive: false,
           urgency: 'STANDARD',
@@ -280,9 +463,58 @@ function CoveConsole() {
       connectVoiceWs(res.journey_id)
       return res.journey_id
     } catch {
-      return null
+      const localId = `JRN-LOCAL-${Date.now().toString(36).toUpperCase()}`
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      setJourneyData((prev) => ({
+        ...prev,
+        id: localId,
+        journeyTag: 'Interactive Voice Session',
+        title: isPatient ? `Voice Care for ${user.full_name}` : 'Interactive Voice Session (Standalone Mode)',
+        subtitle: `Session ${localId}.`,
+        callerName: isPatient ? user.full_name : prev.callerName,
+        callerNumberMasked: isPatient ? maskedPhone : prev.callerNumberMasked,
+        patient: isPatient
+          ? {
+              ...prev.patient,
+              uhid: user.patient_id || prev.patient.uhid,
+              fullName: user.full_name,
+              phoneMasked: maskedPhone,
+            }
+          : prev.patient,
+        activeStageId: isPatient ? 'PRE_VISIT_INTAKE' : 'INTENT_CLASSIFICATION',
+        turnStatus: 'listening',
+        dialogue: [
+          {
+            id: `sys-${Date.now()}`,
+            speaker: 'cove',
+            speakerName: 'Asha (Cove Voice)',
+            text: isPatient
+              ? `Namaste ${firstName}! Your profile is recognized (${maskedPhone}). Just tap Speak and tell me what you need.`
+              : `Voice session ${localId} started. Speak using your mic or type below.`,
+            timestamp: now,
+          },
+        ],
+        escalation: {
+          isActive: false,
+          urgency: 'STANDARD',
+          triggerPhrase: 'None',
+          triggerCategory: 'Operational Intake',
+          detectionLatencyMs: 0,
+          suggestedAction: 'Active demo session.',
+          assignedTo: 'Automated Operations Desk',
+          triageNotes: 'Standalone interactive session.',
+        },
+      }))
+      return localId
     }
-  }
+  }, [connectVoiceWs, currentLanguage, isPatient, user.full_name, user.patient_id, user.phone])
+
+  // Auto-start a pre-authenticated voice session whenever a patient signs in
+  useEffect(() => {
+    if (isPatient) {
+      startNewBackendJourney()
+    }
+  }, [isPatient, user.user_id])
 
   // Switch between sample journeys or live call
   const handleSelectJourney = (key: string, liveJourneyId?: string) => {
@@ -339,9 +571,7 @@ function CoveConsole() {
 
   // Barge-In Interrupt Action
   const handleBargeIn = useCallback(() => {
-    window.speechSynthesis.cancel()
-    ttsQueueRef.current = []
-    isSpeakingRef.current = false
+    stopAllSpeech()
 
     setJourneyData((prev) => ({
       ...prev,
@@ -364,15 +594,27 @@ function CoveConsole() {
     if (journeyData.id) {
       api(`/api/journeys/${journeyData.id}/barge-in`, { method: 'POST' }).catch(() => {})
     }
-  }, [journeyData.id])
+  }, [journeyData.id, stopAllSpeech])
 
-  // Web Speech API Voice hook for streaming mic input
-  const { startListening, stopListening } = useVoice({
+  // Dual-mode Voice hook (prefers ElevenLabs Scribe STT when configured for high EN/HI/Hinglish accuracy, with Web Speech fallback)
+  const {
+    sttMode,
+    micError,
+    clearMicError,
+    energy,
+    startListening,
+    stopListening,
+    commitRecordedTurn,
+  } = useVoice({
     language: currentLanguage === 'hi' ? 'hi-IN' : 'en-IN',
+    preferRecorder: elevenLabsConfigured,
+    isAssistantSpeaking: journeyData.turnStatus === 'speaking',
     onTranscript: (text, final) => {
       if (final) {
         setInterimTranscript('')
-        handleSendTextTurn(text, 'voice')
+        if (text.trim().length > 1) {
+          handleSendTextTurn(text.trim(), 'voice')
+        }
       } else {
         setInterimTranscript(text)
         if (voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
@@ -381,27 +623,83 @@ function CoveConsole() {
       }
     },
     onVADSilence: () => {
-      if (interimTranscript.trim()) {
-        const text = interimTranscript.trim()
-        setInterimTranscript('')
-        handleSendTextTurn(text, 'voice')
+      // In browser_asr mode, restart recognition cleanly only if an interim phrase lingered without finalizing
+      const pending = interimRef.current.trim()
+      if (pending) {
+        commitRecordedTurn()
+      }
+    },
+    onAudioCaptured: async (blob) => {
+      if (!elevenLabsConfiguredRef.current) {
+        setSttCustomError('Voice recognition is unavailable in this browser window. Please type below or use Chrome/Edge.')
+        return
+      }
+      setIsTranscribing(true)
+      setSttCustomError(null)
+      try {
+        const res = await transcribeWithBackendStt(blob, currentLanguage)
+        if (res.text) {
+          handleSendTextTurn(res.text, 'voice')
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Voice transcription failed.'
+        if (msg.includes('quota_exceeded') || msg.includes('credits remaining') || msg.includes('(401)')) {
+          setElevenLabsConfigured(false)
+          elevenLabsConfiguredRef.current = false
+          setSttCustomError(
+            'ElevenLabs credits are exhausted on this account — switched automatically to free Browser Voice mode. Tap Speak again or type below.'
+          )
+          stopListening()
+          setIsLiveMicActive(false)
+        } else if (
+          msg.includes('(502)') ||
+          msg.includes('(503)') ||
+          msg.includes('Unable to reach ElevenLabs')
+        ) {
+          setElevenLabsConfigured(false)
+          elevenLabsConfiguredRef.current = false
+          setSttCustomError(
+            'ElevenLabs voice service is unreachable right now — switched automatically to free Browser Voice mode. Tap Speak again or type below.'
+          )
+          stopListening()
+          setIsLiveMicActive(false)
+        } else {
+          setSttCustomError(msg)
+        }
+      } finally {
+        setIsTranscribing(false)
+      }
+    },
+    onBargeInDetected: () => {
+      if (isSpeakingRef.current) {
+        handleBargeIn()
       }
     },
   })
 
-  const toggleLiveMic = () => {
+  const toggleLiveMic = async () => {
+    setSttCustomError(null)
     if (isLiveMicActive) {
       stopListening()
       setIsLiveMicActive(false)
+      setJourneyData((prev) => ({
+        ...prev,
+        turnStatus: prev.turnStatus === 'listening' ? 'idle' : prev.turnStatus,
+      }))
     } else {
+      // Immediately halt any ongoing AI speech when user taps Voice Listening
+      const wasSpeaking = isSpeakingRef.current || journeyData.turnStatus === 'speaking'
+      stopAllSpeech()
+      if (wasSpeaking && voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
+        voiceWsRef.current.send(JSON.stringify({ type: 'barge_in' }))
+      }
       if (!journeyData.id || journeyData.id.startsWith('JRN-2026')) {
-        startNewBackendJourney().then(() => {
-          startListening()
-          setIsLiveMicActive(true)
-        })
-      } else {
-        startListening()
-        setIsLiveMicActive(true)
+        await startNewBackendJourney()
+      }
+      const started = await startListening()
+      setIsLiveMicActive(started)
+      if (started) {
+        setJourneyData((prev) => ({ ...prev, turnStatus: 'listening' }))
       }
     }
   }
@@ -439,8 +737,25 @@ function CoveConsole() {
       }))
     }
 
-    // Always use REST API for text chat turns to guarantee immediate synchronous response
-    setIsSendingTurn(true)
+    // Try WebSocket turn if open
+    if (channel === 'voice' && voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
+      voiceWsRef.current.send(
+        JSON.stringify({
+          type: 'turn',
+          text,
+          channel: 'voice',
+          language: currentLanguage,
+        })
+      )
+      return
+    }
+
+    // Otherwise use REST API
+    let activeId = journeyData.id
+    if (!activeId || activeId.startsWith('JRN-2026')) {
+      activeId = (await startNewBackendJourney()) || journeyData.id
+    }
+
     try {
       let activeId = journeyData.id
       if (!activeId || activeId.startsWith('JRN-2026')) {
@@ -456,29 +771,21 @@ function CoveConsole() {
         body: JSON.stringify({
           text,
           channel,
-          language: currentLanguage === 'auto' ? 'en' : currentLanguage,
+          language: currentLanguage,
         }),
       })
       handleProcessBackendTurnResponse(res)
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Connection error'
-      setJourneyData((prev) => ({
-        ...prev,
-        turnStatus: 'idle',
-        dialogue: [
-          ...prev.dialogue,
-          {
-            id: `err-${Date.now()}`,
-            speaker: 'system',
-            speakerName: 'Connection Error',
-            text: `Unable to reach Cove backend (${errMsg}). Please verify the server is running and try again.`,
-            timestamp: now,
-            sentiment: 'urgent',
-          },
-        ],
-      }))
-    } finally {
-      setIsSendingTurn(false)
+    } catch {
+      const localRes = processLocalDemoTurn(
+        activeId,
+        text,
+        channel,
+        currentLanguage,
+        isPatient
+          ? { fullName: user.full_name, phone: user.phone, patientId: user.patient_id }
+          : undefined
+      )
+      handleProcessBackendTurnResponse(localRes)
     }
   }
 
@@ -525,78 +832,312 @@ function CoveConsole() {
     setIsSafetyDrawerOpen(false)
   }
 
+  const voiceSettingsModal = isVoiceModalOpen ? (
+    <div className="fixed inset-0 z-50 bg-cove-noir/50 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white border border-cove-mauve/30 rounded-2xl shadow-cove-deep max-w-md w-full p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-cove-mauve/20 pb-3">
+          <div>
+            <h3 className="font-serif font-semibold text-base text-cove-noir">ElevenLabs Voice Settings</h3>
+            <p className="text-[11px] text-cove-mauve">Select Asha&apos;s voice or test speech playback</p>
+          </div>
+          <button
+            onClick={() => setIsVoiceModalOpen(false)}
+            className="text-xs px-2 py-1 rounded-lg bg-cove-ivory text-cove-noir hover:bg-cove-sand/40"
+          >
+            Close
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-cove-noir mb-1">ElevenLabs Voice</label>
+            <select
+              value={selectedVoiceId}
+              onChange={(e) => setSelectedVoiceId(e.target.value)}
+              className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
+            >
+              {voiceOptions.map((v) => (
+                <option key={v.voice_id} value={v.voice_id}>
+                  {v.name} {v.accent ? `(${v.accent})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {isAdmin && (
+            <div>
+              <label className="block text-xs font-medium text-cove-noir mb-1">
+                ElevenLabs API Key {elevenLabsConfigured && <span className="text-cove-success">(Configured)</span>}
+              </label>
+              <input
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder={elevenLabsConfigured ? '•••••••• (leave blank to keep current key)' : 'sk_...'}
+                className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
+              />
+              <p className="text-[10px] text-cove-mauve mt-1">
+                Optional Admin integration — saved on the backend server only.
+              </p>
+            </div>
+          )}
+
+          {voiceSaveStatus && (
+            <div className="text-xs px-3 py-2 rounded-xl bg-cove-ivory border border-cove-mauve/25 text-cove-noir">
+              {voiceSaveStatus}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-2 border-t border-cove-mauve/20">
+          <button
+            type="button"
+            onClick={async () => {
+              setVoiceSaveStatus('Testing ElevenLabs voice...')
+              try {
+                const blob = await fetchElevenLabsTts(
+                  'Namaste! I am Asha from ArogyaCare Front Desk. How may I assist you today?',
+                  selectedVoiceId,
+                  'en'
+                )
+                const url = URL.createObjectURL(blob)
+                const audio = new Audio(url)
+                audio.onended = () => URL.revokeObjectURL(url)
+                await audio.play()
+                setVoiceSaveStatus('ElevenLabs voice is working!')
+              } catch (err) {
+                setVoiceSaveStatus(err instanceof Error ? err.message : 'Test failed — check API key.')
+              }
+            }}
+            className="btn-cove-ghost text-xs"
+          >
+            Test Voice
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              setVoiceSaveStatus('Saving...')
+              try {
+                const payload: { voice_id: string; api_key?: string } = { voice_id: selectedVoiceId }
+                if (isAdmin && apiKeyInput.trim()) payload.api_key = apiKeyInput.trim()
+                const cfg = await api<VoiceConfig>('/api/voice/config', {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                })
+                setElevenLabsConfigured(cfg.elevenlabs_configured)
+                setApiKeyInput('')
+                loadVoiceSetup()
+                setVoiceSaveStatus(
+                  cfg.elevenlabs_configured
+                    ? 'Saved! ElevenLabs voice is active.'
+                    : 'Voice selection saved.'
+                )
+              } catch (err) {
+                setVoiceSaveStatus(err instanceof Error ? err.message : 'Failed to save voice settings.')
+              }
+            }}
+            className="px-4 py-2 rounded-xl bg-cove-plum text-cove-ivory text-xs font-medium hover:bg-cove-noir"
+          >
+            Save Settings
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null
+
+  if (isPatient) {
+    return (
+      <>
+        <PatientPortalView
+          user={user}
+          onLogout={() => {
+            stopAllSpeech()
+            if (isLiveMicActive) {
+              stopListening()
+              setIsLiveMicActive(false)
+            }
+            onLogout()
+          }}
+          journey={journeyData}
+          isLiveMicActive={isLiveMicActive}
+          onToggleLiveMic={toggleLiveMic}
+          onCommitRecordedTurn={commitRecordedTurn}
+          onBargeIn={handleBargeIn}
+          micEnergy={energy}
+          sttMode={sttMode}
+          isTranscribing={isTranscribing}
+          interimTranscript={interimTranscript}
+          micError={sttCustomError || micError}
+          onClearMicError={() => {
+            setSttCustomError(null)
+            clearMicError()
+          }}
+          onSendTextTurn={handleSendTextTurn}
+          onResetCall={() => {
+            stopAllSpeech()
+            startNewBackendJourney()
+          }}
+          currentLanguage={currentLanguage}
+          onSelectLanguage={setCurrentLanguage}
+          ttsEnabled={ttsEnabled}
+          onToggleTts={() => {
+            if (ttsEnabled) stopAllSpeech()
+            setTtsEnabled(!ttsEnabled)
+          }}
+          voiceOptions={voiceOptions}
+          selectedVoiceId={selectedVoiceId}
+          onSelectVoice={async (vid) => {
+            setSelectedVoiceId(vid)
+            await api('/api/voice/config', {
+              method: 'POST',
+              body: JSON.stringify({ voice_id: vid }),
+            }).catch(() => {})
+          }}
+          elevenLabsConfigured={elevenLabsConfigured}
+          onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
+          whatsAppMessages={whatsAppMessages}
+        />
+        {voiceSettingsModal}
+      </>
+    )
+  }
+
   return (
-    <div className="min-h-screen bg-cove-ivory text-cove-noir flex flex-col font-sans selection:bg-cove-sand selection:text-cove-noir">
-      {/* 1. Cove Brand Top Header */}
-      <CoveHeader
-        currentTab={currentTab}
-        onTabChange={setCurrentTab}
-        selectedJourneyKey={selectedJourneyKey}
-        onJourneyChange={handleSelectJourney}
-        isLiveMicActive={isLiveMicActive}
-        onToggleLiveMic={toggleLiveMic}
-        hasCriticalAlert={journeyData.escalation.isActive}
-      />
+    <div
+      className={`relative bg-cove-ivory text-cove-noir flex flex-col font-sans selection:bg-cove-sand selection:text-cove-noir overflow-x-hidden ${
+        currentTab === 'operations' ? 'min-h-screen lg:h-screen lg:overflow-hidden' : 'min-h-screen'
+      }`}
+    >
+      {/* Same Interactive ShapeGrid Backdrop as Landing Page */}
+      <div className="fixed inset-0 pointer-events-none z-0">
+        <ShapeGrid
+          shape="hexagon"
+          direction="diagonal"
+          lineColor="rgba(138, 108, 134, 0.22)"
+          hoverColor="#4C324B"
+          hoverFillColor="#E6C8B2"
+          fillOpacity={0.22}
+          cellSize={46}
+          lineWidth={1}
+          speed={0.2}
+          glow={0}
+          twinkle={0}
+          fade={0.95}
+          clickCascade={true}
+        />
+      </div>
 
-      {/* 2. Active Voice Call Monitor Bar */}
-      <ActiveCallBar
-        journey={journeyData}
-        onBargeIn={handleBargeIn}
-        isMicMuted={isMicMuted}
-        onToggleMute={() => setIsMicMuted(!isMicMuted)}
-        isAiMuted={!ttsEnabled}
-        onToggleAiMute={handleToggleAiMute}
-        onEndCall={() => {
-          startNewBackendJourney()
-        }}
-        onSelectLanguage={(l) => {
-          setCurrentLanguage(l)
-          if (l === 'hi') handleSelectJourney('journey_b')
-          else handleSelectJourney('journey_a')
-        }}
-        currentLanguage={currentLanguage}
-      />
+      <div className="relative z-10 flex-1 flex flex-col min-h-0">
+        {/* 1. Clean Floating Brand Top Header */}
+        <CoveHeader
+          currentTab={currentTab}
+          onTabChange={setCurrentTab}
+          selectedJourneyKey={selectedJourneyKey}
+          onJourneyChange={handleSelectJourney}
+          isLiveMicActive={isLiveMicActive}
+          onToggleLiveMic={toggleLiveMic}
+          hasCriticalAlert={journeyData.escalation.isActive}
+          onOpenVoiceSettings={isAdmin ? () => setIsVoiceModalOpen(true) : undefined}
+        />
 
-      {/* 3. Persistent 8-Stage Patient-Journey State Machine Stepper */}
-      <JourneyStepper
-        activeStageId={journeyData.activeStageId}
-        onSelectStage={handleSelectStage}
-      />
+        {/* 2. Sleek Active Voice Call Monitor Bar (Front Desk Reception Console only) */}
+        {user.role === 'staff' && currentTab === 'operations' && (
+          <>
+            <ActiveCallBar
+              journey={journeyData}
+              onBargeIn={handleBargeIn}
+              isLiveMicActive={isLiveMicActive}
+              onToggleMic={toggleLiveMic}
+              micEnergy={energy}
+              onEndCall={() => {
+                stopAllSpeech()
+                if (isLiveMicActive) {
+                  stopListening()
+                  setIsLiveMicActive(false)
+                }
+                startNewBackendJourney()
+              }}
+              onSelectLanguage={(l) => setCurrentLanguage(l)}
+              currentLanguage={currentLanguage}
+              voiceOptions={voiceOptions}
+              selectedVoiceId={selectedVoiceId}
+              onSelectVoice={async (vid) => {
+                setSelectedVoiceId(vid)
+                await api('/api/voice/config', {
+                  method: 'POST',
+                  body: JSON.stringify({ voice_id: vid }),
+                }).catch(() => {})
+              }}
+              elevenLabsConfigured={elevenLabsConfigured}
+              onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
+            />
 
-      {/* 4. Main Views Canvas */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-        {currentTab === 'operations' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* 3. Clean Patient-Journey Stepper */}
+            <JourneyStepper
+              activeStageId={journeyData.activeStageId}
+              onSelectStage={handleSelectStage}
+            />
+          </>
+        )}
+
+        {/* 4. Main Views Canvas */}
+        <main
+          className={`flex-1 max-w-[1680px] w-full mx-auto px-5 sm:px-8 ${
+            user.role === 'staff' && currentTab === 'operations' ? 'py-3.5 min-h-0 lg:overflow-hidden' : 'py-6'
+          }`}
+        >
+        {user.role === 'staff' && currentTab === 'operations' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-full lg:min-h-0">
             {/* Left Column: Live Conversation & Voice Stream (6 cols) */}
-            <div className="lg:col-span-6">
+            <div className="lg:col-span-6 lg:h-full lg:min-h-0">
               <ConversationPanel
                 dialogue={journeyData.dialogue}
                 onSendTextTurn={(text) => handleSendTextTurn(text, 'voice')}
                 interimTranscript={interimTranscript}
-                isListening={journeyData.turnStatus === 'listening'}
+                isListening={isLiveMicActive || journeyData.turnStatus === 'listening'}
+                isLiveMicActive={isLiveMicActive}
+                onToggleLiveMic={toggleLiveMic}
+                onCommitRecordedTurn={commitRecordedTurn}
+                sttMode={sttMode}
+                isTranscribing={isTranscribing}
+                micError={sttCustomError || micError}
+                onClearMicError={() => {
+                  setSttCustomError(null)
+                  clearMicError()
+                }}
+                elevenLabsConfigured={elevenLabsConfigured}
                 onToggleWhatsApp={() => setIsWhatsAppOpen(!isWhatsAppOpen)}
                 isWhatsAppOpen={isWhatsAppOpen}
                 demoScenarios={demoScenarios}
                 onRunScenario={handleRunDemoScenario}
                 runningScenarioId={runningScenarioId}
-                onResetJourney={() => startNewBackendJourney()}
+                onResetJourney={() => {
+                  stopAllSpeech()
+                  startNewBackendJourney()
+                }}
                 ttsEnabled={ttsEnabled}
-                onToggleTts={handleToggleAiMute}
-                isSending={isSendingTurn}
+                onToggleTts={() => {
+                  if (ttsEnabled) stopAllSpeech()
+                  setTtsEnabled(!ttsEnabled)
+                }}
               />
             </div>
 
             {/* Right Column: Extracted Context & Hospital Tool Actions (6 cols) */}
-            <div className="lg:col-span-6">
+            <div className="lg:col-span-6 lg:h-full lg:min-h-0">
               <ExtractedContextPanel journey={journeyData} />
             </div>
           </div>
         ) : (
-          /* View 2: Supervisor & Analytics Overview */
+          /* Role-Differentiated Staff / Nurse / Admin Operations Workspace */
           <SupervisorAnalyticsView
+            userRole={user.role as 'staff' | 'nurse' | 'admin'}
+            activeTab={currentTab}
             onSelectJourney={(key, liveId) => {
-              handleSelectJourney(key, liveId)
-              setCurrentTab('operations')
+              if (user.role === 'staff') {
+                handleSelectJourney(key, liveId)
+                setCurrentTab('operations')
+              }
             }}
           />
         )}
@@ -622,31 +1163,10 @@ function CoveConsole() {
         onCompleteTransfer={handleCompleteTransfer}
       />
 
-      {/* 7. Brand Footer Ethos Bar */}
-      <footer className="w-full bg-cove-noir text-cove-ivory border-t border-cove-plum/40 py-3 px-6 mt-auto">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between text-xs gap-2">
-          <div className="flex items-center gap-2">
-            <span className="font-serif font-semibold text-sm">Cove</span>
-            <span className="text-cove-mauve font-mono text-[10px]">
-              The Autonomous Hospital Receptionist
-            </span>
-          </div>
+      {/* ElevenLabs Voice Settings Modal */}
+      {voiceSettingsModal}
 
-          <div className="flex items-center gap-4 text-[9px] font-mono tracking-ethos text-cove-sand uppercase">
-            <span>Trust</span>
-            <span>&bull;</span>
-            <span>Care</span>
-            <span>&bull;</span>
-            <span>Guidance</span>
-            <span>&bull;</span>
-            <span>Together</span>
-          </div>
-
-          <div className="text-[11px] font-mono text-cove-mauve">
-            Deterministic Safety Gate Active &bull; Zero Diagnosis Policy
-          </div>
-        </div>
-      </footer>
+      </div>
     </div>
   )
 }

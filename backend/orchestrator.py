@@ -16,6 +16,7 @@ from backend.knowledge import knowledge_base
 from backend.privacy import mask_dict_values, redact_text_for_logs
 from backend.safety import SafetyAssessment, evaluate_safety
 from backend.state_machine import JourneyState, transition_state
+from backend.synthetic_data import get_doctors
 from backend.tools import (
     book_appointment,
     cancel_appointment,
@@ -49,63 +50,306 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "bp": ("Cardiology", "DOC-CARD-01"),
     "ecg": ("Cardiology", "DOC-CARD-01"),
     "echo": ("Cardiology", "DOC-CARD-01"),
-    "rajesh sharma": ("Cardiology", "DOC-CARD-01"),
-    "dr sharma": ("Cardiology", "DOC-CARD-01"),
-    "dr. sharma": ("Cardiology", "DOC-CARD-01"),
+    "कार्डियोलॉजी": ("Cardiology", "DOC-CARD-01"),
+    "हृदय": ("Cardiology", "DOC-CARD-01"),
+    "दिल": ("Cardiology", "DOC-CARD-01"),
     "general medicine": ("General Medicine", "DOC-GMED-01"),
     "physician": ("General Medicine", "DOC-GMED-01"),
-    "ananya deshmukh": ("General Medicine", "DOC-GMED-01"),
-    "dr deshmukh": ("General Medicine", "DOC-GMED-01"),
-    "dr. deshmukh": ("General Medicine", "DOC-GMED-01"),
     "checkup": ("General Medicine", "DOC-GMED-01"),
     "diabetes": ("General Medicine", "DOC-GMED-01"),
     "thyroid": ("General Medicine", "DOC-GMED-01"),
+    "fever": ("General Medicine", "DOC-GMED-01"),
+    "cold": ("General Medicine", "DOC-GMED-01"),
+    "cough": ("General Medicine", "DOC-GMED-01"),
+    "headache": ("General Medicine", "DOC-GMED-01"),
+    "migraine": ("General Medicine", "DOC-GMED-01"),
+    "fatigue": ("General Medicine", "DOC-GMED-01"),
+    "weakness": ("General Medicine", "DOC-GMED-01"),
+    "जनरल मेडिसिन": ("General Medicine", "DOC-GMED-01"),
+    "सामान्य चिकित्सा": ("General Medicine", "DOC-GMED-01"),
+    "फिजिशियन": ("General Medicine", "DOC-GMED-01"),
     "orthopedics": ("Orthopedics", "DOC-ORTH-01"),
+    "orthopedic": ("Orthopedics", "DOC-ORTH-01"),
     "ortho": ("Orthopedics", "DOC-ORTH-01"),
     "knee": ("Orthopedics", "DOC-ORTH-01"),
     "joint": ("Orthopedics", "DOC-ORTH-01"),
     "back pain": ("Orthopedics", "DOC-ORTH-01"),
+    "shoulder": ("Orthopedics", "DOC-ORTH-01"),
+    "ankle": ("Orthopedics", "DOC-ORTH-01"),
+    "fracture": ("Orthopedics", "DOC-ORTH-01"),
+    "sprain": ("Orthopedics", "DOC-ORTH-01"),
     "bone": ("Orthopedics", "DOC-ORTH-01"),
     "ghutne": ("Orthopedics", "DOC-ORTH-01"),
-    "vikramaditya rao": ("Orthopedics", "DOC-ORTH-01"),
-    "dr rao": ("Orthopedics", "DOC-ORTH-01"),
+    "ऑर्थोपेडिक्स": ("Orthopedics", "DOC-ORTH-01"),
+    "हड्डी": ("Orthopedics", "DOC-ORTH-01"),
+    "घुटने": ("Orthopedics", "DOC-ORTH-01"),
+    "जोड़ों": ("Orthopedics", "DOC-ORTH-01"),
     "pediatrics": ("Pediatrics", "DOC-PEDI-01"),
+    "pediatric": ("Pediatrics", "DOC-PEDI-01"),
     "child": ("Pediatrics", "DOC-PEDI-01"),
     "baby": ("Pediatrics", "DOC-PEDI-01"),
     "bachcha": ("Pediatrics", "DOC-PEDI-01"),
     "vaccination": ("Pediatrics", "DOC-PEDI-01"),
-    "meera iyer": ("Pediatrics", "DOC-PEDI-01"),
-    "dr iyer": ("Pediatrics", "DOC-PEDI-01"),
+    "पीडियाट्रिक्स": ("Pediatrics", "DOC-PEDI-01"),
+    "बच्चों": ("Pediatrics", "DOC-PEDI-01"),
+    "शिशु": ("Pediatrics", "DOC-PEDI-01"),
+    "टीकाकरण": ("Pediatrics", "DOC-PEDI-01"),
     "gynecology": ("Gynecology", "DOC-GYNA-01"),
     "obg": ("Gynecology", "DOC-GYNA-01"),
     "pregnancy": ("Gynecology", "DOC-GYNA-01"),
     "anc": ("Gynecology", "DOC-GYNA-01"),
-    "priya nair": ("Gynecology", "DOC-GYNA-01"),
-    "dr nair": ("Gynecology", "DOC-GYNA-01"),
+    "गायनेकोलॉजी": ("Gynecology", "DOC-GYNA-01"),
+    "स्त्री रोग": ("Gynecology", "DOC-GYNA-01"),
+    "महिला": ("Gynecology", "DOC-GYNA-01"),
+    "गर्भावस्था": ("Gynecology", "DOC-GYNA-01"),
     "gastroenterology": ("Gastroenterology", "DOC-GAST-01"),
     "gastro": ("Gastroenterology", "DOC-GAST-01"),
     "stomach": ("Gastroenterology", "DOC-GAST-01"),
     "liver": ("Gastroenterology", "DOC-GAST-01"),
     "acidity": ("Gastroenterology", "DOC-GAST-01"),
+    "gastritis": ("Gastroenterology", "DOC-GAST-01"),
+    "heartburn": ("Gastroenterology", "DOC-GAST-01"),
+    "bloating": ("Gastroenterology", "DOC-GAST-01"),
     "endoscopy": ("Gastroenterology", "DOC-GAST-01"),
-    "arjun kulkarni": ("Gastroenterology", "DOC-GAST-01"),
-    "dr kulkarni": ("Gastroenterology", "DOC-GAST-01"),
+    "गैस्ट्रोएंटरोलॉजी": ("Gastroenterology", "DOC-GAST-01"),
+    "गैस्ट्रो": ("Gastroenterology", "DOC-GAST-01"),
+    "पेट": ("Gastroenterology", "DOC-GAST-01"),
+    "लिवर": ("Gastroenterology", "DOC-GAST-01"),
     "radiology": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "ultrasound": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "mri": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "x-ray": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "xray": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "scan": ("Radiology & Diagnostics", "DOC-RADI-01"),
-    "kavita menon": ("Radiology & Diagnostics", "DOC-RADI-01"),
-    "dr menon": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "रेडियोलॉजी": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "अल्ट्रासाउंड": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "एमआरआई": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "एक्स-रे": ("Radiology & Diagnostics", "DOC-RADI-01"),
 }
 
-MONTH_MAP = {
-    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
-    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
-    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
-    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+# Merge doctor names and aliases from the single synthetic hospital dataset
+for _doc in get_doctors():
+    _pair = (_doc["department"], _doc["doctor_id"])
+    DEPT_KEYWORDS.setdefault(_doc["department"].lower(), _pair)
+    DEPT_KEYWORDS.setdefault(_doc["name"].lower(), _pair)
+    for _alias in _doc.get("aliases", []):
+        DEPT_KEYWORDS[_alias.lower()] = _pair
+
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+_WEEKDAY_MAP = {
+    "monday": 0, "mon": 0, "somwar": 0, "somvaar": 0, "सोमवार": 0,
+    "tuesday": 1, "tue": 1, "mangalwar": 1, "mangalvaar": 1, "मंगलवार": 1,
+    "wednesday": 2, "wed": 2, "budhwar": 2, "budhvaar": 2, "बुधवार": 2,
+    "thursday": 3, "thu": 3, "guruwar": 3, "guruvaar": 3, "गुरुवार": 3,
+    "friday": 4, "fri": 4, "shukrawar": 4, "shukravaar": 4, "शुक्रवार": 4,
+    "saturday": 5, "sat": 5, "shanivar": 5, "shanivaar": 5, "शनिवार": 5,
+    "sunday": 6, "sun": 6, "ravivar": 6, "ravivaar": 6, "रविवार": 6,
 }
+
+
+def _next_weekday_iso(target_weekday: int) -> str:
+    base = datetime.now().date()
+    days_ahead = (target_weekday - base.weekday()) % 7
+    if days_ahead == 0:
+        days_ahead = 7
+    return (base + timedelta(days=days_ahead)).isoformat()
+
+MONTH_MAP = {
+    "jan": 1, "january": 1, "janvari": 1, "janvary": 1,
+    "feb": 2, "february": 2, "febuary": 2, "farvari": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "aprail": 4,
+    "may": 5, "mai": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "julai": 7,
+    "aug": 8, "august": 8, "agast": 8, "augst": 8,
+    "sep": 9, "sept": 9, "september": 9, "septmber": 9, "sitambar": 9,
+    "oct": 10, "october": 10, "aktubar": 10,
+    "nov": 11, "november": 11, "navambar": 11,
+    "dec": 12, "december": 12, "disambar": 12,
+}
+
+_CARDINALS_0_19 = {
+    "zero": 0, "oh": 0, "o": 0,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+}
+_TENS_MAP = {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_ORDINALS_MAP = {
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+    "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+    "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14, "fifteenth": 15,
+    "sixteenth": 16, "seventeenth": 17, "eighteenth": 18, "nineteenth": 19,
+    "twentieth": 20, "thirtieth": 30,
+    "twenty first": 21, "twenty-first": 21, "twenty second": 22, "twenty-second": 22,
+    "twenty third": 23, "twenty-third": 23, "twenty fourth": 24, "twenty-fourth": 24,
+    "twenty fifth": 25, "twenty-fifth": 25, "twenty sixth": 26, "twenty-sixth": 26,
+    "twenty seventh": 27, "twenty-seventh": 27, "twenty eighth": 28, "twenty-eighth": 28,
+    "twenty ninth": 29, "twenty-ninth": 29, "thirty first": 31, "thirty-first": 31,
+}
+
+
+def _valid_past_date(year: int, month: int, day: int, today: str) -> str | None:
+    if year < 1900 or month < 1 or month > 12 or day < 1 or day > 31:
+        return None
+    try:
+        iso = datetime(year, month, day).strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+    return iso if iso < today else None
+
+
+def _expand_year(year_str: str, today_year: int) -> int:
+    y = int(year_str)
+    if len(year_str) == 2:
+        return (2000 + y) if y <= (today_year % 100) else (1900 + y)
+    return y
+
+
+def _normalize_spoken_date_words(text: str) -> str:
+    """Convert spoken English/STT date words (e.g. 'fourteenth august two thousand seven') to digits."""
+    s = text.lower()
+    # Spoken 4-digit years: 'two thousand [and] seven', 'nineteen eighty eight', 'twenty oh seven'
+    two_digit_words = {**_CARDINALS_0_19}
+    for tens_w, tens_v in _TENS_MAP.items():
+        two_digit_words[tens_w] = tens_v
+        for ones_w, ones_v in _CARDINALS_0_19.items():
+            if 1 <= ones_v <= 9:
+                two_digit_words[f"{tens_w} {ones_w}"] = tens_v + ones_v
+                two_digit_words[f"{tens_w}-{ones_w}"] = tens_v + ones_v
+
+    def _repl_2k(m: re.Match[str]) -> str:
+        tail = m.group(1)
+        if not tail:
+            return "2000"
+        val = two_digit_words.get(tail.strip())
+        return str(2000 + val) if val is not None and val < 100 else m.group(0)
+
+    tail_pat = "|".join(sorted(two_digit_words.keys(), key=len, reverse=True))
+    s = re.sub(rf"\btwo\s+thousand(?:\s+and)?(?:\s+({tail_pat}))?\b", _repl_2k, s)
+
+    def _repl_century(prefix: int):
+        def _inner(m: re.Match[str]) -> str:
+            g1 = m.group(1)
+            if g1 == "hundred":
+                return str(prefix * 100)
+            if g1.startswith("oh ") or g1.startswith("o ") or g1.startswith("zero "):
+                digit = _CARDINALS_0_19.get(g1.split()[-1])
+                if digit is not None and 0 <= digit <= 9:
+                    return str(prefix * 100 + digit)
+            val = two_digit_words.get(g1)
+            if val is not None and 0 <= val <= 99:
+                return str(prefix * 100 + val)
+            return m.group(0)
+        return _inner
+
+    century_tail = rf"(?:hundred|(?:oh|o|zero)\s+(?:one|two|three|four|five|six|seven|eight|nine)|{tail_pat})"
+    s = re.sub(rf"\bnineteen\s+({century_tail})\b", _repl_century(19), s)
+    s = re.sub(rf"\btwenty\s+(hundred|(?:oh|o|zero)\s+(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:\s+(?:one|two|three|four|five|six|seven|eight|nine))?)\b", _repl_century(20), s)
+
+    # Ordinals ('fourteenth', 'twenty-second')
+    ord_pat = "|".join(sorted(_ORDINALS_MAP.keys(), key=len, reverse=True))
+    s = re.sub(rf"\b({ord_pat})\b", lambda m: str(_ORDINALS_MAP[m.group(1)]), s)
+
+    # Remaining day/month cardinals ('twenty four' -> 24, 'oh eight' -> 08, 'fourteen' -> 14)
+    s = re.sub(
+        r"\b(?:oh|o|zero)\s+(one|two|three|four|five|six|seven|eight|nine)\b",
+        lambda m: f"0{_CARDINALS_0_19[m.group(1)]}",
+        s,
+    )
+    card_pat = "|".join(sorted(two_digit_words.keys(), key=len, reverse=True))
+    s = re.sub(rf"\b({card_pat})\b", lambda m: str(two_digit_words[m.group(1)]), s)
+    return s
+
+
+def parse_flexible_dob(text: str, today: str, awaiting_dob: bool = False) -> tuple[str | None, str | None]:
+    """Flexibly parse DOB and optional future slot date from text, voice ASR, or Hinglish."""
+    lower = text.lower()
+    has_dob_cue = bool(re.search(r"\b(dob|d\.o\.b|birth|born|birthday|janam|tarikh|date of birth)\b", lower))
+    allow_relaxed = awaiting_dob or has_dob_cue
+
+    # Normalize spoken words only when useful so normal text stays fast
+    norm = _normalize_spoken_date_words(text)
+    today_year = int(today[:4])
+    month_pat = "|".join(sorted(MONTH_MAP.keys(), key=len, reverse=True))
+
+    cand_dob: str | None = None
+    slot_date: str | None = None
+
+    # 1. Year-first (YYYY-MM-DD, YYYY / MM / DD, YYYY.MM.DD, or space-separated when relaxed)
+    sep_y = r"(?:\s*[-/.]\s*|\s+)" if allow_relaxed else r"\s*[-/.]\s*"
+    for m in re.finditer(rf"(?<!\d)((?:19|20)\d{{2}}){sep_y}(\d{{1,2}}){sep_y}(\d{{1,2}})(?!\d)", norm):
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            try:
+                iso = datetime(y, mo, d).strftime("%Y-%m-%d")
+            except ValueError:
+                continue
+            if iso < today and cand_dob is None:
+                cand_dob = iso
+            elif iso >= today and slot_date is None:
+                slot_date = iso
+
+    # 2. Named Month: Day Month Year ("14th of August 2007", "14 aug 07", "14 tarikh august 2007")
+    if cand_dob is None:
+        yr_pat = r"((?:19|20)\d{2}|\d{2})" if allow_relaxed else r"((?:19|20)\d{2})"
+        nat_dmy = re.search(
+            rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?(?:\s+(?:of|tarikh))?[\s,/-]+({month_pat})\b[\s,/-]+{yr_pat}(?!\d)",
+            norm,
+        )
+        if nat_dmy:
+            d = int(nat_dmy.group(1))
+            mo = MONTH_MAP[nat_dmy.group(2)]
+            y = _expand_year(nat_dmy.group(3), today_year)
+            cand_dob = _valid_past_date(y, mo, d, today)
+
+    # 3. Named Month first: Month Day Year ("August 14th, 2007", "May 14 1988")
+    if cand_dob is None:
+        yr_pat = r"((?:19|20)\d{2}|\d{2})" if allow_relaxed else r"((?:19|20)\d{2})"
+        nat_mdy = re.search(
+            rf"\b({month_pat})\b[\s,/-]+(\d{{1,2}})(?:st|nd|rd|th)?[\s,/-]+{yr_pat}(?!\d)",
+            norm,
+        )
+        if nat_mdy:
+            mo = MONTH_MAP[nat_mdy.group(1)]
+            d = int(nat_mdy.group(2))
+            y = _expand_year(nat_mdy.group(3), today_year)
+            cand_dob = _valid_past_date(y, mo, d, today)
+
+    # 4. Numeric DMY or MDY with flexible spacing around '/', '-', '.', or spaces
+    if cand_dob is None:
+        sep_d = r"(?:\s*[-/.]\s*|\s+)" if allow_relaxed else r"\s*[-/.]\s*"
+        yr_pat = r"((?:19|20)\d{2}|\d{2})" if allow_relaxed else r"((?:19|20)\d{2})"
+        for m in re.finditer(rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?{sep_d}(\d{{1,2}}){sep_d}{yr_pat}(?!\d)", norm):
+            a, b = int(m.group(1)), int(m.group(2))
+            y = _expand_year(m.group(3), today_year)
+            # Prefer DD/MM/YYYY (Indian standard), fall back to MM/DD/YYYY if b > 12 and a <= 12
+            cand = _valid_past_date(y, b, a, today)
+            if cand is None and a <= 12 and b > 12:
+                cand = _valid_past_date(y, a, b, today)
+            if cand is not None:
+                cand_dob = cand
+                break
+
+    # 5. Compact 8-digit DOB (e.g. '14082007' or '20070814') when explicitly expecting DOB
+    if cand_dob is None and allow_relaxed:
+        for m in re.finditer(r"(?<!\d)(\d{8})(?!\d)", norm):
+            digits = m.group(1)
+            # Try DDMMYYYY first, then YYYYMMDD
+            cand = _valid_past_date(int(digits[4:8]), int(digits[2:4]), int(digits[0:2]), today)
+            if cand is None and digits[:2] in {"19", "20"}:
+                cand = _valid_past_date(int(digits[0:4]), int(digits[4:6]), int(digits[6:8]), today)
+            if cand is not None:
+                cand_dob = cand
+                break
+
+    return cand_dob, slot_date
 
 
 def detect_language(text: str, current_lang: str = "en") -> str:
@@ -115,11 +359,12 @@ def detect_language(text: str, current_lang: str = "en") -> str:
     hinglish_hits = len(words & HINGLISH_MARKERS)
     # Count strictly Hindi words (exclude shared English words like book/appointment/doctor/test/report)
     strict_hindi = words & {
-        "mujhe", "mera", "meri", "mere", "karna", "karni", "karein", "karo", "chahiye",
-        "batao", "batayein", "kal", "aaj", "subah", "shaam", "baje", "namaste", "ji",
+        "mujhe", "mera", "meri", "mere", "karna", "karni", "karein", "karo", "chahiye", "chahie",
+        "batao", "batayein", "bataiye", "kal", "aaj", "subah", "shaam", "baje", "namaste", "namaskar", "ji",
         "kya", "hai", "hain", "nahi", "pehle", "baad", "dikhana", "dikkat", "dard",
         "khali", "pet", "paani", "kripya", "aap", "main", "hum", "se", "ke", "liye",
         "kab", "kahan", "kitna", "paisa", "bukhar", "saans", "seene", "chhati", "badalna",
+        "kaise", "ho", "haal", "shukriya", "dhanyavaad", "madad", "parson", "parso",
     }
     if len(strict_hindi) >= 2 or (len(strict_hindi) >= 1 and hinglish_hits >= 2):
         return "hinglish"
@@ -134,6 +379,7 @@ def is_hindi_mode(lang: str) -> bool:
 
 def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, Any]:
     entities: dict[str, Any] = {}
+    text = text.translate(_DEVANAGARI_DIGITS)
     lower = text.lower()
 
     # Phone number (10 digits starting 6-9)
@@ -152,34 +398,12 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
     if apt_m:
         entities["appointment_id"] = apt_m.group(1).upper()
 
-    # DOB & future ISO date extraction (iterate all dates so future slot_date never shadows past DOB)
+    # DOB & future ISO date extraction (flexible separators, spoken words, DMY/MDY, compact digits)
     today = today_str(0)
-    cand_dob = None
-    for m in re.finditer(r"\b((?:19|20)\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", text):
-        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        iso = f"{y:04d}-{mo:02d}-{d:02d}"
-        if iso < today and cand_dob is None:
-            cand_dob = iso
-        elif iso >= today and "slot_date" not in entities:
-            entities["slot_date"] = iso
-
-    if cand_dob is None:
-        dmy_dob = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/]((?:19|20)\d{2})\b", text)
-        nat_dob = re.search(
-            r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-            r"jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+((?:19|20)\d{2})\b",
-            lower,
-        )
-        if dmy_dob:
-            d, mo, y = int(dmy_dob.group(1)), int(dmy_dob.group(2)), int(dmy_dob.group(3))
-            cand_dob = f"{y:04d}-{mo:02d}-{d:02d}"
-        elif nat_dob:
-            d = int(nat_dob.group(1))
-            mo = MONTH_MAP[nat_dob.group(2)]
-            y = int(nat_dob.group(3))
-            cand_dob = f"{y:04d}-{mo:02d}-{d:02d}"
-
-    if cand_dob and cand_dob < today:
+    cand_dob, parsed_slot_date = parse_flexible_dob(text, today, awaiting_dob=(awaiting_field == "dob"))
+    if parsed_slot_date and "slot_date" not in entities:
+        entities["slot_date"] = parsed_slot_date
+    if cand_dob:
         entities["dob"] = cand_dob
 
     # Name extraction (avoid mistaking verbs/phrases after "I am" for a person's name)
@@ -191,7 +415,7 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
         "a", "an", "the", "in", "on", "for", "new", "returning", "sorry",
     }
     explicit_name_m = re.search(
-        r"(?:my name is|patient name is|name is|mera naam|naam)\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,2})",
+        r"(?:my name is|patient name is|name is|mera naam|naam|मेरा\s+नाम|नाम)\s+([^\d,.\n]+?)(?=\s+(?:hai|hoon|hu|है|हूँ|हूं|and|my|phone|dob|for|from|to|with|और|मेरा|फ़ोन|फोन|मोबाइल)\b|$|[,.])",
         text,
         re.IGNORECASE,
     )
@@ -202,55 +426,84 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
     )
     name_m = explicit_name_m or iam_name_m
     if name_m:
-        cand = re.sub(r"\b(hai|hoon|hu|and|my|phone|dob|for|from|to|with)\b.*$", "", name_m.group(1), flags=re.IGNORECASE).strip()
+        cand = " ".join(name_m.group(1).strip().split()[:3])
         first_word = cand.split()[0].lower() if cand.split() else ""
         if len(cand) >= 2 and (explicit_name_m or first_word not in non_name_starts):
-            entities["full_name"] = cand.title()
+            entities["full_name"] = cand if any("\u0900" <= ch <= "\u097f" for ch in cand) else cand.title()
     elif awaiting_field == "full_name":
-        # Direct answer like "Karan Malhotra" or "Anjali Singh"
-        clean_words = re.findall(r"[A-Za-z]+", text)
-        stop = {"hi", "hello", "yes", "no", "my", "name", "is", "its", "it"}
+        # Direct answer like "Karan Malhotra" or "राहुल शर्मा"
+        clean_words = re.findall(r"[A-Za-z\u0900-\u097f]+", text)
+        stop = {"hi", "hello", "yes", "no", "my", "name", "is", "its", "it", "मेरा", "नाम", "है", "जी"}
         filtered = [w for w in clean_words if w.lower() not in stop]
         if 1 <= len(filtered) <= 3:
-            entities["full_name"] = " ".join(filtered).title()
+            joined = " ".join(filtered)
+            entities["full_name"] = joined if any("\u0900" <= ch <= "\u097f" for ch in joined) else joined.title()
 
-    # Department & Doctor matching
+    # Department & Doctor matching (supports English, Hinglish, and Devanagari)
     for kw, (dept, doc_id) in DEPT_KEYWORDS.items():
-        if re.search(rf"\b{re.escape(kw)}\b", lower):
+        is_ascii = all(ord(c) < 128 for c in kw)
+        matched = bool(re.search(rf"\b{re.escape(kw)}\b", lower)) if is_ascii else (kw in text)
+        if matched:
             entities["department"] = dept
             entities["doctor_id"] = doc_id
             break
 
-    # Date extraction (avoid overwriting DOB)
-    if re.search(r"\b(today|aaj)\b", lower):
+    # Date extraction (avoid overwriting DOB; supports EN, Hinglish, Devanagari, and weekdays)
+    if re.search(r"\b(today|aaj)\b", lower) or "आज" in text:
         entities["slot_date"] = today_str(0)
-    elif re.search(r"\b(day after tomorrow|parson|parso)\b", lower):
+    elif re.search(r"\b(day after tomorrow|parson|parso)\b", lower) or "परसों" in text:
         entities["slot_date"] = today_str(2)
-    elif re.search(r"\b(tomorrow|kal)\b", lower):
+    elif re.search(r"\b(tomorrow|kal)\b", lower) or "कल" in text:
         entities["slot_date"] = today_str(1)
     else:
-        future_m = re.search(r"\b(202[5-9]-\d{2}-\d{2})\b", text)
-        if future_m and future_m.group(1) >= today_str(0):
-            entities["slot_date"] = future_m.group(1)
+        for w_kw, w_idx in _WEEKDAY_MAP.items():
+            is_ascii = all(ord(c) < 128 for c in w_kw)
+            if (is_ascii and re.search(rf"\b{w_kw}\b", lower)) or (not is_ascii and w_kw in text):
+                entities["slot_date"] = _next_weekday_iso(w_idx)
+                break
+        if "slot_date" not in entities:
+            future_m = re.search(r"\b(202[5-9]-\d{2}-\d{2})\b", text)
+            if future_m and future_m.group(1) >= today_str(0):
+                entities["slot_date"] = future_m.group(1)
 
-    # Time extraction (require :mm or am/pm/baje so dates never shadow time)
-    time_m = re.search(r"\b(\d{1,2}):(\d{2})\s*(am|pm|baje)?\b", lower)
+    # Time extraction (supports HH:MM, HH.MM, HH MM, H am/pm/baje/बजे/o'clock)
+    time_m = re.search(r"\b(\d{1,2})[:.](\d{2})\s*(am|pm|baje|बजे)?", lower)
     if not time_m:
-        time_m = re.search(r"\b(\d{1,2})()\s*(am|pm|baje)\b", lower)
+        time_m = re.search(r"\b(\d{1,2})\s+(00|15|30|45)\s*(am|pm|baje|बजे)?", lower)
+    if not time_m:
+        time_m = re.search(r"\b(\d{1,2})()\s*(?:o'?clock\s*)?(am|pm|baje|बजे|o'?clock)", lower)
     if not time_m and awaiting_field == "slot_time":
         time_m = re.search(r"\b(\d{1,2})()()\b", lower)
 
     if time_m:
         hr = int(time_m.group(1))
         mn = int(time_m.group(2) or "00")
-        mer = time_m.group(3)
-        evening_hint = bool(re.search(r"\b(shaam|evening|afternoon|pm)\b", lower))
-        if (mer == "pm" or evening_hint) and hr < 12:
+        mer = (time_m.group(3) or "").lower()
+        evening_hint = bool(re.search(r"\b(shaam|evening|afternoon|dopahar|pm)\b", lower) or any(w in text for w in ("शाम", "दोपहर")))
+        morning_hint = bool(re.search(r"\b(subah|morning|am)\b", lower) or "सुबह" in text)
+        if (mer == "pm" or (evening_hint and not morning_hint)) and hr < 12:
             hr += 12
-        elif mer != "am" and hr in {1, 2, 3, 4, 5, 6}:
+        elif mer != "am" and not morning_hint and hr in {1, 2, 3, 4, 5, 6}:
             hr += 12
-        if 8 <= hr <= 20:
+        if 8 <= hr <= 20 and 0 <= mn <= 59:
             entities["slot_time"] = f"{hr:02d}:{mn:02d}"
+    elif re.search(r"\b(morning|subah)\b", lower) or "सुबह" in text:
+        entities["slot_time"] = "10:30"
+    elif re.search(r"\b(afternoon|dopahar|lunch)\b", lower) or "दोपहर" in text:
+        entities["slot_time"] = "14:30"
+    elif re.search(r"\b(evening|shaam)\b", lower) or "शाम" in text:
+        entities["slot_time"] = "16:00"
+
+    if re.search(
+        r"\b(earliest|soonest|asap|next\s+available|any\s*time|anytime|whenever|first\s*(?:one|slot)|pehle|jaldi)\b",
+        lower,
+    ) or (
+        awaiting_field == "slot_time"
+        and re.search(r"^(?:yes|yeah|yep|ok|okay|sure|haan|han|theek\s*hai|works|sounds\s*good|that\s*works)$", lower.strip())
+    ):
+        entities["prefer_earliest"] = True
+    if awaiting_field == "slot_time" and re.search(r"\b(second|2nd|doosra)\b", lower):
+        entities["slot_choice_index"] = 1
 
     # Insurance TPA extraction
     for tpa in ("Star Health", "HDFC Ergo", "ICICI Lombard", "Niva Bupa", "CGHS", "ECHS", "Self-Pay"):
@@ -281,30 +534,79 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
 
 def classify_intent(text: str, current_intent: str, awaiting_field: str | None) -> tuple[str, str]:
     """Return (intent, intent_category: administrative|logistical|urgent)."""
+    text = text.translate(_DEVANAGARI_DIGITS)
     lower = text.lower()
 
-    if re.search(r"\b(post[- ]?visit|follow[- ]?up|missed\s*(my\s*)?(appointment|visit)|no[- ]?show|recover|discharge)\b", lower):
+    if re.search(r"\b(post[- ]?visit|follow[- ]?up|missed\s*(my\s*)?(appointment|visit)|no[- ]?show|recover|discharge)\b", lower) or any(
+        w in text for w in ("फॉलो अप", "फॉलो-अप", "छूट गई", "मिस हो गई", "डिस्चार्ज")
+    ):
         return "post_visit_followup", "administrative"
-    if re.search(r"\b(reschedule|postpone|prepone|shift|change\s*(my\s*)?(appointment|slot|date|time)|badalna|shift\s*kar)\b", lower):
+
+    if re.search(r"\b(reschedule|postpone|prepone|shift|change\s*(my\s*)?(appointment|slot|date|time)|badalna|badalni|shift\s*kar)\b", lower) or any(
+        w in text for w in ("रीशेड्यूल", "बदलना", "बदलनी", "शिफ्ट", "आगे बढ़ा", "समय बदल")
+    ):
         return "reschedule_appointment", "administrative"
-    if re.search(r"\b(cancel|call\s*off)\b.*\b(appointment|booking|slot|visit)\b|\bcancel\s+it\b", lower):
+
+    if re.search(r"\b(cancel|call\s*off)\b.*\b(appointment|booking|slot|visit)\b|\bcancel\s+it\b", lower) or any(
+        w in text for w in ("रद्द", "कैंसिल")
+    ):
         return "cancel_appointment", "administrative"
-    if re.search(r"\b(check[- ]?in|i\s*(have\s*)?arrived|at\s*the\s*hospital|queue|token|waiting\s*time|wait\s*time|kahan\s*pahuncha)\b", lower):
+
+    if re.search(r"\b(check[- ]?in|i\s*(have\s*)?arrived|at\s*the\s*hospital|queue|token|waiting\s*time|wait\s*time|kahan\s*pahuncha)\b", lower) or any(
+        w in text for w in ("चेक इन", "चेक-इन", "पहुंच गया", "पहुंच गई", "कतार", "टोकन", "वेटिंग")
+    ):
         return "check_in_queue", "logistical"
-    if re.search(r"\b(bill|billing|invoice|payment|paid|lab\s*report|test\s*report|report\s*ready|report\s*status|meri\s*report)\b", lower):
+
+    if re.search(r"\b(bill|billing|invoice|payment|paid|lab\s*report|test\s*report|report\s*ready|report\s*status|meri\s*report)\b", lower) or any(
+        w in text for w in ("रिपोर्ट", "बिल", "पेमेंट", "भुगतान", "जांच रिपोर्ट")
+    ):
         return "check_billing_reports", "logistical"
-    if re.search(r"\b(prep|prepare|preparation|fasting|khali\s*pet|eat|drink|kya\s*khana|peena|instructions\s*for)\b", lower):
+
+    if re.search(r"\b(prep|prepare|preparation|fasting|khali\s*pet|eat|drink|kya\s*khana|peena|instructions\s*for)\b", lower) or any(
+        w in text for w in ("तैयारी", "खाली पेट", "क्या खाना", "क्या पीना", "फास्टिंग")
+    ):
         return "preparation_info", "logistical"
-    if re.search(r"\b(book|schedule|appointment|consult|see\s*dr|see\s*doctor|visit|register|new\s*patient|milna\s*hai)\b", lower):
+
+    if (
+        (
+            re.search(r"\b(when|what\s+time|what\s+date|check|show|view|list|remind(?:\s+me)?|remember|kab|batao|dikhao)\b", lower)
+            and re.search(r"\b(appointment|appointments|visit|visits|slot|booking)\b", lower)
+            and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available|new\s*patient)\b", lower)
+        )
+        or (
+            re.search(r"\b(upcoming|next|my)\s+(appointment|appointments|visit|visits)\b", lower)
+            and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available)\b", lower)
+        )
+        or (
+            any(w in text for w in ("मेरी अपॉइंटमेंट", "अपॉइंटमेंट कब", "अपॉइंटमेंट दिखाओ"))
+            and not any(w in text for w in ("बुक", "करनी", "करना", "रद्द", "बदल"))
+        )
+    ):
+        return "view_appointments", "logistical"
+
+    if re.search(r"\b(book|schedule|appointment|consult|see\s*dr|see\s*doctor|visit|register|new\s*patient|milna\s*hai|dikhana\s*hai)\b", lower) or any(
+        w in text for w in ("अपॉइंटमेंट", "बुक", "डॉक्टर से मिल", "दिखाना है", "पंजीकरण", "रजिस्टर", "मरीज")
+    ):
         return "book_appointment", "administrative"
-    if re.search(r"\b(hours|timing|open|parking|wheelchair|ambulance|insurance|tpa|cashless|visitor|visiting|documents|what\s*doctors|which\s*doctors|fee|fees|cost|address|where|kab\s*khulta)\b", lower):
+
+    if re.search(r"\b(hours|timing|open|parking|wheelchair|ambulance|insurance|tpa|cashless|visitor|visiting|documents|what\s*doctors|which\s*doctors|fee|fees|cost|address|where|kab\s*khulta)\b", lower) or any(
+        w in text for w in ("समय", "ओपीडी", "कब खुलता", "पार्किंग", "व्हीलचेयर", "एम्बुलेंस", "बीमा", "इंश्योरेंस", "कैशलेस", "फीस", "खर्च", "दस्तावेज", "पता", "डॉक्टर")
+    ):
         return "hospital_faq", "logistical"
-    if re.search(r"\b(hello|hi|hey|namaste|good\s*(morning|afternoon|evening)|vanakkam|namaskara)\b", lower) and len(lower.split()) <= 5:
+
+    if (
+        re.search(r"\b(hello|hi|hey|namaste|namaskar|good\s*(morning|afternoon|evening)|vanakkam|namaskara|kaise\s*h[oa]i?n?|kya\s*haal)\b", lower)
+        or any(w in text for w in ("नमस्ते", "नमस्कार", "प्रणाम", "सुप्रभात", "शुभ प्रभात", "हेलो", "हैलो", "हाय", "कैसे हो", "कैसे हैं", "क्या हाल"))
+    ) and len(lower.split()) <= 8:
         return (current_intent or "greeting"), "administrative"
-    if re.search(r"\b(thank|thanks|shukriya|dhanyavaad|ok\s*bye|goodbye|that'?s\s*all)\b", lower) and len(lower.split()) <= 6:
+
+    if (
+        re.search(r"\b(thank|thanks|shukriya|dhanyavaad|ok\s*bye|goodbye|that'?s\s*all)\b", lower)
+        or any(w in text for w in ("धन्यवाद", "शुक्रिया", "थैंक्स", "अलविदा", "ठीक है बाय"))
+    ) and len(lower.split()) <= 8:
         return "complete_call", "administrative"
 
-    if awaiting_field or current_intent in {"book_appointment", "reschedule_appointment", "check_billing_reports", "post_visit_followup"}:
+    if awaiting_field or current_intent in {"book_appointment", "reschedule_appointment", "check_billing_reports", "post_visit_followup", "view_appointments"}:
         return current_intent, "administrative"
 
     return "hospital_faq", "logistical"
@@ -313,16 +615,19 @@ def classify_intent(text: str, current_intent: str, awaiting_field: str | None) 
 def _snap_slot_time(requested: str, available_times: list[str]) -> str | None:
     if requested in available_times:
         return requested
-    # Snap within 30 minutes if exact minute differs (e.g. 10:00 -> 10:30)
+    # Never silently override an exact :00 or :30 grid slot when it is already taken;
+    # let book_appointment/reschedule_appointment report SLOT_UNAVAILABLE with alternatives.
     try:
         rh, rm = map(int, requested.split(":"))
+        if rm in {0, 30}:
+            return None
         req_mins = rh * 60 + rm
         best = None
         best_diff = 999
         for t in available_times:
             th, tm = map(int, t.split(":"))
             diff = abs((th * 60 + tm) - req_mins)
-            if diff <= 30 and diff < best_diff:
+            if diff <= 15 and diff < best_diff:
                 best = t
                 best_diff = diff
         return best
@@ -333,7 +638,18 @@ def _snap_slot_time(requested: str, available_times: list[str]) -> str | None:
 def _fmt_slots(slots: list[dict[str, Any]], hindi: bool) -> str:
     if not slots:
         return "Koi slot available nahi mila." if hindi else "No open slots were found for that window."
-    items = [f"{s['slot_date']} at {s['slot_time']} ({s['doctor_name']})" for s in slots[:3]]
+    # Pick representative morning + afternoon slots across the earliest date
+    first_date = slots[0]["slot_date"]
+    same_day = [s for s in slots if s["slot_date"] == first_date]
+    sample = same_day[:2] + same_day[-2:] if len(same_day) > 4 else same_day[:4]
+    seen: set[str] = set()
+    picked = []
+    for s in sample:
+        k = f"{s['slot_date']}_{s['slot_time']}"
+        if k not in seen:
+            seen.add(k)
+            picked.append(s)
+    items = [f"{s['slot_date']} at {s['slot_time']} ({s['doctor_name']})" for s in picked]
     return ", ".join(items)
 
 
@@ -363,6 +679,7 @@ class PatientJourneyOrchestrator:
         patient_id: str | None = None,
         initial_state: JourneyState = JourneyState.CALL_STARTED,
         seed_slots: dict[str, Any] | None = None,
+        pre_verified: bool = False,
     ) -> dict[str, Any]:
         journey_id = f"JRN-{uuid.uuid4().hex[:8].upper()}"
         now = utc_now_iso()
@@ -374,7 +691,11 @@ class PatientJourneyOrchestrator:
                 p = res["patient"]
                 slots.setdefault("full_name", p["full_name"])
                 slots.setdefault("patient_id", p["patient_id"])
+                slots.setdefault("phone", p["phone"])
                 slots.setdefault("insurance_tpa", p.get("insurance_tpa", "Self-Pay"))
+                if pre_verified:
+                    verified = 1
+                    slots.setdefault("dob", p["dob"])
                 if res.get("appointments"):
                     slots["existing_appointments"] = res["appointments"]
 
@@ -543,6 +864,7 @@ class PatientJourneyOrchestrator:
                 severity="WARNING",
                 details={"triggers": safety.matched_triggers},
             )
+            slots["awaiting_field"] = "clinical_advice_followup"
             reply = (
                 "Main ArogyaCare ki front-desk assistant hoon, doctor nahi — isliye main diagnosis ya koi dawa/dosage recommend nahi kar sakti. Kya main aapke liye Dr. Ananya Deshmukh (General Medicine) ka consultation book karoon ya aapko Triage Nurse se connect karoon?"
                 if hindi
@@ -586,9 +908,54 @@ class PatientJourneyOrchestrator:
 
         # 2. NLU: Extract entities & classify intent
         awaiting_field = slots.get("awaiting_field")
+        if awaiting_field == "clinical_advice_followup":
+            lower_u = user_text.lower()
+            wants_nurse = bool(re.search(r"\b(nurse|triage|connect|transfer|yes|yeah|yep|sure|ok|okay|haan|han|please)\b", lower_u) or "नर्स" in user_text or "हाँ" in user_text)
+            wants_doctor_only = bool(re.search(r"\b(book|doctor|consultation|appointment)\b", lower_u) or any(w in user_text for w in ("डॉक्टर", "बुक", "अपॉइंटमेंट"))) and not re.search(r"\b(nurse|triage)\b", lower_u)
+            if wants_nurse and not wants_doctor_only:
+                slots.pop("awaiting_field", None)
+                reason = "Caller requested Triage Nurse follow-up after non-clinical medication/diagnosis boundary refusal."
+                current_state = transition_state(journey_id, current_state.value, JourneyState.ESCALATED_TO_HUMAN, reason)
+                summary = _create_handoff_summary(journey, slots, reason, user_text)
+                esc = execute_tool(
+                    journey_id,
+                    "escalate_to_staff",
+                    {
+                        "journey_id": journey_id,
+                        "urgency": "STANDARD",
+                        "reason": reason,
+                        "matched_triggers": ["clinical_advice_followup_nurse"],
+                        "summary": summary,
+                        "extracted_data": slots,
+                        "patient_id": journey.get("patient_id"),
+                    },
+                    lambda **kw: __import__("backend.tools", fromlist=["escalate_to_staff"]).escalate_to_staff(**kw),
+                )
+                tool_events.append({"tool": "escalate_to_staff", "result": esc})
+                escalation_payload = esc
+                reply = (
+                    f"Zaroor, main aapko abhi hamari Triage Nurse se connect kar rahi hoon (Ticket {esc['escalation_id']}). Maine aapki details pass kar di hain."
+                    if hindi
+                    else
+                    f"Certainly — I'm connecting you to our Triage Nurse right now (Handoff {esc['escalation_id']}). I've passed along your context so you won't have to repeat yourself."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, escalation_payload,
+                )
+            if wants_doctor_only:
+                slots.pop("awaiting_field", None)
+                slots.pop("slot_time", None)
+                slots.setdefault("department", "General Medicine")
+                awaiting_field = None
+
         extracted = extract_entities(user_text, awaiting_field=awaiting_field)
         for k, v in extracted.items():
             slots[k] = v
+
+        # If user replied with a slot_time after being offered slots, fill offered_date if no date was repeated
+        if awaiting_field == "slot_time" and slots.get("slot_time") and not slots.get("slot_date"):
+            slots["slot_date"] = slots.get("offered_date") or today_str(1)
 
         # Handle intake note response when awaiting pre-visit intake reason
         if awaiting_field == "intake_reason" and len(user_text.strip()) >= 3:
@@ -602,7 +969,7 @@ class PatientJourneyOrchestrator:
         if current_state == JourneyState.CALL_STARTED:
             current_state = transition_state(journey_id, current_state.value, JourneyState.INTENT_CLASSIFIED, f"Intent: {intent}")
         preserve_active = (
-            journey["intent"] in {"book_appointment", "reschedule_appointment", "check_billing_reports"}
+            journey["intent"] in {"book_appointment", "reschedule_appointment", "check_billing_reports", "view_appointments"}
             and intent in {"hospital_faq", "preparation_info"}
             and bool(slots.get("awaiting_field"))
         )
@@ -705,7 +1072,7 @@ class PatientJourneyOrchestrator:
         verified = bool(journey.get("verified"))
 
         if not patient_id and (slots.get("phone") or slots.get("full_name")):
-            if intent in {"book_appointment", "reschedule_appointment", "cancel_appointment", "check_billing_reports", "post_visit_followup"}:
+            if intent in {"book_appointment", "reschedule_appointment", "cancel_appointment", "check_billing_reports", "post_visit_followup", "view_appointments"}:
                 current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Looking up patient identity")
             lookup_res = execute_tool(
                 journey_id,
@@ -741,6 +1108,7 @@ class PatientJourneyOrchestrator:
             tool_events.append({"tool": "verify_patient_identity", "result": ver_res})
             if ver_res.get("verified"):
                 verified = True
+                slots.pop("awaiting_field", None)
                 with db_session() as conn:
                     conn.execute("UPDATE journeys SET verified = 1 WHERE journey_id = ?", (journey_id,))
                 log_audit(journey_id, "IDENTITY_VERIFIED", "orchestrator", "INFO", {"patient_id": patient_id})
@@ -748,10 +1116,10 @@ class PatientJourneyOrchestrator:
                 slots.pop("dob", None)
                 slots["awaiting_field"] = "dob"
                 reply = (
-                    "Maaf kijiye, yeh date of birth hamare record se match nahi hui. Kripya apni sahi date of birth (DD/MM/YYYY) batayein taaki main aapki details access kar sakoon."
+                    "Maaf kijiye, yeh date of birth hamare record se match nahi hui. Kripya apni sahi date of birth batayein taaki main aapki details access kar sakoon."
                     if hindi
                     else
-                    "That date of birth didn't match our record. Could you please confirm your date of birth (e.g., DD/MM/YYYY) so I can verify your profile?"
+                    "That date of birth didn't match our record. Could you please confirm your date of birth so I can verify your profile?"
                 )
                 return self._finalize_turn(
                     journey_id, active_channel, lang, reply, current_state, safety,
@@ -761,10 +1129,15 @@ class PatientJourneyOrchestrator:
         # 6. Branch: In-Hospital Check-In & Queue Coordination
         if intent == "check_in_queue":
             current_state = transition_state(journey_id, current_state.value, JourneyState.IN_HOSPITAL_COORDINATION, "Queue & check-in coordination")
+            lower_q = user_text.lower()
+            wants_checkin = any(
+                k in lower_q
+                for k in ("check in", "check-in", "checkin", "arrived", "reached", "pahunch", "aaya", "aayi", "here for")
+            )
             q_res = execute_tool(
                 journey_id,
                 "check_in_and_queue_status",
-                {"department": slots.get("department"), "patient_id": patient_id if verified else None},
+                {"department": slots.get("department"), "patient_id": patient_id if (verified and wants_checkin) else None},
                 check_in_and_queue_status,
             )
             tool_events.append({"tool": "check_in_and_queue_status", "result": q_res})
@@ -782,11 +1155,96 @@ class PatientJourneyOrchestrator:
             else:
                 queues = q_res.get("queues", [])[:3]
                 summary = ", ".join(f"{q['department']}: {q['current_token']} (~{q['avg_wait_min']} min wait)" for q in queues)
+                if verified:
+                    reply = (
+                        f"Live OPD queue status: {summary}. Agar aap pahunch gaye hain toh batayein, main aapko check-in kar doongi."
+                        if hindi
+                        else
+                        f"Here is the live OPD queue status: {summary}. Let me know when you arrive if you'd like me to check you in."
+                    )
+                else:
+                    reply = (
+                        f"Live OPD queue status: {summary}. Check-in karne ke liye apna phone number ya patient ID batayein."
+                        if hindi
+                        else
+                        f"Here is the live OPD queue status: {summary}. Share your registered phone number and date of birth if you'd like me to check you in."
+                    )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        # 6b. Branch: View / Remind Upcoming Appointments (Strict Verification Required)
+        if intent == "view_appointments":
+            current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Verifying identity for appointment lookup")
+            if not patient_id:
+                slots["awaiting_field"] = "phone"
                 reply = (
-                    f"Live OPD queue status: {summary}. Check-in karne ke liye apna phone number ya patient ID batayein."
+                    "Aapki upcoming appointments aur reminder details dekhne ke liye pehle aapka registered phone number aur date of birth chahiye hoga."
                     if hindi
                     else
-                    f"Here is the live OPD queue status: {summary}. Share your registered phone number and date of birth if you'd like me to check you in."
+                    "To view your upcoming appointments and set reminders, please share your registered 10-digit phone number and date of birth for verification."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+            if not verified:
+                slots["awaiting_field"] = "dob"
+                reply = (
+                    f"Shukriya {slots.get('full_name', '')} ji. Privacy security ke liye kripya apni date of birth confirm karein taaki main aapki appointments dikha sakoon."
+                    if hindi
+                    else
+                    f"Thank you, {slots.get('full_name', '')}. For patient privacy, please confirm your date of birth before I share your appointment details."
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            fresh = execute_tool(
+                journey_id,
+                "lookup_patient",
+                {"patient_id": patient_id},
+                lookup_patient,
+            )
+            tool_events.append({"tool": "lookup_patient", "result": fresh})
+            appts = fresh.get("appointments", []) if fresh.get("found") else (slots.get("existing_appointments") or [])
+            slots["existing_appointments"] = appts
+            upcoming = [a for a in appts if a["status"] in {"BOOKED", "RESCHEDULED", "CHECKED_IN"}]
+            missed = [a for a in appts if a["status"] == "NO_SHOW"]
+            current_state = transition_state(journey_id, current_state.value, JourneyState.IN_HOSPITAL_COORDINATION, "Shared verified appointment schedule")
+
+            if upcoming:
+                lines = []
+                for a in upcoming[:3]:
+                    prep_note = f" | Prep: {a['procedure_code']}" if a.get("procedure_code") else ""
+                    room = a.get("room_no") or "OPD Desk"
+                    tok = a.get("token_number") or "-"
+                    lines.append(
+                        f"{a['slot_date']} at {a['slot_time']} with {a.get('doctor_name', a['doctor_id'])} ({a['department']}, Room {room}, Token {tok}, Status {a['status']}{prep_note})"
+                    )
+                joined = "; ".join(lines)
+                reply = (
+                    f"{slots.get('full_name', '')} ji, aapki upcoming appointment(s): {joined}. Time se 15 minute pehle pahunchein — aapko automatic reminders bhi milte rahenge."
+                    if hindi
+                    else
+                    f"Here are your upcoming appointment(s), {slots.get('full_name', '')}: {joined}. Please arrive 15 minutes early, and I'll also keep reminding you before your visit!"
+                )
+            elif missed:
+                m = missed[0]
+                reply = (
+                    f"Aapki abhi koi upcoming appointment nahi hai, lekin {m['slot_date']} ki {m['department']} ({m.get('doctor_name', m['doctor_id'])}) visit miss hui thi. Kya main naya slot reschedule kar doon?"
+                    if hindi
+                    else
+                    f"You don't have an active upcoming visit, though you missed your {m['slot_date']} {m['department']} appointment with {m.get('doctor_name', m['doctor_id'])}. Would you like me to reschedule it?"
+                )
+            else:
+                reply = (
+                    "Abhi aapke profile par koi upcoming appointment scheduled nahi hai. Kya aap nayi appointment book karna chahenge?"
+                    if hindi
+                    else
+                    "You currently have no upcoming appointments scheduled. Would you like me to book a consultation?"
                 )
             return self._finalize_turn(
                 journey_id, active_channel, lang, reply, current_state, safety,
@@ -938,6 +1396,8 @@ class PatientJourneyOrchestrator:
                 )
                 tool_events.append({"tool": "check_doctor_availability", "result": avail})
                 slots["awaiting_field"] = "slot_time"
+                if avail.get("slots"):
+                    slots["offered_date"] = avail["slots"][0]["slot_date"]
                 slot_list = _fmt_slots(avail.get("slots", []), hindi)
                 reply = (
                     f"Aapki current appointment {target_appt['doctor_name']} ke saath {target_appt['slot_date']} ko {target_appt['slot_time']} par hai. Naye available slots hain: {slot_list}. Aap kaunsa din aur time chahenge?"
@@ -1054,10 +1514,10 @@ class PatientJourneyOrchestrator:
                     )
                 elif missing[0] == "dob":
                     reply = (
-                        "Ab registration complete karne ke liye apni date of birth (DD/MM/YYYY) batayein."
+                        "Ab registration complete karne ke liye apni date of birth batayein."
                         if hindi
                         else
-                        "Great, and what is your date of birth (DD/MM/YYYY) to complete registration?"
+                        "Great, and what is your date of birth to complete registration?"
                     )
                 else:
                     reply = (
@@ -1094,6 +1554,7 @@ class PatientJourneyOrchestrator:
             p = reg_res["patient"]
             patient_id = p["patient_id"]
             slots["patient_id"] = patient_id
+            slots.pop("awaiting_field", None)
             verified = True
             with db_session() as conn:
                 conn.execute("UPDATE journeys SET patient_id = ?, verified = 1 WHERE journey_id = ?", (patient_id, journey_id))
@@ -1103,10 +1564,10 @@ class PatientJourneyOrchestrator:
             current_state = transition_state(journey_id, current_state.value, JourneyState.VERIFICATION_OR_REGISTRATION, "Verifying returning patient DOB before booking")
             slots["awaiting_field"] = "dob"
             reply = (
-                f"Namaste {slots.get('full_name', '')} ji, aapka profile mil gaya hai. Booking confirm karne se pehle kripya apni date of birth (DD/MM/YYYY) verify karein."
+                f"Namaste {slots.get('full_name', '')} ji, aapka profile mil gaya hai. Booking confirm karne se pehle kripya apni date of birth verify karein."
                 if hindi
                 else
-                f"Welcome back, {slots.get('full_name', '')}! Before I book under your existing profile, could you please confirm your date of birth (DD/MM/YYYY)?"
+                f"Welcome back, {slots.get('full_name', '')}! Before I book under your existing profile, could you please confirm your date of birth?"
             )
             return self._finalize_turn(
                 journey_id, active_channel, lang, reply, current_state, safety,
@@ -1135,6 +1596,27 @@ class PatientJourneyOrchestrator:
 
         # Appointment Orchestration: check availability & book
         current_state = transition_state(journey_id, current_state.value, JourneyState.APPOINTMENT_ORCHESTRATION, "Orchestrating doctor slot")
+        if (slots.get("prefer_earliest") or "slot_choice_index" in slots) and (
+            not slots.get("slot_date") or not slots.get("slot_time")
+        ):
+            offered = slots.get("offered_slots") or []
+            if not offered:
+                avail_early = execute_tool(
+                    journey_id,
+                    "check_doctor_availability",
+                    {"department": slots.get("department"), "doctor_id": slots.get("doctor_id"), "slot_date": slots.get("slot_date") or today_str(0)},
+                    check_doctor_availability,
+                )
+                tool_events.append({"tool": "check_doctor_availability", "result": avail_early})
+                offered = avail_early.get("slots", [])
+            if offered:
+                idx = min(int(slots.pop("slot_choice_index", 0)), len(offered) - 1)
+                chosen = offered[idx]
+                slots.setdefault("slot_date", chosen["slot_date"])
+                slots.setdefault("slot_time", chosen["slot_time"])
+                slots["doctor_id"] = chosen["doctor_id"]
+            slots.pop("prefer_earliest", None)
+
         if not slots.get("slot_date") or not slots.get("slot_time"):
             avail = execute_tool(
                 journey_id,
@@ -1150,12 +1632,15 @@ class PatientJourneyOrchestrator:
                     safety_ms, t_start, slots, intake, tool_events, citations, None,
                 )
             slots["awaiting_field"] = "slot_time"
+            if avail.get("slots"):
+                slots["offered_date"] = avail["slots"][0]["slot_date"]
+                slots["offered_slots"] = avail["slots"][:3]
             slot_str = _fmt_slots(avail.get("slots", []), hindi)
             reply = (
-                f"{slots['department']} ke liye available slots hain: {slot_str}. Aap kaunsa date aur time confirm karna chahenge?"
+                f"{slots['department']} ke liye available slots hain: {slot_str}. Aap kaunsa date aur time confirm karna chahenge (ya 'pehle wala' / 'yes' bol dein)?"
                 if hindi
                 else
-                f"For {slots['department']}, the next open slots are: {slot_str}. Which date and time would you like me to book?"
+                f"For {slots['department']}, the next open slots are: {slot_str}. Which one would you like, or just say 'earliest' or 'first one'?"
             )
             return self._finalize_turn(
                 journey_id, active_channel, lang, reply, current_state, safety,

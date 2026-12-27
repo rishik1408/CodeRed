@@ -63,7 +63,7 @@ export default function CoveLogo({
       <div className="flex flex-col justify-center">
         <div className="flex items-baseline gap-2">
           <span
-            className={`font-serif font-semibold tracking-tight leading-none ${textColor} ${
+            className={`font-sans font-bold tracking-tight leading-none ${textColor} ${
               size === 'sm' ? 'text-xl' : size === 'md' ? 'text-2xl' : 'text-3xl'
             }`}
           >
@@ -82,7 +82,7 @@ export default function CoveLogo({
         )}
 
         {showEthos && (
-          <span className="text-[8px] font-mono tracking-ethos text-cove-mauve mt-1 uppercase">
+          <span className="text-[8px] font-sans font-semibold tracking-ethos text-cove-mauve mt-1 uppercase">
             Trust &bull; Care &bull; Guidance &bull; Together
           </span>
         )}

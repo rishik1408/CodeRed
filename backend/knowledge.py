@@ -17,9 +17,42 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from backend.config import settings
+from backend.synthetic_data import get_knowledge_base_entries, get_synthetic_data_path
 
 
-KB_PATH = Path(__file__).resolve().parent / "knowledge_base.json"
+KB_PATH = get_synthetic_data_path()
+
+_DEVANAGARI_KB_BRIDGE: list[tuple[str, str]] = [
+    ("पार्किंग", "parking basement"),
+    ("व्हीलचेयर", "wheelchair"),
+    ("एम्बुलेंस", "ambulance 108"),
+    ("ओपीडी", "opd hours timings"),
+    ("समय", "hours timings opd"),
+    ("खुलता", "hours timings open"),
+    ("बीमा", "insurance tpa cashless"),
+    ("इंश्योरेंस", "insurance tpa cashless"),
+    ("कैशलेस", "cashless insurance tpa"),
+    ("फीस", "fee consultation"),
+    ("खर्च", "fee cost"),
+    ("रिपोर्ट", "lab report turnaround collection"),
+    ("अल्ट्रासाउंड", "ultrasound usg abdomen prep"),
+    ("सोनोग्राफी", "ultrasound sonography prep"),
+    ("फास्टिंग", "fasting lipid blood sugar prep"),
+    ("खाली पेट", "fasting lipid blood test khali pet"),
+    ("एमआरआई", "mri scan metal pacemaker prep"),
+    ("एंडोस्कोपी", "endoscopy npo prep"),
+    ("टीएमटी", "tmt treadmill stress test prep"),
+    ("दस्तावेज", "documents photo id first visit"),
+    ("मिलने", "visitor visiting hours"),
+    ("रद्द", "cancel reschedule policy"),
+    ("रीशेड्यूल", "reschedule cancel policy"),
+    ("डॉक्टर", "doctor department opd"),
+]
+
+
+def _bridge_devanagari_query(query: str) -> str:
+    extra = [en for hi_kw, en in _DEVANAGARI_KB_BRIDGE if hi_kw in query]
+    return f"{query} {' '.join(extra)}".strip() if extra else query
 
 
 @dataclass
@@ -40,9 +73,13 @@ class RetrievalResult:
 
 
 class HospitalKnowledgeBase:
-    def __init__(self, kb_path: Path = KB_PATH) -> None:
-        with kb_path.open("r", encoding="utf-8") as f:
-            self.entries: list[dict[str, Any]] = json.load(f)
+    def __init__(self, kb_path: Path | None = None) -> None:
+        if kb_path is None:
+            self.entries: list[dict[str, Any]] = get_knowledge_base_entries()
+        else:
+            with kb_path.open("r", encoding="utf-8") as f:
+                raw = json.load(f)
+            self.entries = raw.get("knowledge_base", []) if isinstance(raw, dict) else raw
 
         self._corpus = [
             f"{e['title']} {' '.join(e['tags'])} {e['content_en']} {e['content_hi']}"
@@ -56,7 +93,7 @@ class HospitalKnowledgeBase:
         self._matrix = self._vectorizer.fit_transform(self._corpus)
 
     def search(self, query: str, top_k: int = 3, min_score: float | None = None) -> RetrievalResult:
-        cleaned = (query or "").strip()
+        cleaned = _bridge_devanagari_query((query or "").strip())
         if not cleaned:
             return RetrievalResult(grounded=False, hits=[], best_score=0.0)
 

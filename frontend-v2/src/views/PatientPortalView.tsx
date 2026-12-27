@@ -1,0 +1,669 @@
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  CornerDownLeft,
+  FileText,
+  Globe,
+  LogOut,
+  MessageCircle,
+  Mic,
+  MicOff,
+  PhoneCall,
+  RotateCcw,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  X,
+  Zap,
+} from 'lucide-react'
+import CoveLogo from '../components/CoveLogo'
+import ShapeGrid from '../components/ShapeGrid'
+import { DsTag } from '../components/ds'
+import type { CoveJourneyData, TurnDialogue } from '../data/coveJourneys'
+import type { SttMode } from '../hooks/useVoice'
+import {
+  api,
+  isStaticPagesHost,
+  type AuthUser,
+  type PatientSummaryResponse,
+  type VoiceOption,
+} from '../lib/api'
+import type { WhatsAppMessage } from '../components/WhatsAppCompanion'
+
+interface PatientPortalViewProps {
+  user: AuthUser
+  onLogout: () => void
+  journey: CoveJourneyData
+  isLiveMicActive: boolean
+  onToggleLiveMic: () => void
+  onCommitRecordedTurn: () => void
+  onBargeIn: () => void
+  micEnergy: number
+  sttMode: SttMode
+  isTranscribing: boolean
+  interimTranscript: string
+  micError: string | null
+  onClearMicError: () => void
+  onSendTextTurn: (text: string, channel?: 'voice' | 'whatsapp') => void
+  onResetCall: () => void
+  currentLanguage: 'en' | 'hi' | 'auto'
+  onSelectLanguage: (lang: 'en' | 'hi' | 'auto') => void
+  ttsEnabled: boolean
+  onToggleTts: () => void
+  voiceOptions: VoiceOption[]
+  selectedVoiceId: string
+  onSelectVoice: (voiceId: string) => void
+  elevenLabsConfigured: boolean
+  onOpenVoiceSettings: () => void
+  whatsAppMessages: WhatsAppMessage[]
+}
+
+const STATIC_PATIENT_SUMMARY: PatientSummaryResponse = {
+  patient: {
+    patient_id: 'PAT-1001',
+    full_name: 'Rohan Verma',
+    phone: '••••••3210',
+    insurance_tpa: 'Star Health TPA',
+  },
+  appointments: [
+    {
+      appointment_id: 'APT-5001',
+      doctor_name: 'Dr. Rajesh Sharma',
+      department: 'Cardiology',
+      slot_date: 'Tomorrow',
+      slot_time: '10:30',
+      status: 'BOOKED',
+      token_number: 'CARD-14',
+      prep_code: 'LIPID_FASTING',
+      notes: 'Follow-up lipid profile & BP review',
+    },
+  ],
+  reports_and_billing: [
+    {
+      record_id: 'REC-201',
+      record_type: 'LAB_REPORT',
+      title: 'Fasting Lipid Profile & HbA1c',
+      status: 'READY',
+      amount_inr: 0,
+      details: 'Report verified by Pathology Dept. Available at Diagnostic Counter B1 or Patient Portal.',
+    },
+    {
+      record_id: 'REC-202',
+      record_type: 'BILLING',
+      title: 'Cardiology OPD + ECG Bill #INV-8841',
+      status: 'PAID',
+      amount_inr: 1450,
+      details: 'Paid via Star Health TPA cashless / copay settled.',
+    },
+  ],
+  notifications: [],
+}
+
+export default function PatientPortalView({
+  user,
+  onLogout,
+  journey,
+  isLiveMicActive,
+  onToggleLiveMic,
+  onCommitRecordedTurn,
+  onBargeIn,
+  micEnergy,
+  sttMode,
+  isTranscribing,
+  interimTranscript,
+  micError,
+  onClearMicError,
+  onSendTextTurn,
+  onResetCall,
+  currentLanguage,
+  onSelectLanguage,
+  ttsEnabled,
+  onToggleTts,
+  voiceOptions,
+  selectedVoiceId,
+  onSelectVoice,
+  elevenLabsConfigured,
+  onOpenVoiceSettings,
+  whatsAppMessages,
+}: PatientPortalViewProps) {
+  const [textInput, setTextInput] = useState('')
+  const [waInput, setWaInput] = useState('')
+  const [sideTab, setSideTab] = useState<'visits' | 'whatsapp'>('visits')
+  const [summary, setSummary] = useState<PatientSummaryResponse | null>(null)
+  const chatScrollRef = useRef<HTMLDivElement>(null)
+
+  const refreshSummary = () => {
+    if (isStaticPagesHost()) {
+      setSummary({
+        ...STATIC_PATIENT_SUMMARY,
+        patient: {
+          patient_id: user.patient_id || 'PAT-1001',
+          full_name: user.full_name,
+          phone: user.phone ? `••••••${user.phone.slice(-4)}` : '••••••3210',
+        },
+      })
+      return
+    }
+    api<PatientSummaryResponse>('/api/patients/me/summary')
+      .then((res) => setSummary(res))
+      .catch(() => setSummary(STATIC_PATIENT_SUMMARY))
+  }
+
+  useEffect(() => {
+    refreshSummary()
+  }, [user.user_id, journey.dialogue.length])
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight
+    }
+  }, [journey.dialogue, interimTranscript])
+
+  const isSpeaking = journey.turnStatus === 'speaking'
+  const isThinking = journey.turnStatus === 'thinking'
+  const isEscalated = journey.escalation.isActive || journey.turnStatus === 'escalated'
+  const firstName = user.full_name.split(' ')[0] || user.full_name
+  const maskedPhone = user.phone ? `••••••${user.phone.slice(-4)}` : 'Profile Linked'
+
+  const quickVoicePrompts = [
+    { label: 'Book Orthopedics Visit', text: 'I need to book an Orthopedics appointment tomorrow at 10:30 AM.' },
+    { label: 'Check My Lab Reports', text: 'Can you check my lab report status?' },
+    { label: 'Reschedule Appointment', text: 'Namaste, mujhe apni Cardiology appointment Friday ko shift karni hai.' },
+    { label: 'Fasting Prep Guide', text: 'Mera fasting lipid profile test hai, khali pet kya allowed hai?' },
+    { label: 'Connect Triage Nurse', text: 'Please connect me to a nurse right now.' },
+  ]
+
+  const sendTypedTurn = () => {
+    if (!textInput.trim()) return
+    onSendTextTurn(textInput.trim(), 'voice')
+    setTextInput('')
+  }
+
+  const sendWhatsApp = () => {
+    if (!waInput.trim()) return
+    onSendTextTurn(waInput.trim(), 'whatsapp')
+    setWaInput('')
+  }
+
+  return (
+    <div className="relative min-h-screen lg:h-screen lg:overflow-hidden bg-cove-ivory text-cove-noir flex flex-col font-sans overflow-x-hidden">
+      {/* Interactive ShapeGrid Backdrop */}
+      <div className="fixed inset-0 pointer-events-none z-0">
+        <ShapeGrid
+          shape="hexagon"
+          direction="diagonal"
+          lineColor="rgba(138, 108, 134, 0.22)"
+          hoverColor="#4C324B"
+          hoverFillColor="#E6C8B2"
+          fillOpacity={0.22}
+          cellSize={46}
+          lineWidth={1}
+          speed={0.2}
+          glow={0}
+          twinkle={0}
+          fade={0.95}
+          clickCascade={true}
+        />
+      </div>
+
+      <div className="relative z-10 flex-1 flex flex-col min-h-0">
+      {/* Patient Portal Header — Bigger & Clear */}
+      <header className="sticky top-0 z-40 w-full bg-cove-noir text-cove-ivory border-b border-cove-plum/45 shadow-cove-deep flex-shrink-0">
+        <div className="max-w-[1600px] mx-auto px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <CoveLogo theme="dark" size="lg" showTagline={true} />
+            <DsTag variant="sand" border={false} className="hidden sm:inline-flex h-[26px] px-3 text-xs">
+              Patient Voice Concierge
+            </DsTag>
+          </div>
+
+          {/* Verified Profile Pill (Proof that Asha already knows them) */}
+          <div className="flex items-center gap-2.5 px-4 py-2 rounded-full bg-cove-noir-subtle border border-cove-plum/50 text-sm">
+            <CheckCircle2 size={15} className="text-cove-success shrink-0" />
+            <span className="font-medium text-cove-ivory">{user.full_name}</span>
+            <span className="text-cove-mauve font-mono text-xs hidden md:inline">
+              {user.patient_id || 'VERIFIED'} · {maskedPhone}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {/* Language selector */}
+            <div className="flex items-center gap-1.5 bg-cove-noir-subtle border border-cove-plum/50 rounded-full px-3.5 py-2 text-xs">
+              <Globe size={14} className="text-cove-sand" />
+              <select
+                value={currentLanguage}
+                onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'auto')}
+                className="bg-transparent text-cove-ivory text-xs font-medium focus:outline-none"
+              >
+                <option value="auto" className="text-cove-noir">Auto (EN/HI)</option>
+                <option value="en" className="text-cove-noir">English</option>
+                <option value="hi" className="text-cove-noir">Hindi</option>
+              </select>
+            </div>
+
+            {voiceOptions.length > 0 && (
+              <select
+                value={selectedVoiceId}
+                onChange={(e) => onSelectVoice(e.target.value)}
+                className="hidden lg:block bg-cove-noir-subtle border border-cove-plum/50 text-cove-ivory text-xs font-medium rounded-full px-3.5 py-2 max-w-[175px] focus:outline-none"
+                title="Choose Asha's voice"
+              >
+                {voiceOptions.map((v) => (
+                  <option key={v.voice_id} value={v.voice_id} className="text-cove-noir">
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenVoiceSettings}
+              className="p-2.5 rounded-full bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/90 transition-colors border border-cove-plum/50"
+              title={elevenLabsConfigured ? 'ElevenLabs Voice Settings' : 'Voice Settings'}
+            >
+              <Sliders size={15} />
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleTts}
+              className="p-2.5 rounded-full bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/90 transition-colors border border-cove-plum/50"
+              title={ttsEnabled ? 'Mute Voice Output' : 'Unmute Voice Output'}
+            >
+              {ttsEnabled ? <Volume2 size={15} /> : <VolumeX size={15} className="text-cove-mauve" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className="px-4 py-2 rounded-full bg-cove-plum/40 hover:bg-cove-plum text-cove-ivory text-xs font-semibold flex items-center gap-1.5 border border-cove-plum/50"
+            >
+              <LogOut size={14} />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-4 sm:px-8 py-4 flex flex-col gap-4">
+        {/* Emergency Clinical Safety Alert (Patient-friendly version) */}
+        {isEscalated && (
+          <div className="rounded-2xl bg-cove-alert-bg border-2 border-cove-alert p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-alert-glow flex-shrink-0">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-cove-alert text-white flex items-center justify-center shrink-0 animate-pulse">
+                <AlertTriangle size={20} />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-cove-alert">
+                  Emergency Triage Alerted — Help Is Being Dispatched
+                </h2>
+                <p className="text-xs text-cove-noir/85 mt-0.5">
+                  Call <strong>108 / 080-4112-0911</strong> immediately or proceed to <strong>Emergency Gate 1</strong>. Our Triage Nurse has received your details so you do not need to repeat anything.
+                </p>
+              </div>
+            </div>
+            <a
+              href="tel:108"
+              className="px-4 py-2 rounded-xl bg-cove-alert text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+            >
+              <PhoneCall size={14} />
+              Call 108 Now
+            </a>
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          {/* PRIMARY VOICE-FIRST CONSOLE (7 cols) */}
+          <section className="lg:col-span-7 cove-card p-4 sm:p-5 flex flex-col gap-3.5 lg:h-full lg:min-h-0 bg-white">
+            {/* Voice Hero Stage */}
+            <div className="rounded-2xl bg-gradient-to-br from-cove-noir via-[#28152B] to-cove-plum text-cove-ivory p-5 flex flex-col items-center text-center relative overflow-hidden flex-shrink-0">
+              <div className="w-full flex items-center justify-between text-[11px] font-mono text-cove-sand/85 mb-2">
+                <span className="flex items-center gap-1.5">
+                  <ShieldCheck size={13} className="text-cove-success" />
+                  Profile Recognized: {firstName} ({maskedPhone})
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[10px]">
+                  {elevenLabsConfigured ? 'ElevenLabs Voice' : 'Browser Voice'}
+                </span>
+              </div>
+
+              {/* Reactive Voice Orb */}
+              <div className="relative my-2 flex items-center justify-center">
+                <div
+                  className="absolute rounded-full bg-cove-sand/20 transition-transform duration-100 pointer-events-none"
+                  style={{
+                    width: '110px',
+                    height: '110px',
+                    transform: isLiveMicActive
+                      ? `scale(${1 + Math.min(0.65, micEnergy * 4.5)})`
+                      : isSpeaking
+                      ? 'scale(1.18)'
+                      : 'scale(1)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={onToggleLiveMic}
+                  className={`relative z-10 w-[86px] h-[86px] rounded-full flex flex-col items-center justify-center gap-1 font-semibold shadow-cove-deep transition-all ${
+                    isLiveMicActive
+                      ? 'bg-cove-alert text-white ring-4 ring-white/25'
+                      : isSpeaking
+                      ? 'bg-cove-sand text-cove-noir ring-4 ring-cove-sand/30'
+                      : 'bg-white text-cove-plum hover:scale-105'
+                  }`}
+                  title={isLiveMicActive ? 'Turn Microphone Off' : 'Tap to Speak with Asha'}
+                >
+                  {isLiveMicActive ? (
+                    <>
+                      <Mic size={26} className="animate-pulse" />
+                      <span className="text-[9px] uppercase tracking-wider">Listening</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic size={24} />
+                      <span className="text-[9px] uppercase tracking-wider">Tap to Speak</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <h1 className="font-serif text-lg sm:text-xl font-bold text-white mt-1">
+                {isTranscribing
+                  ? 'Understanding what you said…'
+                  : isThinking
+                  ? 'Asha is checking hospital records…'
+                  : isSpeaking
+                  ? 'Asha is speaking…'
+                  : isLiveMicActive
+                  ? 'Listening'
+                  : `Namaste ${firstName}! Tap the mic and just speak`}
+              </h1>
+              <p className="text-[11px] text-cove-ivory/75 max-w-md mt-0.5">
+                Because you are logged in, Asha already knows your name, phone, and profile — just state what you need.
+              </p>
+
+              {/* Voice Control Action Row */}
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
+                {isLiveMicActive && (
+                  <button
+                    type="button"
+                    onClick={onToggleLiveMic}
+                    className="px-3.5 py-1.5 rounded-full bg-cove-alert text-white text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+                    title="Turn microphone off"
+                  >
+                    <MicOff size={13} />
+                    Mic Off
+                  </button>
+                )}
+                {isLiveMicActive && sttMode === 'elevenlabs_recorder' && (
+                  <button
+                    type="button"
+                    onClick={onCommitRecordedTurn}
+                    className="px-3.5 py-1.5 rounded-full bg-cove-success text-white text-xs font-semibold hover:opacity-90"
+                  >
+                    Send Speech Now
+                  </button>
+                )}
+                {isSpeaking && (
+                  <button
+                    type="button"
+                    onClick={onBargeIn}
+                    className="px-3.5 py-1.5 rounded-full bg-cove-alert text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Zap size={12} />
+                    Interrupt / Barge-In
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onResetCall}
+                  className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-cove-ivory text-xs flex items-center gap-1.5"
+                >
+                  <RotateCcw size={12} />
+                  New Voice Call
+                </button>
+              </div>
+            </div>
+
+            {/* Mic Error Banner */}
+            {micError && (
+              <div className="px-3.5 py-2 rounded-xl bg-cove-alert-bg border border-cove-alert/35 text-cove-alert text-xs flex items-start justify-between gap-2 flex-shrink-0">
+                <span>{micError}</span>
+                <button type="button" onClick={onClearMicError}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
+            {/* Quick Voice-Intent Shortcuts */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 flex-shrink-0">
+              <span className="text-[10px] font-mono text-cove-mauve uppercase shrink-0">Quick Ask:</span>
+              {quickVoicePrompts.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => onSendTextTurn(p.text, 'voice')}
+                  className="text-[11px] px-3 py-1 rounded-full bg-cove-ivory border border-cove-mauve/30 text-cove-plum hover:bg-cove-sand/40 hover:text-cove-noir transition-colors whitespace-nowrap shrink-0"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Supplementary Live Conversation Feed */}
+            <div ref={chatScrollRef} className="flex-1 min-h-[140px] space-y-3 overflow-y-auto pr-1">
+              {journey.dialogue.map((turn: TurnDialogue) => {
+                const isCaller = turn.speaker === 'caller'
+                const isSystem = turn.speaker === 'system'
+                return (
+                  <div key={turn.id} className={`flex ${isCaller ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed border ${
+                        isCaller
+                          ? 'bg-cove-plum text-white border-cove-plum rounded-tr-sm'
+                          : isSystem
+                          ? 'bg-cove-alert-bg text-cove-noir border-cove-alert/40 rounded-tl-sm'
+                          : 'bg-cove-ivory/90 text-cove-noir border-cove-mauve/25 rounded-tl-sm'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-4 mb-0.5 text-[10px] opacity-75">
+                        <span className="font-semibold">{isCaller ? firstName : turn.speakerName}</span>
+                        <span className="font-mono">{turn.timestamp}</span>
+                      </div>
+                      <p>{turn.text}</p>
+                    </div>
+                  </div>
+                )
+              })}
+
+              {interimTranscript && (
+                <div className="flex justify-end">
+                  <div className="max-w-[80%] rounded-2xl px-3.5 py-2 text-xs italic font-mono bg-cove-plum/10 border border-cove-plum/25 text-cove-noir">
+                    &ldquo;{interimTranscript}&hellip;&rdquo;
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Supplementary Text Input */}
+            <div className="flex items-center gap-2 bg-white border border-cove-mauve/40 rounded-[8px] px-3 py-2 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15 flex-shrink-0">
+              <input
+                type="text"
+                value={textInput}
+                onChange={(e) => setTextInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && sendTypedTurn()}
+                placeholder="Or type a message if you cannot use your mic right now…"
+                className="flex-1 bg-transparent text-[13px] text-cove-noir placeholder-cove-mauve/65 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={sendTypedTurn}
+                className="h-7 px-3 rounded-[6px] bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center gap-1 text-[11px] font-medium"
+              >
+                <span>Send</span>
+                <CornerDownLeft size={12} />
+              </button>
+            </div>
+          </section>
+
+          {/* SUPPLEMENTARY PATIENT PANEL (5 cols): My Visits/Reports + WhatsApp Companion */}
+          <aside className="lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col">
+            <div className="cove-card p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-4 bg-white">
+              {/* Clean Patient Category Switcher */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSideTab('visits')}
+                  className={`py-2 px-3 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                    sideTab === 'visits' ? 'bg-cove-plum text-white shadow-sm' : 'text-cove-noir/70'
+                  }`}
+                >
+                  <Calendar size={13} />
+                  My Visits &amp; Reports
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSideTab('whatsapp')}
+                  className={`py-2 px-3 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                    sideTab === 'whatsapp' ? 'bg-[#00a884] text-white shadow-sm' : 'text-cove-noir/70'
+                  }`}
+                >
+                  <MessageCircle size={13} />
+                  WhatsApp ({whatsAppMessages.length})
+                </button>
+              </div>
+
+              {sideTab === 'visits' ? (
+                <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
+                  {/* Active Call Appointment Card if booked this call */}
+                  {journey.appointment.doctorName !== 'Not Assigned Yet' && (
+                    <div className="p-3.5 rounded-xl bg-cove-success-bg border border-cove-success/35 space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-cove-success">
+                        <span className="flex items-center gap-1">
+                          <Sparkles size={12} />
+                          Current Call Booking
+                        </span>
+                        <span className="font-mono">{journey.appointment.slotStatus}</span>
+                      </div>
+                      <p className="text-sm font-bold text-cove-noir">{journey.appointment.doctorName}</p>
+                      <p className="text-xs text-cove-plum">
+                        {journey.appointment.department} · {journey.appointment.dateTime} ({journey.appointment.room})
+                      </p>
+                      {journey.appointment.prepRequired && (
+                        <p className="text-[11px] text-cove-noir/80 pt-1">
+                          Prep: {journey.appointment.prepRequired}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Upcoming & Past Appointments */}
+                  <div className="space-y-2">
+                    <h3 className="cove-kicker flex items-center gap-1.5">
+                      <Calendar size={12} className="text-cove-plum" />
+                      My Scheduled Appointments
+                    </h3>
+                    {summary?.appointments?.length ? (
+                      summary.appointments.map((a) => (
+                        <div
+                          key={a.appointment_id}
+                          className="p-3 rounded-xl bg-cove-ivory/80 border border-cove-mauve/25 space-y-1"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-cove-noir">{a.doctor_name || a.department}</span>
+                            <DsTag variant={a.status === 'BOOKED' || a.status === 'RESCHEDULED' ? 'success' : 'primary'} border={false}>
+                              {a.status}
+                            </DsTag>
+                          </div>
+                          <p className="text-[11px] text-cove-plum">
+                            {a.department} · {a.slot_date} at {a.slot_time}
+                            {a.token_number ? ` · Token ${a.token_number}` : ''}
+                          </p>
+                          {a.notes && <p className="text-[11px] text-cove-mauve">{a.notes}</p>}
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-xs text-cove-mauve">
+                        No upcoming visits yet — ask Asha by voice to book one!
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Lab Reports & Billing */}
+                  <div className="space-y-2 pt-2 border-t border-cove-mauve/20">
+                    <h3 className="cove-kicker flex items-center gap-1.5">
+                      <FileText size={12} className="text-cove-plum" />
+                      Lab Reports &amp; Billing
+                    </h3>
+                    {summary?.reports_and_billing?.length ? (
+                      summary.reports_and_billing.map((r) => (
+                        <div
+                          key={r.record_id}
+                          className="p-3 rounded-xl bg-white border border-cove-mauve/25 space-y-1"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-cove-noir">{r.title}</span>
+                            <DsTag variant={r.status === 'READY' || r.status === 'PAID' ? 'success' : 'warning'} border={false}>
+                              {r.status}
+                            </DsTag>
+                          </div>
+                          <p className="text-[11px] text-cove-mauve">{r.details}</p>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-xs text-cove-mauve">
+                        No lab reports or pending bills on file.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                /* Supplementary Inline WhatsApp Companion */
+                <div className="flex-1 min-h-0 flex flex-col gap-3">
+                  <div className="flex-1 min-h-[200px] rounded-xl bg-[#efeae2] p-3 space-y-2 overflow-y-auto border border-cove-mauve/20">
+                    {whatsAppMessages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`max-w-[88%] px-3 py-2 rounded-xl text-xs shadow-sm ${
+                          m.sender === 'patient'
+                            ? 'ml-auto bg-[#d9fdd3] text-cove-noir'
+                            : 'bg-white text-cove-noir'
+                        }`}
+                      >
+                        <p>{m.text}</p>
+                        <span className="block text-[9px] text-cove-mauve text-right mt-0.5">{m.timestamp}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <input
+                      type="text"
+                      value={waInput}
+                      onChange={(e) => setWaInput(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && sendWhatsApp()}
+                      placeholder="Reply on WhatsApp (synced with your voice call)…"
+                      className="flex-1 bg-white border border-cove-mauve/35 rounded-lg px-3 py-2 text-xs text-cove-noir focus:outline-none focus:border-[#00a884]"
+                    />
+                    <button
+                      type="button"
+                      onClick={sendWhatsApp}
+                      className="px-3 py-2 rounded-lg bg-[#00a884] text-white text-xs font-semibold hover:opacity-90"
+                    >
+                      Send
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      </main>
+      </div>
+    </div>
+  )
+}

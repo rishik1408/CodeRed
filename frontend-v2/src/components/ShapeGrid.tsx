@@ -329,7 +329,7 @@ const traceCell = (
   }
 };
 
-export default function ShapeGrid({
+function ShapeGrid({
   shape = 'square',
   cellSize = 40,
   lineWidth = 1,
@@ -448,9 +448,10 @@ export default function ShapeGrid({
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
       const view = viewFor(s.tiltX, s.tiltY, width, height, s.cellSize);
-      let ratio = s.dpr ?? Math.min(window.devicePixelRatio || 1, 2);
+      let ratio = s.dpr ?? Math.min(window.devicePixelRatio || 1, 1.25);
+      const maxPixels = 2.6e6;
       const pixels = view.width * view.height * ratio * ratio;
-      if (pixels > MAX_PIXELS) ratio *= Math.sqrt(MAX_PIXELS / pixels);
+      if (pixels > maxPixels) ratio *= Math.sqrt(maxPixels / pixels);
       state.width = width;
       state.height = height;
       state.ratio = ratio;
@@ -677,15 +678,16 @@ export default function ShapeGrid({
             ctx.fillStyle = s.rainbow ? color : s.hoverFillColor;
             ctx.fill();
           }
-          ctx.globalAlpha = Math.min(1, value) * 0.85;
           if (glowing) {
-            ctx.shadowColor = color;
-            ctx.shadowBlur = s.glow * 16 * value;
+            ctx.globalAlpha = Math.min(1, value) * 0.22 * s.glow;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = s.lineWidth + 2.5;
+            ctx.stroke();
           }
+          ctx.globalAlpha = Math.min(1, value) * 0.85;
           ctx.strokeStyle = color;
           ctx.lineWidth = s.lineWidth;
           ctx.stroke();
-          ctx.shadowBlur = 0;
         }
       }
       ctx.globalAlpha = 1;
@@ -704,13 +706,21 @@ export default function ShapeGrid({
       }
     };
 
+    let lastDrawMs = 0;
     const frame = (now: number) => {
       state.raf = 0;
-      if (!state.alive) return;
+      if (!state.alive || document.hidden) return;
       const s = settingsRef.current;
-      const dt = state.last ? Math.min(0.05, (now - state.last) / 1000) : 1 / 60;
+      const interactive = state.inside || state.lit.size > 0 || state.cascades.length > 0;
+      const minInterval = interactive ? 16 : 33;
+      if (lastDrawMs && now - lastDrawMs < minInterval) {
+        if (state.visible) state.raf = requestAnimationFrame(frame);
+        return;
+      }
+      lastDrawMs = now;
+      const dt = state.last ? Math.min(0.05, (now - state.last) / 1000) : 1 / 30;
       state.last = now;
-      resize();
+      if (state.width <= 1 && state.height <= 1) resize();
       if (!state.started) {
         state.started = true;
         state.startedAt = state.time;
@@ -809,10 +819,21 @@ export default function ShapeGrid({
     });
     visibility.observe(container);
 
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(state.raf);
+        state.raf = 0;
+        state.last = 0;
+      } else {
+        wake();
+      }
+    };
+
     window.addEventListener('pointermove', onMove, { passive: true });
     window.addEventListener('pointerdown', onDown, { passive: true });
     document.documentElement.addEventListener('pointerleave', onLeave);
     window.addEventListener('blur', onLeave);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     engineRef.current = {
       redraw: () => {
@@ -834,13 +855,35 @@ export default function ShapeGrid({
       window.removeEventListener('pointerdown', onDown);
       document.documentElement.removeEventListener('pointerleave', onLeave);
       window.removeEventListener('blur', onLeave);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       engineRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     engineRef.current?.redraw();
-  });
+  }, [
+    shape,
+    cellSize,
+    lineWidth,
+    direction,
+    speed,
+    lineColor,
+    hoverColor,
+    hoverFillColor,
+    fillOpacity,
+    rainbow,
+    tiltX,
+    tiltY,
+    radius,
+    trail,
+    glow,
+    twinkle,
+    clickCascade,
+    intro,
+    paused,
+    dpr,
+  ]);
 
   const mask = fadeMask(clamp(fade, 0, 1));
 
@@ -866,3 +909,5 @@ export default function ShapeGrid({
     </div>
   );
 }
+
+export default React.memo(ShapeGrid);

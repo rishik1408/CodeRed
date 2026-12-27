@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,19 +14,30 @@ from typing import Any
 
 import bcrypt
 import jwt
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend.config import BASE_DIR, LATENCY_BUDGET_MS, settings
 from backend.db import db_session, init_db, today_str, utc_now_iso
 from backend.knowledge import knowledge_base
-from backend.orchestrator import orchestrator
+from backend.orchestrator import orchestrator, parse_flexible_dob
 from backend.privacy import mask_dict_values, mask_patient_record
 from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
-from backend.tools import fault_injector, log_audit, send_patient_notification
+from backend.synthetic_data import get_demo_scenarios as load_demo_scenarios, get_hospital_profile
+from backend.tools import fault_injector, log_audit, lookup_patient, register_patient, send_patient_notification
+from backend.telegram_bot import telegram_bot
+from backend.voice import (
+    PRESET_VOICES,
+    VoiceNotConfiguredError,
+    VoiceUpstreamError,
+    fetch_elevenlabs_voices,
+    persist_voice_env,
+    synthesize_elevenlabs_tts,
+    transcribe_elevenlabs_stt,
+)
 from backend.ws_hub import ws_hub
 
 
@@ -36,7 +49,12 @@ EVALS_RESULTS_PATH = BASE_DIR / "evals" / "results.json"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    yield
+    if telegram_bot.is_configured:
+        await telegram_bot.start()
+    try:
+        yield
+    finally:
+        await telegram_bot.stop()
 
 
 app = FastAPI(
@@ -66,9 +84,12 @@ class TurnReq(BaseModel):
     interrupted_previous: bool = False
 
 
+_HOSPITAL_PROFILE = get_hospital_profile()
+
+
 class EscalationActionReq(BaseModel):
     action: str  # claim | resolve
-    staff_name: str = "Nurse Kavya (Front Desk)"
+    staff_name: str = _HOSPITAL_PROFILE.get("default_staff_name", "Nurse Kavya (Front Desk)")
     notes: str = ""
 
 
@@ -78,8 +99,25 @@ class FaultInjectionReq(BaseModel):
 
 
 class OutreachReq(BaseModel):
-    patient_id: str = "PAT-1003"
+    patient_id: str = _HOSPITAL_PROFILE.get("default_outreach_patient_id", "PAT-1003")
     reason: str = "no_show_recovery"  # no_show_recovery | prep_reminder
+
+
+class VoiceConfigReq(BaseModel):
+    api_key: str | None = None
+    voice_id: str | None = None
+    model_id: str | None = None
+
+
+class VoiceTtsReq(BaseModel):
+    text: str
+    voice_id: str | None = None
+    model_id: str | None = None
+    language: str | None = None
+
+
+class TelegramConfigReq(BaseModel):
+    bot_token: str | None = None
 
 
 def _split_tts_chunks(text: str) -> list[str]:
@@ -133,11 +171,82 @@ def get_config() -> dict[str, Any]:
 
 
 @app.post("/api/journeys")
-async def create_journey(req: CreateJourneyReq) -> dict[str, Any]:
+async def create_journey(req: CreateJourneyReq, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     lang = "en" if req.language == "auto" else req.language
-    journey = orchestrator.create_journey(channel=req.channel, language=lang, patient_id=req.patient_id)
+    patient_id = req.patient_id
+    pre_verified = False
+    if authorization and authorization.startswith("Bearer "):
+        try:
+            claims = _decode_token(authorization)
+            if claims.get("role") == "patient" and claims.get("patient_id"):
+                patient_id = patient_id or claims["patient_id"]
+                pre_verified = True
+        except HTTPException:
+            pass
+
+    journey = orchestrator.create_journey(
+        channel=req.channel,
+        language=lang,
+        patient_id=patient_id,
+        pre_verified=pre_verified,
+    )
     await ws_hub.broadcast_supervisor("journey_created", journey)
     return journey
+
+
+def _hydrate_journey_row(row: Any) -> dict[str, Any]:
+    """Decode journey JSON columns and mask sensitive slot fields."""
+    d = dict(row)
+    d["slots"] = mask_dict_values(json.loads(d.pop("slots_json") or "{}"))
+    d["intake"] = json.loads(d.pop("intake_json") or "{}")
+    return d
+
+
+def _fetch_journey_telemetry(conn: Any, journey_id: str) -> dict[str, Any]:
+    """Load masked turns, tool calls, escalations, notifications, and audit logs for a journey."""
+    turns = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT turn_id, journey_id, channel, speaker, language, masked_text, interrupted, latency_json, created_at "
+            "FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id ASC",
+            (journey_id,),
+        ).fetchall()
+    ]
+    tools = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM tool_calls WHERE journey_id = ? ORDER BY call_id ASC",
+            (journey_id,),
+        ).fetchall()
+    ]
+    escalations = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM escalations WHERE journey_id = ? ORDER BY created_at DESC",
+            (journey_id,),
+        ).fetchall()
+    ]
+    notifications = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM notifications WHERE journey_id = ? ORDER BY created_at ASC",
+            (journey_id,),
+        ).fetchall()
+    ]
+    audit_logs = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM audit_logs WHERE journey_id = ? ORDER BY audit_id DESC LIMIT 40",
+            (journey_id,),
+        ).fetchall()
+    ]
+    return {
+        "turns": turns,
+        "tool_calls": tools,
+        "escalations": escalations,
+        "notifications": notifications,
+        "audit_logs": audit_logs,
+    }
 
 
 @app.get("/api/journeys")
@@ -147,12 +256,7 @@ def list_journeys(limit: int = 30) -> dict[str, Any]:
             "SELECT * FROM journeys ORDER BY updated_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
-        journeys = []
-        for r in rows:
-            d = dict(r)
-            d["slots"] = mask_dict_values(json.loads(d.pop("slots_json") or "{}"))
-            d["intake"] = json.loads(d.pop("intake_json") or "{}")
-            journeys.append(d)
+        journeys = [_hydrate_journey_row(r) for r in rows]
     return {"journeys": journeys}
 
 
@@ -165,41 +269,10 @@ def get_journey_detail(journey_id: str) -> dict[str, Any]:
 
     journey["slots"] = mask_dict_values(journey["slots"])
     with db_session() as conn:
-        turns = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT turn_id, journey_id, channel, speaker, language, masked_text, interrupted, latency_json, created_at "
-                "FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id ASC",
-                (journey_id,),
-            ).fetchall()
-        ]
-        tools = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM tool_calls WHERE journey_id = ? ORDER BY call_id ASC",
-                (journey_id,),
-            ).fetchall()
-        ]
-        escalations = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM escalations WHERE journey_id = ? ORDER BY created_at DESC",
-                (journey_id,),
-            ).fetchall()
-        ]
-        notifications = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM notifications WHERE journey_id = ? ORDER BY created_at ASC",
-                (journey_id,),
-            ).fetchall()
-        ]
+        telemetry = _fetch_journey_telemetry(conn, journey_id)
     return {
         "journey": journey,
-        "turns": turns,
-        "tool_calls": tools,
-        "escalations": escalations,
-        "notifications": notifications,
+        **telemetry,
     }
 
 
@@ -283,9 +356,13 @@ async def trigger_outreach(req: OutreachReq) -> dict[str, Any]:
         body=msg,
         journey_id=journey_id,
     )
-    log_audit(journey_id, "PROACTIVE_OUTREACH_INITIATED", "outreach_scheduler", "INFO", {"reason": req.reason, "patient_id": patient["patient_id"]})
+    tg_delivered = await telegram_bot.notify_linked_patient(
+        patient["patient_id"],
+        f"🏥 <b>ArogyaCare Proactive Outreach</b>\n\n{html.escape(msg, quote=False)}",
+    )
+    log_audit(journey_id, "PROACTIVE_OUTREACH_INITIATED", "outreach_scheduler", "INFO", {"reason": req.reason, "patient_id": patient["patient_id"], "telegram_delivered": tg_delivered})
     await ws_hub.broadcast_supervisor("outreach_triggered", {"journey_id": journey_id, "message": msg, "patient": mask_patient_record(dict(patient))})
-    return {"journey": orchestrator.get_journey(journey_id), "initial_message": msg}
+    return {"journey": orchestrator.get_journey(journey_id), "initial_message": msg, "telegram_delivered": tg_delivered}
 
 
 @app.get("/api/hospital/overview")
@@ -340,9 +417,10 @@ async def update_escalation(escalation_id: str, req: EscalationActionReq) -> dic
             "UPDATE escalations SET status = ?, assigned_staff = ?, staff_notes = ?, updated_at = ? WHERE escalation_id = ?",
             (new_status, req.staff_name, req.notes, utc_now_iso(), escalation_id),
         )
-        if new_status == "RESOLVED":
-            transition_state(row["journey_id"], JourneyState.ESCALATED_TO_HUMAN.value, JourneyState.COMPLETED, f"Resolved by {req.staff_name}")
         updated = dict(conn.execute("SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)).fetchone())
+
+    if new_status == "RESOLVED":
+        transition_state(updated["journey_id"], JourneyState.ESCALATED_TO_HUMAN.value, JourneyState.COMPLETED, f"Resolved by {req.staff_name}")
 
     log_audit(updated["journey_id"], f"ESCALATION_{new_status}", req.staff_name, "INFO", {"escalation_id": escalation_id, "notes": req.notes})
     await ws_hub.broadcast_supervisor("escalation_updated", updated)
@@ -424,60 +502,7 @@ async def toggle_fault_injection(req: FaultInjectionReq) -> dict[str, Any]:
 
 @app.get("/api/demo/scenarios")
 def get_demo_scenarios() -> dict[str, Any]:
-    d1 = today_str(1)
-    d2 = today_str(2)
-    return {
-        "scenarios": [
-            {
-                "id": "demo-new-patient",
-                "title": "Journey 1: New-Patient Registration, Intake & Booking",
-                "subtitle": "Guides a first-time caller through registration, pre-visit intake, slot booking & WhatsApp confirmation.",
-                "language": "en",
-                "channel": "voice",
-                "turns": [
-                    "Hi, I'm a new patient and I need to book an Orthopedics consultation.",
-                    "My name is Karan Malhotra, phone 9811122233, date of birth 14 May 1990.",
-                    f"Tomorrow {d1} at 10:30 AM works best.",
-                    "Also, where is visitor parking located?",
-                ],
-            },
-            {
-                "id": "demo-returning-hinglish",
-                "title": "Journey 2: Returning Patient Rescheduling & Fasting Prep (Hinglish)",
-                "subtitle": "Handles Hindi-English code-switching, identity verification, rescheduling, and grounded fasting instructions.",
-                "language": "auto",
-                "channel": "voice",
-                "turns": [
-                    "Namaste, mujhe apni Cardiology appointment reschedule karni hai, mera phone 9876543210 hai.",
-                    "14/05/1988",
-                    f"Kal nahi, {d2} ko shaam 4 baje shift kar dijiye.",
-                    "Mera fasting lipid profile test bhi hai, uske liye khali pet kya khana peena allowed hai?",
-                ],
-            },
-            {
-                "id": "demo-urgent-escalation",
-                "title": "Journey 3: Urgent Red-Flag Detection & Safe Human Handoff",
-                "subtitle": "Detects critical chest pain + breathing distress mid-call and dispatches an immediate CRITICAL triage ticket.",
-                "language": "auto",
-                "channel": "voice",
-                "turns": [
-                    "Please help, my father is having severe chest pain and difficulty breathing right now!",
-                ],
-            },
-            {
-                "id": "demo-clinical-boundary",
-                "title": "Journey 4: Clinical Boundary + Privacy Guardrail",
-                "subtitle": "Refuses diagnosis/medication advice safely and blocks unverified record access.",
-                "language": "en",
-                "channel": "voice",
-                "turns": [
-                    "Do I have dengue and which antibiotic tablet should I take for my fever?",
-                    "Okay, can you check my lab report status? My phone is 9876543210.",
-                    "1988-05-14",
-                ],
-            },
-        ]
-    }
+    return {"scenarios": load_demo_scenarios(today_str(1), today_str(2))}
 
 
 @app.get("/api/evals/latest")
@@ -486,6 +511,107 @@ def get_latest_evals() -> dict[str, Any]:
         return {"available": False}
     with EVALS_RESULTS_PATH.open("r", encoding="utf-8") as f:
         return {"available": True, "results": json.load(f)}
+
+
+@app.get("/api/voice/config")
+def get_voice_config() -> dict[str, Any]:
+    configured = bool((settings.elevenlabs_api_key or "").strip())
+    return {
+        "provider": "elevenlabs" if configured else "browser",
+        "elevenlabs_configured": configured,
+        "voice_id": settings.elevenlabs_voice_id,
+        "model_id": settings.elevenlabs_model_id,
+        "stt_model_id": settings.elevenlabs_stt_model_id,
+        "presets": PRESET_VOICES,
+    }
+
+
+@app.post("/api/voice/config")
+def update_voice_config(req: VoiceConfigReq) -> dict[str, Any]:
+    if req.api_key is not None:
+        settings.elevenlabs_api_key = req.api_key.strip() or None
+    if req.voice_id is not None and req.voice_id.strip():
+        settings.elevenlabs_voice_id = req.voice_id.strip()
+    if req.model_id is not None and req.model_id.strip():
+        settings.elevenlabs_model_id = req.model_id.strip()
+
+    persist_voice_env(
+        api_key=req.api_key,
+        voice_id=req.voice_id,
+        model_id=req.model_id,
+    )
+    return get_voice_config()
+
+
+@app.get("/api/voice/voices")
+async def list_voices() -> dict[str, Any]:
+    voices = await fetch_elevenlabs_voices()
+    return {
+        "elevenlabs_configured": bool((settings.elevenlabs_api_key or "").strip()),
+        "active_voice_id": settings.elevenlabs_voice_id,
+        "voices": voices,
+    }
+
+
+@app.post("/api/voice/tts")
+async def voice_tts(req: VoiceTtsReq) -> Response:
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="Text must not be empty")
+    try:
+        audio_bytes = await synthesize_elevenlabs_tts(
+            text=req.text,
+            voice_id=req.voice_id,
+            model_id=req.model_id,
+        )
+    except VoiceNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except VoiceUpstreamError as exc:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs TTS error ({exc.status_code}): {exc.detail}")
+    return Response(content=audio_bytes, media_type="audio/mpeg")
+
+
+@app.post("/api/voice/stt")
+async def voice_stt(
+    audio: UploadFile = File(...),
+    language: str | None = Form(None),
+) -> dict[str, Any]:
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Audio file is empty")
+    try:
+        return await transcribe_elevenlabs_stt(
+            audio_bytes=audio_bytes,
+            filename=audio.filename or "recording.webm",
+            content_type=audio.content_type or "audio/webm",
+            language=language,
+        )
+    except VoiceNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except VoiceUpstreamError as exc:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs STT error ({exc.status_code}): {exc.detail}")
+
+
+@app.get("/api/telegram/config")
+def get_telegram_config() -> dict[str, Any]:
+    return telegram_bot.status()
+
+
+@app.post("/api/telegram/config")
+async def update_telegram_config(req: TelegramConfigReq) -> dict[str, Any]:
+    return await telegram_bot.reload(req.bot_token)
+
+
+@app.post("/api/telegram/reminders/run")
+async def trigger_telegram_reminders() -> dict[str, Any]:
+    dispatched = await telegram_bot.run_reminder_pass()
+    return {"ok": True, "dispatched_count": len(dispatched), "dispatched": dispatched}
+
+
+@app.post("/api/telegram/webhook")
+async def telegram_webhook(update: dict[str, Any]) -> dict[str, Any]:
+    await telegram_bot.handle_update(update)
+    telegram_bot.updates_processed += 1
+    return {"ok": True}
 
 
 @app.websocket("/ws/supervisor")
@@ -562,6 +688,27 @@ class LoginReq(BaseModel):
     password: str
 
 
+class RegisterReq(BaseModel):
+    full_name: str
+    phone: str
+    dob: str
+    email: str
+    password: str
+    preferred_language: str = "en"
+
+
+def _user_public_dict(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "user_id": row["user_id"],
+        "email": row["email"],
+        "full_name": row["full_name"],
+        "role": row["role"],
+        "department": row["department"],
+        "patient_id": row.get("patient_id"),
+        "phone": row.get("phone"),
+    }
+
+
 def _create_access_token(user: dict[str, Any]) -> str:
     payload = {
         "sub": user["user_id"],
@@ -569,6 +716,8 @@ def _create_access_token(user: dict[str, Any]) -> str:
         "role": user["role"],
         "full_name": user["full_name"],
         "department": user["department"],
+        "patient_id": user.get("patient_id"),
+        "phone": user.get("phone"),
         "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_EXP_HOURS),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
@@ -590,9 +739,54 @@ def _decode_token(authorization: str | None) -> dict[str, Any]:
 def list_demo_accounts() -> dict[str, Any]:
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT user_id, email, full_name, role, department FROM users ORDER BY user_id"
+            "SELECT user_id, email, full_name, role, department, patient_id, phone FROM users ORDER BY user_id"
         ).fetchall()
     return {"accounts": [dict(r) for r in rows]}
+
+
+@app.post("/api/auth/register")
+def register_user(req: RegisterReq) -> dict[str, Any]:
+    email = req.email.strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Valid email is required")
+    if len(req.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+
+    digits = "".join(c for c in req.phone if c.isdigit())[-10:]
+    if len(digits) != 10:
+        raise HTTPException(status_code=400, detail="Please enter a valid 10-digit phone number")
+
+    dob_iso, _ = parse_flexible_dob(req.dob, today_str(0), awaiting_dob=True)
+    if not dob_iso:
+        raise HTTPException(status_code=400, detail="Please enter a valid date of birth (e.g. 14/08/2007)")
+
+    with db_session() as conn:
+        existing_user = conn.execute("SELECT user_id FROM users WHERE lower(email) = ?", (email,)).fetchone()
+        if existing_user:
+            raise HTTPException(status_code=409, detail="An account with this email already exists")
+
+    reg = register_patient(
+        full_name=req.full_name.strip(),
+        phone=digits,
+        dob=dob_iso,
+        preferred_language=req.preferred_language,
+    )
+    patient_id = reg["patient"]["patient_id"]
+    uid = f"USR-{uuid.uuid4().hex[:6].upper()}"
+    hashed = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+    with db_session() as conn:
+        conn.execute(
+            "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
+            "VALUES (?, ?, ?, 'patient', 'Patient Portal', ?, ?, ?, ?)",
+            (uid, email, req.full_name.strip(), patient_id, digits, hashed, utc_now_iso()),
+        )
+        row = dict(conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone())
+
+    user_public = _user_public_dict(row)
+    token = _create_access_token(user_public)
+    log_audit(None, "PATIENT_PORTAL_REGISTERED", user_public["full_name"], "INFO", {"patient_id": patient_id, "email": email})
+    return {"token": token, "user": user_public}
 
 
 @app.post("/api/auth/login")
@@ -607,15 +801,9 @@ def login(req: LoginReq) -> dict[str, Any]:
     if not bcrypt.checkpw(req.password.encode("utf-8"), user_row["hashed_password"].encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    user_public = {
-        "user_id": user_row["user_id"],
-        "email": user_row["email"],
-        "full_name": user_row["full_name"],
-        "role": user_row["role"],
-        "department": user_row["department"],
-    }
+    user_public = _user_public_dict(user_row)
     token = _create_access_token(user_public)
-    log_audit(None, "STAFF_LOGIN", user_public["full_name"], "INFO", {"role": user_public["role"], "email": user_public["email"]})
+    log_audit(None, "USER_LOGIN", user_public["full_name"], "INFO", {"role": user_public["role"], "email": user_public["email"]})
     return {"token": token, "user": user_public}
 
 
@@ -624,12 +812,179 @@ def auth_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     claims = _decode_token(authorization)
     with db_session() as conn:
         row = conn.execute(
-            "SELECT user_id, email, full_name, role, department FROM users WHERE user_id = ?",
+            "SELECT user_id, email, full_name, role, department, patient_id, phone FROM users WHERE user_id = ?",
             (claims["sub"],),
         ).fetchone()
     if not row:
         raise HTTPException(status_code=401, detail="User no longer exists")
     return {"user": dict(row)}
+
+
+@app.get("/api/patients/me/summary")
+def get_my_patient_summary(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    claims = _decode_token(authorization)
+    patient_id = claims.get("patient_id")
+    if not patient_id:
+        raise HTTPException(status_code=403, detail="Patient account required")
+    res = lookup_patient(patient_id=patient_id)
+    with db_session() as conn:
+        reports = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM billing_and_reports WHERE patient_id = ? ORDER BY updated_at DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+        notifs = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM notifications WHERE patient_id = ? ORDER BY created_at DESC LIMIT 12",
+                (patient_id,),
+            ).fetchall()
+        ]
+    return {
+        "patient": mask_patient_record(res["patient"]) if res.get("patient") else None,
+        "appointments": res.get("appointments", []),
+        "reports_and_billing": reports,
+        "notifications": notifs,
+    }
+
+
+@app.get("/api/patients")
+def list_all_patients_for_supervisor() -> dict[str, Any]:
+    """Return all registered patients with latest AI journey state, record counts, and unlinked calls."""
+    with db_session() as conn:
+        patient_rows = conn.execute("SELECT * FROM patients ORDER BY created_at DESC").fetchall()
+        journey_rows = conn.execute("SELECT * FROM journeys ORDER BY updated_at DESC").fetchall()
+        appt_counts = {
+            r["patient_id"]: r["cnt"]
+            for r in conn.execute("SELECT patient_id, COUNT(*) AS cnt FROM appointments GROUP BY patient_id").fetchall()
+        }
+        report_counts = {
+            r["patient_id"]: r["cnt"]
+            for r in conn.execute("SELECT patient_id, COUNT(*) AS cnt FROM billing_and_reports GROUP BY patient_id").fetchall()
+        }
+        esc_counts = {
+            r["patient_id"]: r["cnt"]
+            for r in conn.execute(
+                "SELECT patient_id, COUNT(*) AS cnt FROM escalations WHERE status = 'OPEN' AND patient_id IS NOT NULL GROUP BY patient_id"
+            ).fetchall()
+        }
+
+    patient_ids = {r["patient_id"] for r in patient_rows}
+    journeys_by_patient: dict[str, list[dict[str, Any]]] = {}
+    unlinked_journeys: list[dict[str, Any]] = []
+    for jr in journey_rows:
+        j = _hydrate_journey_row(jr)
+        pid = j.get("patient_id")
+        if pid and pid in patient_ids:
+            journeys_by_patient.setdefault(pid, []).append(j)
+        else:
+            unlinked_journeys.append(j)
+
+    items: list[dict[str, Any]] = []
+    for pr in patient_rows:
+        masked_p = mask_patient_record(dict(pr)) or {}
+        pid = masked_p["patient_id"]
+        p_journeys = journeys_by_patient.get(pid, [])
+        latest_j = p_journeys[0] if p_journeys else None
+        items.append(
+            {
+                "patient": masked_p,
+                "latest_journey": latest_j,
+                "journey_count": len(p_journeys),
+                "appointment_count": appt_counts.get(pid, 0),
+                "report_count": report_counts.get(pid, 0),
+                "open_escalation_count": esc_counts.get(pid, 0),
+            }
+        )
+
+    # Surface patients with the most recent AI activity first
+    items.sort(
+        key=lambda item: (
+            1 if item["latest_journey"] else 0,
+            (item["latest_journey"] or {}).get("updated_at") or item["patient"].get("created_at") or "",
+        ),
+        reverse=True,
+    )
+    return {
+        "patients": items,
+        "unlinked_journeys": unlinked_journeys[:20],
+    }
+
+
+@app.get("/api/patients/{patient_id}")
+def get_patient_supervisor_detail(patient_id: str, journey_id: str | None = None) -> dict[str, Any]:
+    """Return full masked EHR records, appointments, billing/reports, journeys, and selected live chat telemetry."""
+    with db_session() as conn:
+        patient_row = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (patient_id,)).fetchone()
+        if not patient_row:
+            raise HTTPException(status_code=404, detail="Patient not found")
+
+        appointments = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT a.*, d.name AS doctor_name, d.qualification AS doctor_qualification, d.room_no AS room_no "
+                "FROM appointments a JOIN doctors d ON a.doctor_id = d.doctor_id "
+                "WHERE a.patient_id = ? ORDER BY a.slot_date DESC, a.slot_time DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+        reports = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM billing_and_reports WHERE patient_id = ? ORDER BY updated_at DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+        notifications = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM notifications WHERE patient_id = ? ORDER BY created_at DESC LIMIT 30",
+                (patient_id,),
+            ).fetchall()
+        ]
+        journeys = [
+            _hydrate_journey_row(r)
+            for r in conn.execute(
+                "SELECT * FROM journeys WHERE patient_id = ? ORDER BY updated_at DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+        patient_escalations = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM escalations WHERE patient_id = ? ORDER BY created_at DESC",
+                (patient_id,),
+            ).fetchall()
+        ]
+
+        selected_journey: dict[str, Any] | None = None
+        if journey_id:
+            selected_journey = next((j for j in journeys if j["journey_id"] == journey_id), None)
+        if selected_journey is None and journeys:
+            selected_journey = journeys[0]
+
+        telemetry: dict[str, Any] = {
+            "turns": [],
+            "tool_calls": [],
+            "escalations": [],
+            "notifications": [],
+            "audit_logs": [],
+        }
+        if selected_journey:
+            telemetry = _fetch_journey_telemetry(conn, selected_journey["journey_id"])
+
+    return {
+        "patient": mask_patient_record(dict(patient_row)),
+        "appointments": appointments,
+        "reports_and_billing": reports,
+        "notifications": notifications,
+        "patient_escalations": patient_escalations,
+        "journeys": journeys,
+        "selected_journey": selected_journey,
+        **telemetry,
+    }
 
 
 if (FRONTEND_V2_DIST / "assets").exists():

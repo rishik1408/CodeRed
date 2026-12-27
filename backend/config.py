@@ -1,16 +1,22 @@
-"""Configuration, latency budgets, and optional LLM adapter settings."""
+"""Configuration, latency budgets, and optional LLM / ElevenLabs voice settings."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 from pydantic import BaseModel
+
+from backend.synthetic_data import get_hospital_profile
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = Path(os.getenv("AROGYA_DB_PATH", str(DATA_DIR / "arogyacare.db")))
+_HOSPITAL_PROFILE = get_hospital_profile()
 
 # Latency budget targets in milliseconds for real-time voice interaction
 LATENCY_BUDGET_MS = {
@@ -24,13 +30,55 @@ LATENCY_BUDGET_MS = {
 
 
 class Settings(BaseModel):
-    hospital_name: str = "ArogyaCare Multispecialty Hospital"
-    assistant_name: str = "Asha"
-    emergency_helpline: str = "108 / 080-4112-0911"
-    front_desk_ext: str = "Ext. 100 (24x7 Triage & Front Desk)"
+    hospital_name: str = _HOSPITAL_PROFILE.get("name", "ArogyaCare Multispecialty Hospital")
+    assistant_name: str = _HOSPITAL_PROFILE.get("assistant_name", "Asha")
+    emergency_helpline: str = _HOSPITAL_PROFILE.get("emergency_helpline", "108 / 080-4112-0911")
+    front_desk_ext: str = _HOSPITAL_PROFILE.get("front_desk_ext", "Ext. 100 (24x7 Triage & Front Desk)")
     gemini_api_key: str | None = os.getenv("GEMINI_API_KEY")
     enable_llm_nlu: bool = bool(os.getenv("GEMINI_API_KEY")) and os.getenv("AROGYA_ENABLE_LLM", "0") == "1"
     rag_min_confidence: float = 0.25
+    elevenlabs_api_key: str | None = os.getenv("ELEVENLABS_API_KEY") or None
+    elevenlabs_voice_id: str = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
+    elevenlabs_model_id: str = os.getenv("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")
+    elevenlabs_stt_model_id: str = os.getenv("ELEVENLABS_STT_MODEL_ID", "scribe_v1")
+    telegram_bot_token: str | None = os.getenv("TELEGRAM_BOT_TOKEN") or None
+    telegram_webhook_url: str | None = (
+        (os.getenv("TELEGRAM_WEBHOOK_URL") or "").strip().rstrip("/")
+        or (
+            f"{(os.getenv('RENDER_EXTERNAL_URL') or '').strip().rstrip('/')}/api/telegram/webhook"
+            if (os.getenv("RENDER_EXTERNAL_URL") or "").strip()
+            else None
+        )
+    )
+    telegram_poll_interval_sec: float = float(os.getenv("TELEGRAM_POLL_INTERVAL_SEC", "1.5"))
+    telegram_reminder_interval_sec: float = float(os.getenv("TELEGRAM_REMINDER_INTERVAL_SEC", "45.0"))
 
 
 settings = Settings()
+
+
+def update_env_vars(updates: dict[str, str]) -> None:
+    """Persist specific non-None configuration keys into local .env (gitignored)."""
+    clean = {k: v.strip() for k, v in updates.items() if v is not None}
+    if not clean:
+        return
+    env_path = BASE_DIR / ".env"
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    seen: set[str] = set()
+    new_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in line:
+            new_lines.append(line)
+            continue
+        k, _ = line.split("=", 1)
+        key_name = k.strip()
+        if key_name in clean:
+            new_lines.append(f"{key_name}={clean[key_name]}")
+            seen.add(key_name)
+        else:
+            new_lines.append(line)
+    for k, v in clean.items():
+        if k not in seen:
+            new_lines.append(f"{k}={v}")
+    env_path.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")

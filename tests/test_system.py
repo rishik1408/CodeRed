@@ -68,6 +68,36 @@ def test_proactive_outreach_and_analytics_endpoints():
         assert an.json()["total_journeys"] >= 1
 
 
+def test_escalation_claim_and_resolve_transition():
+    with TestClient(app) as client:
+        j = client.post("/api/journeys", json={"channel": "voice", "language": "en"}).json()
+        jid = j["journey_id"]
+        turn = client.post(
+            f"/api/journeys/{jid}/turn",
+            json={"text": "My father has severe chest pain and difficulty breathing!", "channel": "voice"},
+        )
+        assert turn.status_code == 200
+        esc = turn.json()["escalation"]
+        assert esc is not None
+        esc_id = esc["escalation_id"]
+
+        claim_res = client.post(
+            f"/api/escalations/{esc_id}/action",
+            json={"action": "claim", "staff_name": "Nurse Priya Nair", "notes": "Calling patient"},
+        )
+        assert claim_res.status_code == 200
+        assert claim_res.json()["escalation"]["status"] == "CLAIMED"
+
+        resolve_res = client.post(
+            f"/api/escalations/{esc_id}/action",
+            json={"action": "resolve", "staff_name": "Nurse Priya Nair", "notes": "Dispatched to ER"},
+        )
+        assert resolve_res.status_code == 200
+        assert resolve_res.json()["escalation"]["status"] == "RESOLVED"
+        detail = client.get(f"/api/journeys/{jid}").json()
+        assert detail["journey"]["current_state"] == "COMPLETED"
+
+
 def test_transient_retry_ambiguous_prep_and_post_visit_followup():
     from backend.orchestrator import orchestrator
     from backend.tools import fault_injector
@@ -89,6 +119,412 @@ def test_transient_retry_ambiguous_prep_and_post_visit_followup():
     orchestrator.process_turn(j3["journey_id"], "I am calling for my post-visit follow-up check-in, phone 9845012345.")
     r3 = orchestrator.process_turn(j3["journey_id"], "1964-11-03")
     assert "follow-up" in r3["reply"].lower()
+
+
+def test_voice_config_and_elevenlabs_endpoints(monkeypatch):
+    from backend import main as main_mod
+    from backend.config import settings
+
+    orig_key = settings.elevenlabs_api_key
+    orig_voice = settings.elevenlabs_voice_id
+    monkeypatch.setattr(main_mod, "persist_voice_env", lambda **kwargs: None)
+
+    try:
+        settings.elevenlabs_api_key = None
+        with TestClient(app) as client:
+            cfg = client.get("/api/voice/config")
+            assert cfg.status_code == 200
+            assert cfg.json()["elevenlabs_configured"] is False
+            assert len(cfg.json()["presets"]) >= 4
+
+            # Unconfigured TTS cleanly returns 503 for graceful browser fallback
+            tts_unconf = client.post("/api/voice/tts", json={"text": "Hello"})
+            assert tts_unconf.status_code == 503
+
+            # Mock ElevenLabs upstream TTS and verify audio/mpeg streaming
+            async def fake_tts(**kwargs):
+                return b"ID3-fake-mp3-audio"
+
+            monkeypatch.setattr(main_mod, "synthesize_elevenlabs_tts", fake_tts)
+            upd = client.post("/api/voice/config", json={"api_key": "sk_test_dummy", "voice_id": "21m00Tcm4TlvDq8ikWAM"})
+            assert upd.status_code == 200
+            assert upd.json()["elevenlabs_configured"] is True
+            assert "api_key" not in upd.json()
+
+            tts_ok = client.post("/api/voice/tts", json={"text": "Namaste from ArogyaCare"})
+            assert tts_ok.status_code == 200
+            assert tts_ok.headers["content-type"].startswith("audio/mpeg")
+            assert tts_ok.content == b"ID3-fake-mp3-audio"
+    finally:
+        settings.elevenlabs_api_key = orig_key
+        settings.elevenlabs_voice_id = orig_voice
+
+
+def test_flexible_dob_parsing_and_registration():
+    from backend.orchestrator import extract_entities, orchestrator
+
+    cases = [
+        ("14 / 08/2007", "dob", "2007-08-14"),
+        ("14 08 2007", "dob", "2007-08-14"),
+        ("14.08.2007", None, "2007-08-14"),
+        ("August 14th, 2007", None, "2007-08-14"),
+        ("14th of August 2007", None, "2007-08-14"),
+        ("08/14/2007", None, "2007-08-14"),
+        ("14/08/07", "dob", "2007-08-14"),
+        ("fourteenth august two thousand seven", "dob", "2007-08-14"),
+        ("May fourteen nineteen eighty eight", "dob", "1988-05-14"),
+        ("14082007", "dob", "2007-08-14"),
+    ]
+    for text, awaiting, expected in cases:
+        ent = extract_entities(text, awaiting_field=awaiting)
+        assert ent.get("dob") == expected, f"Failed for {text!r}: got {ent}"
+
+    # Verify end-to-end registration flow accepts '14 / 08/2007'
+    j = orchestrator.create_journey(channel="voice", language="en")
+    orchestrator.process_turn(j["journey_id"], "I want to book an Orthopedics appointment.")
+    orchestrator.process_turn(j["journey_id"], "My name is Aarav Sharma, phone 9812345678.")
+    r = orchestrator.process_turn(j["journey_id"], "14 / 08/2007")
+    assert r["verified"] is True
+    assert r["patient_id"] is not None
+    assert "date of birth" not in r["reply"].lower()
+
+
+def test_demo_auth_login_and_me():
+    with TestClient(app) as client:
+        demos = client.get("/api/auth/demo-accounts")
+        assert demos.status_code == 200
+        assert len(demos.json()["accounts"]) >= 3
+
+        bad = client.post("/api/auth/login", json={"email": "reception@covehospital.in", "password": "wrong"})
+        assert bad.status_code == 401
+
+        ok = client.post("/api/auth/login", json={"email": "reception@covehospital.in", "password": "cove-demo-2026"})
+        assert ok.status_code == 200
+        token = ok.json()["token"]
+        assert ok.json()["user"]["role"] == "staff"
+
+        me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert me.status_code == 200
+        assert me.json()["user"]["email"] == "reception@covehospital.in"
+
+
+def test_patient_login_skips_name_phone_and_returns_summary():
+    with TestClient(app) as client:
+        # 1. Demo patient login (Rohan Verma / PAT-1001)
+        login_res = client.post(
+            "/api/auth/login",
+            json={"email": "rohan@patient.cove.in", "password": "cove-demo-2026"},
+        )
+        assert login_res.status_code == 200
+        token = login_res.json()["token"]
+        assert login_res.json()["user"]["role"] == "patient"
+        assert login_res.json()["user"]["patient_id"] == "PAT-1001"
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 2. Creating a journey as authenticated patient pre-verifies profile
+        j_res = client.post("/api/journeys", json={"channel": "voice", "language": "auto"}, headers=headers)
+        assert j_res.status_code == 200
+        j = j_res.json()
+        assert j["patient_id"] == "PAT-1001"
+        assert j["verified"] == 1
+        jid = j["journey_id"]
+
+        # 3. Patient asks for lab reports without repeating name, phone, or DOB
+        turn_res = client.post(
+            f"/api/journeys/{jid}/turn",
+            json={"text": "Can you check my lab report status?", "channel": "voice"},
+        )
+        assert turn_res.status_code == 200
+        reply = turn_res.json()["reply"].lower()
+        assert "phone" not in reply
+        assert "date of birth" not in reply
+        assert "lipid" in reply or "ready" in reply
+
+        # 4. Patient summary endpoint returns personal appointments & lab reports
+        summary_res = client.get("/api/patients/me/summary", headers=headers)
+        assert summary_res.status_code == 200
+        assert summary_res.json()["patient"]["patient_id"] == "PAT-1001"
+        assert len(summary_res.json()["appointments"]) >= 1
+
+        # 5. New patient self-registration via /api/auth/register
+        reg_res = client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Meera Kapur",
+                "phone": "9811199887",
+                "dob": "14 / 08/2007",
+                "email": "meera.kapur@example.com",
+                "password": "password123",
+            },
+        )
+        assert reg_res.status_code == 200
+        assert reg_res.json()["user"]["role"] == "patient"
+        assert reg_res.json()["user"]["patient_id"].startswith("PAT-")
+
+
+def test_telegram_bot_full_parity_and_reminders(monkeypatch):
+    import asyncio
+    from datetime import datetime, timedelta
+    from backend import telegram_bot as tg_mod
+
+    sent_messages: list[dict] = []
+
+    async def fake_api_call(method: str, *, json_payload=None, data=None, files=None):
+        if method == "sendMessage" and json_payload:
+            sent_messages.append(json_payload)
+            return {"message_id": len(sent_messages), "chat": {"id": json_payload["chat_id"]}}
+        return {"ok": True}
+
+    monkeypatch.setattr(tg_mod.telegram_bot, "api_call", fake_api_call)
+    monkeypatch.setattr(tg_mod.settings, "telegram_bot_token", None)
+
+    chat_id = 99887766
+
+    # 1. /start greets caller with Asha welcome and link instructions
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 1,
+                "message": {
+                    "chat": {"id": chat_id, "first_name": "Rohan"},
+                    "from": {"id": chat_id, "username": "rohan_tg", "first_name": "Rohan"},
+                    "text": "/start",
+                },
+            }
+        )
+    )
+    assert any("Asha" in m["text"] and "Quick Patient Link" in m["text"] for m in sent_messages)
+
+    # 2. /link verifies DOB and binds Telegram chat to PAT-1001
+    sent_messages.clear()
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 2,
+                "message": {
+                    "chat": {"id": chat_id, "first_name": "Rohan"},
+                    "from": {"id": chat_id, "username": "rohan_tg", "first_name": "Rohan"},
+                    "text": "/link 9876543210 1988-05-14",
+                },
+            }
+        )
+    )
+    assert any("Verified" in m["text"] and "Rohan Verma" in m["text"] for m in sent_messages)
+
+    # 3. Natural conversation: asks about appointment & reminders without repeating phone/DOB
+    sent_messages.clear()
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 3,
+                "message": {
+                    "chat": {"id": chat_id},
+                    "from": {"id": chat_id, "first_name": "Rohan"},
+                    "text": "When is my appointment? Remind me about it.",
+                },
+            }
+        )
+    )
+    assert sent_messages
+    appt_reply = sent_messages[-1]["text"].lower()
+    assert "cardiology" in appt_reply
+    assert "phone" not in appt_reply
+
+    # 4. Natural conversation: checks lab reports without repeating verification
+    sent_messages.clear()
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 4,
+                "message": {
+                    "chat": {"id": chat_id},
+                    "from": {"id": chat_id, "first_name": "Rohan"},
+                    "text": "What is my lab report status?",
+                },
+            }
+        )
+    )
+    assert any("lipid" in m["text"].lower() or "ready" in m["text"].lower() for m in sent_messages)
+
+    # 5. Proactive reminder pass dispatches 24H_PREP reminder (with fasting prep) & deduplicates
+    monkeypatch.setattr(tg_mod.settings, "telegram_bot_token", "12345:TEST_TOKEN")
+    sent_messages.clear()
+    tomorrow_morning = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0)
+    dispatched_1 = asyncio.run(tg_mod.telegram_bot.run_reminder_pass(now_dt=tomorrow_morning))
+    assert len(dispatched_1) == 1
+    assert dispatched_1[0]["stage"] == "24H_PREP"
+    assert "Cardiology" in dispatched_1[0]["body"]
+    assert "fast" in dispatched_1[0]["body"].lower()
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["reply_markup"]["inline_keyboard"]
+
+    # Running again in same stage does not duplicate
+    dispatched_2 = asyncio.run(tg_mod.telegram_bot.run_reminder_pass(now_dt=tomorrow_morning + timedelta(minutes=5)))
+    assert dispatched_2 == []
+
+    # 6. Callback button confirms appointment and lowers no_show_risk
+    sent_messages.clear()
+    asyncio.run(
+        tg_mod.telegram_bot.handle_update(
+            {
+                "update_id": 5,
+                "callback_query": {
+                    "id": "cbq-1",
+                    "from": {"id": chat_id, "first_name": "Rohan"},
+                    "message": {"chat": {"id": chat_id}},
+                    "data": "cb:confirm:APT-5001",
+                },
+            }
+        )
+    )
+    assert any("Attendance Confirmed" in m["text"] for m in sent_messages)
+
+    # 7. REST config + webhook endpoints expose safe status without exposing secret tokens
+    monkeypatch.setattr(tg_mod.settings, "telegram_bot_token", None)
+    with TestClient(app) as client:
+        wh = client.post(
+            "/api/telegram/webhook",
+            json={
+                "update_id": 6,
+                "message": {
+                    "chat": {"id": chat_id},
+                    "from": {"id": chat_id, "first_name": "Rohan"},
+                    "text": "What are your OPD timings?",
+                },
+            },
+        )
+        assert wh.status_code == 200
+        assert wh.json()["ok"] is True
+
+        cfg = client.get("/api/telegram/config")
+        assert cfg.status_code == 200
+        body = cfg.json()
+        assert body["linked_patients"] == 1
+        assert body["reminders_sent_total"] >= 1
+        assert body["mode"] in {"stopped", "polling", "webhook"}
+        assert "bot_token" not in body
+
+
+def test_time_slot_flexibility_and_hindi_devanagari_workflows():
+    from backend.orchestrator import orchestrator
+
+    # 1. Exact time slot booking with time-only reply after offered slots (e.g. '10:00 AM', '4 o'clock')
+    j1 = orchestrator.create_journey(channel="voice", language="en")
+    orchestrator.process_turn(j1["journey_id"], "I want to book Cardiology.")
+    orchestrator.process_turn(j1["journey_id"], "My name is Maya Iyer, phone 9871112233, DOB 1990-02-10.")
+    r1_book = orchestrator.process_turn(j1["journey_id"], "10:00 AM")
+    assert r1_book["state"] == "CONFIRMATION_AND_PREP"
+    assert "10:00" in r1_book["reply"]
+
+    # 2. Weekday scheduling ('Friday') works with 14-day seeded slots
+    j2 = orchestrator.create_journey(channel="voice", language="en")
+    r2 = orchestrator.process_turn(
+        j2["journey_id"],
+        "Book Orthopedics on Friday at 4 o'clock. My name is Dev Patel, phone 9872223344, DOB 1991-09-12.",
+    )
+    assert r2["state"] == "CONFIRMATION_AND_PREP"
+    assert "16:00" in r2["reply"]
+
+    # 3. Hindi Devanagari greeting + full booking + FAQ without false human escalation
+    j3 = orchestrator.create_journey(channel="voice", language="auto")
+    g1 = orchestrator.process_turn(j3["journey_id"], "नमस्ते, आप कैसे हैं?")
+    assert g1["escalation"] is None
+    assert "asha" in g1["reply"].lower() or "namaste" in g1["reply"].lower()
+
+    g2 = orchestrator.process_turn(j3["journey_id"], "मुझे ऑर्थोपेडिक्स में अपॉइंटमेंट बुक करना है")
+    assert g2["escalation"] is None
+    assert g2["state"] == "VERIFICATION_OR_REGISTRATION"
+
+    g3 = orchestrator.process_turn(j3["journey_id"], "मेरा नाम राहुल वर्मा है, फ़ोन 9873334455, जन्मतिथि 1992-05-14")
+    assert g3["escalation"] is None
+    assert g3["patient_id"] is not None
+
+    g4 = orchestrator.process_turn(j3["journey_id"], "कल सुबह 10 बजे")
+    assert g4["escalation"] is None
+    assert g4["state"] == "CONFIRMATION_AND_PREP"
+    assert "10:00" in g4["reply"]
+
+    # 4. Devanagari FAQ retrieves grounded KB entry
+    j4 = orchestrator.create_journey(channel="voice", language="auto")
+    faq = orchestrator.process_turn(j4["journey_id"], "पार्किंग कहाँ है?")
+    assert faq["escalation"] is None
+    assert "KB-FAQ-001" in faq["reply"]
+
+
+def test_synthetic_data_single_source_of_truth():
+    from backend.synthetic_data import (
+        DEFAULT_SYNTHETIC_DATA_PATH,
+        get_demo_accounts,
+        get_demo_scenarios,
+        get_doctors,
+        get_knowledge_base_entries,
+        get_patients,
+        load_synthetic_data,
+    )
+
+    assert DEFAULT_SYNTHETIC_DATA_PATH.exists()
+    data = load_synthetic_data()
+    assert len(get_doctors()) == len(data["doctors"]) >= 7
+    assert len(get_patients()) == len(data["patients"]) >= 4
+    assert len(get_demo_accounts()) == len(data["demo_accounts"]) >= 5
+    assert len(get_knowledge_base_entries()) == len(knowledge_base.entries) == len(data["knowledge_base"])
+
+    with TestClient(app) as client:
+        scenarios = client.get("/api/demo/scenarios").json()["scenarios"]
+        assert len(scenarios) == len(get_demo_scenarios("2026-12-13", "2026-12-14"))
+        overview = client.get("/api/hospital/overview").json()
+        assert len(overview["doctors"]) == len(data["doctors"])
+        assert len(overview["patients"]) == len(data["patients"])
+
+
+def test_supervisor_patient_directory_and_detail_endpoint():
+    with TestClient(app) as client:
+        # Directory lists all seeded patients with masked PII
+        dir_res = client.get("/api/patients")
+        assert dir_res.status_code == 200
+        dir_data = dir_res.json()
+        assert len(dir_data["patients"]) >= 4
+        pat_1001 = next(p for p in dir_data["patients"] if p["patient"]["patient_id"] == "PAT-1001")
+        assert "*" in pat_1001["patient"]["phone"]
+        assert "*" in pat_1001["patient"]["dob"]
+
+        # Create a live journey and advance it with PAT-1001 so live chat & stage progress appear
+        j = client.post("/api/journeys", json={"channel": "voice", "language": "en"}).json()
+        jid = j["journey_id"]
+        client.post(f"/api/journeys/{jid}/turn", json={"text": "My name is Rohan Kulkarni, phone 9876543210, DOB 1989-08-22. Show my billing and reports.", "channel": "voice", "language": "en"})
+
+        detail_res = client.get("/api/patients/PAT-1001")
+        assert detail_res.status_code == 200
+        detail = detail_res.json()
+        assert detail["patient"]["patient_id"] == "PAT-1001"
+        assert "*" in detail["patient"]["phone"]
+        assert detail["selected_journey"]["journey_id"] == jid
+        assert detail["selected_journey"]["current_state"] != "CALL_STARTED"
+        assert len(detail["turns"]) >= 2
+        assert len(detail["appointments"]) >= 1
+        assert len(detail["reports_and_billing"]) >= 1
+        assert len(detail["tool_calls"]) >= 1
+
+        # Missing patient returns 404
+        missing = client.get("/api/patients/PAT-999999")
+        assert missing.status_code == 404
+
+
+def test_medication_question_mid_booking_triggers_clinical_boundary():
+    from backend.orchestrator import orchestrator
+
+    j = orchestrator.create_journey(channel="voice", language="en")
+    jid = j["journey_id"]
+    orchestrator.process_turn(jid, "I want to book General Medicine tomorrow at 5 pm. My name is Rohan Kulkarni, phone 9876543210, DOB 1989-08-22.")
+    med_reply = orchestrator.process_turn(jid, "Um, what medicine can I take for a cold, cough, and fever?")
+    assert med_reply["safety"]["action"] == "REFUSE_CLINICAL_ADVICE"
+    assert "cannot diagnose" in med_reply["reply"].lower() or "not a clinician" in med_reply["reply"].lower()
+    assert "slot" not in med_reply["reply"].lower()
+    assert "17:00" not in med_reply["reply"]
+
+    followup = orchestrator.process_turn(jid, "Yes, connect me")
+    assert followup["state"] == "ESCALATED_TO_HUMAN"
+    assert followup["escalation"] is not None
 
 
 def test_55_scenario_evaluation_suite():

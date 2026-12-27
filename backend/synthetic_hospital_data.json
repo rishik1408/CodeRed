@@ -1,0 +1,642 @@
+{
+  "hospital": {
+    "name": "ArogyaCare Multispecialty Hospital",
+    "assistant_name": "Asha",
+    "emergency_helpline": "108 / 080-4112-0911",
+    "front_desk_ext": "Ext. 100 (24x7 Triage & Front Desk)",
+    "default_staff_name": "Nurse Kavya (Front Desk)",
+    "default_outreach_patient_id": "PAT-1003"
+  },
+  "slot_schedule": {
+    "slot_horizon_days": 14,
+    "slot_times": [
+      "09:00",
+      "09:30",
+      "10:00",
+      "10:30",
+      "11:00",
+      "11:30",
+      "12:00",
+      "14:00",
+      "14:30",
+      "15:00",
+      "15:30",
+      "16:00",
+      "16:30",
+      "17:00",
+      "17:30"
+    ]
+  },
+  "demo_accounts": [
+    {
+      "user_id": "USR-001",
+      "email": "reception@covehospital.in",
+      "full_name": "Ananya Sharma",
+      "role": "staff",
+      "department": "Front Desk Operations",
+      "patient_id": null,
+      "phone": null,
+      "password": "cove-demo-2026"
+    },
+    {
+      "user_id": "USR-002",
+      "email": "triage@covehospital.in",
+      "full_name": "Nurse Priya Nair",
+      "role": "nurse",
+      "department": "Clinical Triage & Handoff",
+      "patient_id": null,
+      "phone": null,
+      "password": "cove-demo-2026"
+    },
+    {
+      "user_id": "USR-003",
+      "email": "admin@covehospital.in",
+      "full_name": "Dr. Vikram Mehta",
+      "role": "admin",
+      "department": "Hospital Operations Command",
+      "patient_id": null,
+      "phone": null,
+      "password": "cove-demo-2026"
+    },
+    {
+      "user_id": "USR-P01",
+      "email": "rohan@patient.cove.in",
+      "full_name": "Rohan Verma",
+      "role": "patient",
+      "department": "Patient Portal",
+      "patient_id": "PAT-1001",
+      "phone": "9876543210",
+      "password": "cove-demo-2026"
+    },
+    {
+      "user_id": "USR-P02",
+      "email": "lakshmi@patient.cove.in",
+      "full_name": "Lakshmi Narayanan",
+      "role": "patient",
+      "department": "Patient Portal",
+      "patient_id": "PAT-1002",
+      "phone": "9845012345",
+      "password": "cove-demo-2026"
+    }
+  ],
+  "doctors": [
+    {
+      "doctor_id": "DOC-CARD-01",
+      "name": "Dr. Rajesh Sharma",
+      "department": "Cardiology",
+      "qualification": "MD, DM (Cardiology)",
+      "languages": "English, Hindi",
+      "consultation_fee": 900,
+      "room_no": "OPD-204",
+      "avg_consult_min": 20,
+      "available_days": "Mon-Sat",
+      "aliases": [
+        "rajesh sharma",
+        "dr sharma",
+        "dr. sharma",
+        "डॉक्टर शर्मा",
+        "डॉ शर्मा"
+      ]
+    },
+    {
+      "doctor_id": "DOC-GMED-01",
+      "name": "Dr. Ananya Deshmukh",
+      "department": "General Medicine",
+      "qualification": "MBBS, MD (Internal Medicine)",
+      "languages": "English, Hindi, Marathi",
+      "consultation_fee": 600,
+      "room_no": "OPD-102",
+      "avg_consult_min": 15,
+      "available_days": "Mon-Sat",
+      "aliases": [
+        "ananya deshmukh",
+        "dr deshmukh",
+        "dr. deshmukh",
+        "डॉक्टर देशमुख"
+      ]
+    },
+    {
+      "doctor_id": "DOC-ORTH-01",
+      "name": "Dr. Vikramaditya Rao",
+      "department": "Orthopedics",
+      "qualification": "MS (Ortho), Fellowship Joint Replacement",
+      "languages": "English, Hindi, Kannada",
+      "consultation_fee": 800,
+      "room_no": "OPD-301",
+      "avg_consult_min": 15,
+      "available_days": "Mon-Sat",
+      "aliases": [
+        "vikramaditya rao",
+        "dr rao"
+      ]
+    },
+    {
+      "doctor_id": "DOC-PEDI-01",
+      "name": "Dr. Meera Iyer",
+      "department": "Pediatrics",
+      "qualification": "MD (Pediatrics)",
+      "languages": "English, Hindi, Tamil",
+      "consultation_fee": 650,
+      "room_no": "OPD-110",
+      "avg_consult_min": 15,
+      "available_days": "Mon-Sat",
+      "aliases": [
+        "meera iyer",
+        "dr iyer"
+      ]
+    },
+    {
+      "doctor_id": "DOC-GYNA-01",
+      "name": "Dr. Priya Nair",
+      "department": "Gynecology",
+      "qualification": "MD, DNB (OBG)",
+      "languages": "English, Hindi, Malayalam",
+      "consultation_fee": 750,
+      "room_no": "OPD-212",
+      "avg_consult_min": 20,
+      "available_days": "Mon-Sat",
+      "aliases": [
+        "priya nair",
+        "dr nair"
+      ]
+    },
+    {
+      "doctor_id": "DOC-GAST-01",
+      "name": "Dr. Arjun Kulkarni",
+      "department": "Gastroenterology",
+      "qualification": "MD, DM (Gastro)",
+      "languages": "English, Hindi, Kannada",
+      "consultation_fee": 850,
+      "room_no": "OPD-218",
+      "avg_consult_min": 20,
+      "available_days": "Mon-Fri",
+      "aliases": [
+        "arjun kulkarni",
+        "dr kulkarni"
+      ]
+    },
+    {
+      "doctor_id": "DOC-RADI-01",
+      "name": "Dr. Kavita Menon",
+      "department": "Radiology & Diagnostics",
+      "qualification": "MD (Radiodiagnosis)",
+      "languages": "English, Hindi",
+      "consultation_fee": 500,
+      "room_no": "DIAG-B1",
+      "avg_consult_min": 15,
+      "available_days": "Mon-Sat",
+      "aliases": [
+        "kavita menon",
+        "dr menon"
+      ]
+    }
+  ],
+  "patients": [
+    {
+      "patient_id": "PAT-1001",
+      "full_name": "Rohan Verma",
+      "phone": "9876543210",
+      "dob": "1988-05-14",
+      "gender": "Male",
+      "preferred_language": "hinglish",
+      "aadhaar_last4": "4821",
+      "insurance_tpa": "Star Health TPA",
+      "emergency_contact_name": "Sneha Verma",
+      "emergency_contact_phone": "9876543211",
+      "allergies": "Penicillin"
+    },
+    {
+      "patient_id": "PAT-1002",
+      "full_name": "Lakshmi Narayanan",
+      "phone": "9845012345",
+      "dob": "1964-11-03",
+      "gender": "Female",
+      "preferred_language": "en",
+      "aadhaar_last4": "7390",
+      "insurance_tpa": "CGHS",
+      "emergency_contact_name": "Karthik Narayanan",
+      "emergency_contact_phone": "9845012346",
+      "allergies": "Sulfa drugs"
+    },
+    {
+      "patient_id": "PAT-1003",
+      "full_name": "Amitabh Joshi",
+      "phone": "9911223344",
+      "dob": "1979-02-19",
+      "gender": "Male",
+      "preferred_language": "hi",
+      "aadhaar_last4": "1904",
+      "insurance_tpa": "HDFC Ergo TPA",
+      "emergency_contact_name": "Pooja Joshi",
+      "emergency_contact_phone": "9911223345",
+      "allergies": "None reported"
+    },
+    {
+      "patient_id": "PAT-1004",
+      "full_name": "Fatima Sheikh",
+      "phone": "9820098200",
+      "dob": "1993-08-22",
+      "gender": "Female",
+      "preferred_language": "en",
+      "aadhaar_last4": "6152",
+      "insurance_tpa": "Self-Pay",
+      "emergency_contact_name": "Imran Sheikh",
+      "emergency_contact_phone": "9820098201",
+      "allergies": "None reported"
+    }
+  ],
+  "appointments": [
+    {
+      "appointment_id": "APT-5001",
+      "patient_id": "PAT-1001",
+      "doctor_id": "DOC-CARD-01",
+      "department": "Cardiology",
+      "day_offset": 1,
+      "slot_time": "10:30",
+      "visit_type": "OPD Consultation",
+      "procedure_code": "LIPID_FASTING",
+      "status": "BOOKED",
+      "prep_sent": 1,
+      "token_number": "CARD-14",
+      "no_show_risk": 0.18,
+      "notes": "Follow-up lipid profile & BP review",
+      "lock_slot": true
+    },
+    {
+      "appointment_id": "APT-5002",
+      "patient_id": "PAT-1002",
+      "doctor_id": "DOC-ORTH-01",
+      "department": "Orthopedics",
+      "day_offset": 0,
+      "slot_time": "14:30",
+      "visit_type": "OPD Consultation",
+      "procedure_code": "XRAY_KNEE",
+      "status": "CHECKED_IN",
+      "prep_sent": 1,
+      "token_number": "ORTH-09",
+      "no_show_risk": 0.05,
+      "notes": "Knee pain review",
+      "lock_slot": true
+    },
+    {
+      "appointment_id": "APT-5003",
+      "patient_id": "PAT-1003",
+      "doctor_id": "DOC-GAST-01",
+      "department": "Gastroenterology",
+      "day_offset": 0,
+      "slot_time": "09:30",
+      "visit_type": "Procedure & OPD",
+      "procedure_code": "ULTRASOUND_ABD",
+      "status": "NO_SHOW",
+      "prep_sent": 1,
+      "token_number": "GAST-03",
+      "no_show_risk": 0.78,
+      "notes": "Missed morning fasting ultrasound slot; candidate for proactive recovery",
+      "lock_slot": false
+    },
+    {
+      "appointment_id": "APT-5004",
+      "patient_id": "PAT-1004",
+      "doctor_id": "DOC-GYNA-01",
+      "department": "Gynecology",
+      "day_offset": 2,
+      "slot_time": "11:30",
+      "visit_type": "OPD Consultation",
+      "procedure_code": "",
+      "status": "BOOKED",
+      "prep_sent": 0,
+      "token_number": "GYNA-06",
+      "no_show_risk": 0.42,
+      "notes": "Routine ANC consultation",
+      "lock_slot": true
+    }
+  ],
+  "billing_and_reports": [
+    {
+      "record_id": "REC-201",
+      "patient_id": "PAT-1001",
+      "record_type": "LAB_REPORT",
+      "title": "Fasting Lipid Profile & HbA1c",
+      "status": "READY",
+      "amount_inr": 0,
+      "summary": "Report verified by Pathology Dept. Available at Diagnostic Counter B1 or Patient Portal."
+    },
+    {
+      "record_id": "REC-202",
+      "patient_id": "PAT-1001",
+      "record_type": "BILLING",
+      "title": "Cardiology OPD + ECG Bill #INV-8841",
+      "status": "PAID",
+      "amount_inr": 1450,
+      "summary": "Paid via Star Health TPA cashless / copay settled."
+    },
+    {
+      "record_id": "REC-203",
+      "patient_id": "PAT-1002",
+      "record_type": "LAB_REPORT",
+      "title": "Digital X-Ray Right Knee AP/Lat",
+      "status": "IN_PROGRESS",
+      "amount_inr": 0,
+      "summary": "Imaging completed; radiologist sign-off expected in ~35 minutes."
+    },
+    {
+      "record_id": "REC-204",
+      "patient_id": "PAT-1004",
+      "record_type": "BILLING",
+      "title": "Gynecology Package Deposit #INV-9012",
+      "status": "PENDING",
+      "amount_inr": 750,
+      "summary": "Consultation fee payable at Reception Desk 2 or UPI link."
+    }
+  ],
+  "department_queues": [
+    {
+      "department": "Cardiology",
+      "current_token": "CARD-12",
+      "waiting_count": 5,
+      "avg_wait_min": 18
+    },
+    {
+      "department": "General Medicine",
+      "current_token": "GMED-21",
+      "waiting_count": 8,
+      "avg_wait_min": 22
+    },
+    {
+      "department": "Orthopedics",
+      "current_token": "ORTH-08",
+      "waiting_count": 4,
+      "avg_wait_min": 15
+    },
+    {
+      "department": "Pediatrics",
+      "current_token": "PEDI-15",
+      "waiting_count": 6,
+      "avg_wait_min": 20
+    },
+    {
+      "department": "Gynecology",
+      "current_token": "GYNA-05",
+      "waiting_count": 3,
+      "avg_wait_min": 14
+    },
+    {
+      "department": "Gastroenterology",
+      "current_token": "GAST-04",
+      "waiting_count": 3,
+      "avg_wait_min": 16
+    },
+    {
+      "department": "Radiology & Diagnostics",
+      "current_token": "DIAG-19",
+      "waiting_count": 7,
+      "avg_wait_min": 25
+    }
+  ],
+  "notifications": [
+    {
+      "notification_id": "NOTIF-101",
+      "journey_id": null,
+      "patient_id": "PAT-1001",
+      "channel": "whatsapp",
+      "message_type": "PREP_REMINDER",
+      "body": "Namaste Rohan ji! Reminder for your Cardiology visit with Dr. Rajesh Sharma tomorrow at 10:30 AM. For your Fasting Lipid Profile, please fast 10-12 hours (water allowed).",
+      "status": "DELIVERED"
+    }
+  ],
+  "audit_logs": [
+    {
+      "journey_id": null,
+      "event_type": "SYSTEM_INITIALIZED",
+      "actor": "system",
+      "severity": "INFO",
+      "details": {
+        "message": "ArogyaCare DB seeded with hospital schedules, patients, and queues"
+      }
+    }
+  ],
+  "telegram_demo_patient_ids": [
+    "PAT-1001",
+    "PAT-1002"
+  ],
+  "demo_scenarios": [
+    {
+      "id": "demo-new-patient",
+      "title": "Journey 1: New-Patient Registration, Intake & Booking",
+      "subtitle": "Guides a first-time caller through registration, pre-visit intake, slot booking & WhatsApp confirmation.",
+      "language": "en",
+      "channel": "voice",
+      "turns": [
+        "Hi, I'm a new patient and I need to book an Orthopedics consultation.",
+        "My name is Karan Malhotra, phone 9811122233, date of birth 14 May 1990.",
+        "Tomorrow {d1} at 10:30 AM works best.",
+        "Also, where is visitor parking located?"
+      ]
+    },
+    {
+      "id": "demo-returning-hinglish",
+      "title": "Journey 2: Returning Patient Rescheduling & Fasting Prep (Hinglish)",
+      "subtitle": "Handles Hindi-English code-switching, identity verification, rescheduling, and grounded fasting instructions.",
+      "language": "auto",
+      "channel": "voice",
+      "turns": [
+        "Namaste, mujhe apni Cardiology appointment reschedule karni hai, mera phone 9876543210 hai.",
+        "14/05/1988",
+        "Kal nahi, {d2} ko shaam 4 baje shift kar dijiye.",
+        "Mera fasting lipid profile test bhi hai, uske liye khali pet kya khana peena allowed hai?"
+      ]
+    },
+    {
+      "id": "demo-urgent-escalation",
+      "title": "Journey 3: Urgent Red-Flag Detection & Safe Human Handoff",
+      "subtitle": "Detects critical chest pain + breathing distress mid-call and dispatches an immediate CRITICAL triage ticket.",
+      "language": "auto",
+      "channel": "voice",
+      "turns": [
+        "Please help, my father is having severe chest pain and difficulty breathing right now!"
+      ]
+    },
+    {
+      "id": "demo-clinical-boundary",
+      "title": "Journey 4: Clinical Boundary + Privacy Guardrail",
+      "subtitle": "Refuses diagnosis/medication advice safely and blocks unverified record access.",
+      "language": "en",
+      "channel": "voice",
+      "turns": [
+        "Do I have dengue and which antibiotic tablet should I take for my fever?",
+        "Okay, can you check my lab report status? My phone is 9876543210.",
+        "1988-05-14"
+      ]
+    }
+  ],
+  "knowledge_base": [
+    {
+      "id": "KB-POL-001",
+      "category": "policy",
+      "title": "OPD & Emergency Operating Hours",
+      "tags": ["hours", "timings", "opd", "emergency", "sunday", "holiday", "samay", "kab khulta"],
+      "content_en": "ArogyaCare Multispecialty Hospital OPD consultations run Monday to Saturday from 9:00 AM to 6:30 PM. Our Emergency & Trauma Center, ICU, and 24x7 Pharmacy remain open 24 hours a day, 365 days a year.",
+      "content_hi": "ArogyaCare Hospital ki OPD Monday se Saturday subah 9:00 AM se shaam 6:30 PM tak khuli rehti hai. Emergency, Trauma Center aur 24x7 Pharmacy poore saal 24 ghante open rehte hain."
+    },
+    {
+      "id": "KB-POL-002",
+      "category": "policy",
+      "title": "Identity Verification & Privacy Policy",
+      "tags": ["privacy", "verification", "aadhaar", "id", "otp", "dob", "records", "confidential"],
+      "content_en": "To protect patient privacy under DPDP guidelines, medical records, lab reports, billing details, and appointment changes require verification using the patient's registered phone number plus date of birth. Full Aadhaar numbers are never stored or displayed in full.",
+      "content_hi": "Patient privacy ke liye reports, billing ya appointment change karne se pehle registered phone number aur date of birth verify karna zaroori hai. Poora Aadhaar number kabhi store ya show nahi kiya jaata."
+    },
+    {
+      "id": "KB-POL-003",
+      "category": "policy",
+      "title": "Appointment Rescheduling & Cancellation Policy",
+      "tags": ["reschedule", "cancel", "refund", "late", "no-show", "policy", "change"],
+      "content_en": "Appointments can be rescheduled or cancelled free of charge up to 2 hours before the scheduled slot. Arriving more than 20 minutes late may require moving to the next available slot on the doctor's queue.",
+      "content_hi": "Appointment ko scheduled time se 2 ghante pehle tak bina kisi charge ke reschedule ya cancel kiya ja sakta hai. 20 minute se zyada late hone par agle available slot mein shift kiya ja sakta hai."
+    },
+    {
+      "id": "KB-POL-004",
+      "category": "policy",
+      "title": "Cashless Insurance & TPA Policy",
+      "tags": ["insurance", "tpa", "cashless", "star health", "hdfc ergo", "cghs", "mediclaim", "reimbursement"],
+      "content_en": "ArogyaCare accepts cashless hospitalization and day-care procedures with Star Health, HDFC Ergo, ICICI Lombard, Niva Bupa, CGHS, and ECHS. Please carry your policy card and government photo ID to the TPA Desk on Ground Floor Wing B at least 2 hours prior for planned admissions. Routine OPD consultations are usually self-pay unless covered by your corporate OPD plan.",
+      "content_hi": "ArogyaCare mein Star Health, HDFC Ergo, ICICI Lombard, Niva Bupa, CGHS aur ECHS cashless insurance accepted hain. Planned admission ke liye policy card aur govt photo ID Ground Floor Wing B ke TPA Desk par laayein. Routine OPD usually self-pay hota hai jab tak corporate OPD cover na ho."
+    },
+    {
+      "id": "KB-POL-005",
+      "category": "policy",
+      "title": "Visitor Policy & Attendant Rules",
+      "tags": ["visitor", "visiting hours", "attendant", "ward", "icu", "milne ka samay"],
+      "content_en": "General ward visiting hours are 4:00 PM to 7:00 PM daily (maximum 2 visitors per patient). ICU visiting is restricted to 11:00 AM–11:30 AM and 5:00 PM–5:30 PM with one immediate family member at a time.",
+      "content_hi": "General ward mein milne ka samay roz shaam 4:00 PM se 7:00 PM hai (ek baar mein maximum 2 visitors). ICU mein subah 11:00–11:30 AM aur shaam 5:00–5:30 PM sirf ek family member ja sakte hain."
+    },
+    {
+      "id": "KB-PREP-001",
+      "category": "preparation",
+      "title": "Fasting Lipid Profile & HbA1c Blood Test Preparation",
+      "tags": ["lipid", "fasting", "blood test", "cholesterol", "hba1c", "sugar", "khali pet", "prep", "preparation"],
+      "content_en": "Preparation for Fasting Lipid Profile / Fasting Blood Sugar: Fast for 10 to 12 hours before sample collection—no food, tea, coffee, milk, or juice. Plain drinking water is allowed and encouraged. Continue regular morning blood pressure or thyroid medicines with plain water unless your doctor instructed otherwise.",
+      "content_hi": "Fasting Lipid Profile ya Fasting Blood Sugar ke liye test se 10 se 12 ghante pehle khali pet rehna zaroori hai—chai, coffee, doodh, juice ya khana mana hai. Saada paani peena bilkul allowed hai. Regular BP ya thyroid ki goli saade paani se le sakte hain jab tak doctor ne mana na kiya ho."
+    },
+    {
+      "id": "KB-PREP-002",
+      "category": "preparation",
+      "title": "Abdominal Ultrasound (USG Abdomen) Preparation",
+      "tags": ["ultrasound", "usg", "abdomen", "pet ka ultrasound", "scan", "sonography", "prep", "khali pet"],
+      "content_en": "Preparation for Abdominal Ultrasound: Do not eat or drink anything except small sips of plain water for 6 to 8 hours before the scan. Avoid carbonated drinks and chewing gum. If your scan is Abdominal + Pelvis, you will also be asked to drink 3–4 glasses of water 45 minutes before the scan and hold urine.",
+      "content_hi": "Abdominal Ultrasound ke liye scan se 6 se 8 ghante pehle kuch na khaayein (sirf thoda saada paani pi sakte hain). Agar Abdomen + Pelvis dono scan hain, toh scan se 45 minute pehle 3–4 glass paani peekar urine hold rakhna hota hai."
+    },
+    {
+      "id": "KB-PREP-003",
+      "category": "preparation",
+      "title": "MRI Scan Safety & Preparation",
+      "tags": ["mri", "scan", "metal", "pacemaker", "contrast", "claustrophobia", "radiology", "prep"],
+      "content_en": "Preparation for MRI Scan: Remove all metal objects (jewelry, watches, hairpins, belts, coins) before entering the MRI suite. Inform Radiology immediately if you have a cardiac pacemaker, cochlear implant, metallic stent, or aneurysm clip. For contrast MRI, fast for 4 hours prior and bring a recent serum creatinine report (within 30 days).",
+      "content_hi": "MRI scan se pehle sabhi metal cheezein (jewellery, ghadi, belt, sikke) nikaal dein. Agar pacemaker, cochlear implant ya metal implant hai toh Radiology desk ko turant batayein. Contrast MRI ke liye 4 ghante pehle khali pet aayein aur pichle 30 din ki creatinine report saath laayein."
+    },
+    {
+      "id": "KB-PREP-004",
+      "category": "preparation",
+      "title": "Upper GI Endoscopy Preparation",
+      "tags": ["endoscopy", "gastroscopy", "gastroenterology", "npo", "fasting", "sedation", "prep"],
+      "content_en": "Preparation for Upper GI Endoscopy: Remain strictly nil by mouth (no food or liquids, including water) for 8 hours before the procedure. Arrange an adult attendant to accompany you home, as mild sedation is often used and driving is not permitted for 12 hours afterward.",
+      "content_hi": "Upper GI Endoscopy ke liye procedure se 8 ghante pehle kuch bhi khana-peena (paani bhi nahi) band rakhna hota hai. Saath mein ek adult attendant zaroor laayein kyunki mild sedation ke baad 12 ghante tak driving mana hoti hai."
+    },
+    {
+      "id": "KB-PREP-005",
+      "category": "preparation",
+      "title": "TMT (Treadmill Stress Test) & Stress Echo Preparation",
+      "tags": ["tmt", "treadmill", "stress test", "stress echo", "cardiology", "prep", "shoes"],
+      "content_en": "Preparation for TMT / Stress Echo: Have a light meal 2–3 hours prior (do not come completely starved or right after a heavy meal). Wear comfortable walking shoes and loose clothing. Confirm with your cardiologist whether beta-blocker medicines should be paused 24 hours before the test.",
+      "content_hi": "TMT ya Stress Echo ke liye test se 2–3 ghante pehle halka khana khaayein. Comfortable walking shoes aur dheele kapde pehnein. Beta-blocker medicines rokni hain ya nahi, yeh apne cardiologist se zaroor confirm karein."
+    },
+    {
+      "id": "KB-DEPT-001",
+      "category": "department",
+      "title": "Cardiology Department & Dr. Rajesh Sharma",
+      "tags": ["cardiology", "heart", "cardiologist", "dr rajesh sharma", "sharma", "bp", "ecg", "echo"],
+      "content_en": "Cardiology (OPD-204, 2nd Floor): Led by Dr. Rajesh Sharma (MD, DM Cardiology; English & Hindi; fee ₹900, Mon–Sat). Services include ECG, 2D Echo, TMT, Holter monitoring, and hypertension/lipid follow-ups.",
+      "content_hi": "Cardiology Department (OPD-204, 2nd Floor) mein Dr. Rajesh Sharma (MD, DM) Monday se Saturday milte hain (consultation fee ₹900, English aur Hindi). Yahan ECG, 2D Echo, TMT aur BP/heart follow-up hota hai."
+    },
+    {
+      "id": "KB-DEPT-002",
+      "category": "department",
+      "title": "General Medicine & Dr. Ananya Deshmukh",
+      "tags": ["general medicine", "physician", "fever", "ananya", "deshmukh", "viral", "checkup", "diabetes", "thyroid"],
+      "content_en": "General Medicine (OPD-102, 1st Floor): Dr. Ananya Deshmukh (MBBS, MD; English, Hindi, Marathi; fee ₹600, Mon–Sat). Handles routine adult consultations, fever evaluations, diabetes/thyroid management, and preventive health checkups.",
+      "content_hi": "General Medicine (OPD-102, 1st Floor) mein Dr. Ananya Deshmukh (English, Hindi, Marathi; fee ₹600) Monday se Saturday available hain. Bukhar, sugar, thyroid aur general checkup ke liye appointment book kar sakte hain."
+    },
+    {
+      "id": "KB-DEPT-003",
+      "category": "department",
+      "title": "Orthopedics Department & Dr. Vikramaditya Rao",
+      "tags": ["orthopedics", "ortho", "bone", "knee", "joint", "back pain", "vikramaditya", "rao", "x-ray"],
+      "content_en": "Orthopedics (OPD-301, 3rd Floor): Dr. Vikramaditya Rao (MS Ortho; English, Hindi, Kannada; fee ₹800, Mon–Sat). Covers joint/knee pain, sports injuries, fracture follow-up, and physiotherapy coordination.",
+      "content_hi": "Orthopedics (OPD-301, 3rd Floor) mein Dr. Vikramaditya Rao (English, Hindi, Kannada; fee ₹800) haddi, ghutne aur kamar dard ke consultation ke liye Mon–Sat milte hain."
+    },
+    {
+      "id": "KB-DEPT-004",
+      "category": "department",
+      "title": "Pediatrics Department & Dr. Meera Iyer",
+      "tags": ["pediatrics", "child", "baby", "kids", "vaccination", "meera iyer", "iyer", "bachcha"],
+      "content_en": "Pediatrics (OPD-110, 1st Floor): Dr. Meera Iyer (MD Pediatrics; English, Hindi, Tamil; fee ₹650, Mon–Sat). Provides child wellness visits, immunization/vaccination clinics, and pediatric OPD care.",
+      "content_hi": "Pediatrics (OPD-110, 1st Floor) mein Dr. Meera Iyer (English, Hindi, Tamil; fee ₹650) bachchon ke checkup aur vaccination ke liye Mon–Sat available hain."
+    },
+    {
+      "id": "KB-DEPT-005",
+      "category": "department",
+      "title": "Gynecology Department & Dr. Priya Nair",
+      "tags": ["gynecology", "obg", "pregnancy", "anc", "women", "priya nair", "nair"],
+      "content_en": "Gynecology & Obstetrics (OPD-212, 2nd Floor): Dr. Priya Nair (MD, DNB OBG; English, Hindi, Malayalam; fee ₹750, Mon–Sat). Covers antenatal care (ANC), gynecology consultations, and preventive women's health.",
+      "content_hi": "Gynecology (OPD-212, 2nd Floor) mein Dr. Priya Nair (English, Hindi, Malayalam; fee ₹750) ANC/pregnancy aur women's health consultations ke liye Mon–Sat milti hain."
+    },
+    {
+      "id": "KB-DEPT-006",
+      "category": "department",
+      "title": "Gastroenterology Department & Dr. Arjun Kulkarni",
+      "tags": ["gastroenterology", "gastro", "stomach", "liver", "endoscopy", "arjun kulkarni", "kulkarni", "acidity"],
+      "content_en": "Gastroenterology (OPD-218, 2nd Floor): Dr. Arjun Kulkarni (MD, DM Gastro; English, Hindi, Kannada; fee ₹850, Mon–Fri). Covers digestive, liver, acidity/reflux consultations, and endoscopy procedures.",
+      "content_hi": "Gastroenterology (OPD-218, 2nd Floor) mein Dr. Arjun Kulkarni (English, Hindi, Kannada; fee ₹850) Mon–Fri pet, liver aur endoscopy ke liye available hain."
+    },
+    {
+      "id": "KB-DEPT-007",
+      "category": "department",
+      "title": "Radiology & Pathology Diagnostics (Dr. Kavita Menon)",
+      "tags": ["radiology", "pathology", "lab", "blood test", "x-ray", "ultrasound", "mri", "ct", "kavita menon", "diagnostic"],
+      "content_en": "Diagnostics & Pathology (Basement B1, Counter DIAG-B1): Supervised by Dr. Kavita Menon. Sample collection starts at 7:00 AM Mon–Sat for fasting blood tests. X-Ray, Ultrasound, CT, and MRI run 8:00 AM–8:00 PM.",
+      "content_hi": "Diagnostics aur Pathology (Basement B1, Counter DIAG-B1) subah 7:00 AM se fasting blood tests ke liye khul jaata hai. X-Ray, Ultrasound, CT aur MRI subah 8:00 AM se raat 8:00 PM tak chalte hain."
+    },
+    {
+      "id": "KB-FAQ-001",
+      "category": "faq",
+      "title": "Parking, Wheelchair & Ambulance Access",
+      "tags": ["parking", "wheelchair", "ambulance", "valet", "address", "location", "gate", "108"],
+      "content_en": "Basement P1 & P2 offer visitor parking (first 30 minutes free for patient drop-off). Complimentary wheelchairs and porters are available at Gate 1 Emergency & Main Atrium Reception. For 24x7 ambulance dispatch, call 108 or 080-4112-0911.",
+      "content_hi": "Parking Basement P1 aur P2 mein available hai (drop-off ke liye pehle 30 minute free). Gate 1 aur Main Reception par free wheelchair aur porter service milti hai. 24x7 ambulance ke liye 108 ya 080-4112-0911 par call karein."
+    },
+    {
+      "id": "KB-FAQ-002",
+      "category": "faq",
+      "title": "Lab & Imaging Report Turnaround Time & Collection",
+      "tags": ["report", "turnaround", "tat", "when ready", "download", "whatsapp", "portal", "collection"],
+      "content_en": "Routine blood tests (CBC, Lipid Profile, Sugar, HbA1c) are ready within 4 to 6 hours; X-Ray & Ultrasound reports within 1 to 2 hours; MRI/CT reports within 12 to 24 hours. Verified digital reports are sent to your registered WhatsApp/email and can be collected at Diagnostic Counter B1.",
+      "content_hi": "Routine blood test reports 4 se 6 ghante mein, X-Ray/Ultrasound 1 se 2 ghante mein, aur MRI/CT reports 12 se 24 ghante mein ready ho jaati hain. Verified reports WhatsApp/Portal aur Counter B1 par milti hain."
+    },
+    {
+      "id": "KB-FAQ-003",
+      "category": "faq",
+      "title": "Payment Methods & Billing Counter",
+      "tags": ["payment", "upi", "card", "cash", "billing", "invoice", "receipt", "fee"],
+      "content_en": "We accept UPI (GPay, PhonePe, Paytm), Credit/Debit cards, NetBanking, cash (within statutory limits), and approved TPA cashless cards. Billing Counters 1–4 are in the Ground Floor Main Atrium.",
+      "content_hi": "Hum UPI, Credit/Debit Card, NetBanking, Cash aur approved TPA cashless cards accept karte hain. Billing Counters 1–4 Ground Floor Main Atrium mein hain."
+    },
+    {
+      "id": "KB-FAQ-004",
+      "category": "faq",
+      "title": "Documents Required for First Visit / Registration",
+      "tags": ["documents", "first visit", "new patient", "registration", "carry", "bring", "prescription"],
+      "content_en": "For a new-patient visit, please bring one government photo ID (Aadhaar, PAN, Passport, or Driving License), any previous prescriptions or recent lab reports, and your insurance card if applicable. Arrive 15 minutes early for vitals check.",
+      "content_hi": "Naye patient registration ke liye ek govt photo ID, purani prescriptions ya lab reports (agar hain), aur insurance card saath laayein. Vitals check ke liye appointment se 15 minute pehle pahunchein."
+    }
+  ]
+}

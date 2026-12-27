@@ -97,7 +97,7 @@ export default function ClinicalSafetyDrawer({
             {/* Left: Matched Symptom Phrase */}
             <div className="p-3.5 rounded-xl bg-cove-ivory border border-cove-mauve/20 space-y-1.5">
               <span className="cove-kicker block">DETECTED RED-FLAG PHRASE</span>
-              <p className="font-serif italic font-medium text-cove-alert text-xs leading-relaxed">
+              <p className="font-sans font-semibold text-cove-alert text-xs leading-relaxed">
                 &ldquo;{escalation.triggerPhrase}&rdquo;
               </p>
               <div className="pt-1 flex items-center gap-2 text-[10px] font-mono text-cove-mauve">
