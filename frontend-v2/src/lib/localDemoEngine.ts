@@ -121,8 +121,8 @@ export function processLocalDemoTurn(
       language: replyLang,
       channel,
       reply: isHindi
-        ? 'Yeh emergency lag rahi hai — main turant Emergency Triage Nurse ko connect kar rahi hoon (Ticket ESC-LIVE01). Kripya turant 108 / 080-4112-0911 par call karein ya Emergency Gate 1 par pahunchein.'
-        : 'This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-LIVE01. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed to Emergency Gate 1.',
+        ? 'Yeh emergency lag rahi hai — main turant Emergency Triage Nurse ko alert kar rahi hoon (Ticket ESC-LIVE01). Hamari Triage Nurse aapko turant call karne wali hain, kripya yahin bane rahein.'
+        : 'This sounds urgent. I am immediately alerting our Emergency Triage Nurse (Ticket ESC-LIVE01). A Triage Nurse has received your details and is going to call you shortly — please stay on this screen.',
       escalation: {
         escalation_id: 'ESC-LIVE01',
         journey_id: journeyId,

@@ -974,7 +974,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             {
               id: newId,
               speaker: 'cove',
-              speakerName: 'Asha · Gemini Live',
+              speakerName: 'Asha Live',
               text,
               timestamp: now,
               sentiment: 'positive',
@@ -1048,7 +1048,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           {
             id: `barge-${Date.now()}`,
             speaker: 'system',
-            speakerName: 'Gemini Live Duplex',
+            speakerName: 'Asha Live Duplex',
             text: '⚡ Caller spoke over Asha — native audio interrupted cleanly.',
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
           },

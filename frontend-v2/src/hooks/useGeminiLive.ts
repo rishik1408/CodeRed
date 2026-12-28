@@ -462,7 +462,7 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
         }
         const timeout = setTimeout(() => {
           if (!asStandby && myEpoch === epochRef.current) {
-            setLiveError('Timed out connecting to Gemini Live session.')
+            setLiveError('Timed out connecting to Asha Live session.')
             setConnectionState('error')
           }
           finish(false)
@@ -518,7 +518,7 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
             } else if (msg.type === 'rtc_call_ended') {
               cbRef.current.onRtcCallEnded?.()
             } else if (msg.type === 'live_error') {
-              const errStr = msg.error || 'Gemini Live error'
+              const errStr = msg.error || 'Asha Live error'
               if (!asStandby) {
                 setLiveError(errStr)
                 setConnectionState('error')
@@ -534,7 +534,7 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
             finish(false)
             return
           }
-          if (!asStandby) setLiveError('Gemini Live WebSocket connection failed.')
+          if (!asStandby) setLiveError('Asha Live WebSocket connection failed.')
           finish(false)
         }
 
@@ -665,7 +665,7 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
         setConnectionState('live')
         return true
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to start Gemini Live session.'
+        const msg = err instanceof Error ? err.message : 'Unable to start Asha Live session.'
         setLiveError(msg)
         detachMicOnly()
         return false
