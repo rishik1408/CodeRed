@@ -258,6 +258,7 @@ export default function PatientPortalView({
   }, [journey.dialogue, interimTranscript])
 
   const isLiveDuplex = geminiLiveConfigured && geminiLiveState === 'live'
+  const isLiveReady = geminiLiveConfigured && geminiLiveState === 'ready'
   const isLiveConnecting = geminiLiveConfigured && geminiLiveState === 'connecting'
   const isSpeaking = geminiLiveAiSpeaking || journey.turnStatus === 'speaking'
   const isThinking = isLiveConnecting || journey.turnStatus === 'thinking'
@@ -511,7 +512,9 @@ export default function PatientPortalView({
                 <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[10px]">
                   {geminiLiveConfigured
                     ? isLiveDuplex
-                      ? 'Gemini Live · Full-Duplex'
+                      ? 'Gemini Live · Main-Voice Duplex'
+                      : isLiveReady
+                      ? 'Gemini Live · Pre-Warmed (Instant)'
                       : 'Gemini Live · Speech-to-Speech'
                     : elevenLabsConfigured
                     ? 'ElevenLabs Voice'
@@ -572,8 +575,10 @@ export default function PatientPortalView({
                     : `${assistantName} is speaking…`
                   : isLiveMicActive
                   ? isLiveDuplex
-                    ? 'Live Full-Duplex Call · Speak naturally'
+                    ? 'Listening (Main Voice Focused) · Speak naturally'
                     : 'Listening'
+                  : isLiveReady
+                  ? `Namaste ${firstName}! Tap to speak instantly`
                   : `Namaste ${firstName}! Tap the orb to start Gemini Live voice`}
               </h1>
               <p className="text-[11px] text-cove-ivory/75 max-w-md mt-0.5">

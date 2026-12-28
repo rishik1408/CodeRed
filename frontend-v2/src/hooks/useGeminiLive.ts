@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { wsUrl } from '../lib/api'
 
-export type LiveConnectionState = 'disconnected' | 'connecting' | 'live' | 'error'
+export type LiveConnectionState = 'disconnected' | 'connecting' | 'ready' | 'live' | 'error'
 
 interface LiveCallbacks {
   ttsEnabled?: boolean
@@ -20,6 +20,16 @@ interface LiveCallbacks {
   onError?: (err: string) => void
 }
 
+/**
+ * Foreground-Voice Isolation Capture Processor:
+ * - Resamples input to 16kHz Int16 mono in 40ms frames (640 samples).
+ * - Maintains a 120ms (3-frame) pre-roll ring so the first syllable is never clipped.
+ * - Uses dual-threshold adaptive gating anchored to BOTH ambient noiseFloor AND
+ *   the foreground speaker's recent peak RMS so distant background chatter never
+ *   opens the gate or triggers Gemini.
+ * - Preserves 220ms hangover tail and follows with clean digital zeros so server
+ *   VAD detects end-of-speech almost instantaneously without choppy ASR or stream resets.
+ */
 const CAPTURE_WORKLET_CODE = `
 class CoveCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -27,15 +37,23 @@ class CoveCaptureProcessor extends AudioWorkletProcessor {
     this._targetRate = 16000;
     this._ratio = sampleRate / this._targetRate;
     this._srcPos = 0;
-    this._chunkSize = 640; // 40ms @ 16kHz (25 packets/s — ultra-low WS overhead)
+    this._chunkSize = 640; // 40ms @ 16kHz
     this._out = new Int16Array(this._chunkSize);
     this._outIdx = 0;
     this._energySq = 0;
     this._noiseFloor = 0.008;
-    this._wasSpeaking = false;
-    this._speechFrames = 0;
-    this._silenceMs = 0;
+    this._primaryPeakRms = 0.055;
+    this._gateOpen = false;
+    this._loudStreak = 0;
+    this._hangoverFrames = 0;
+    this._silenceTailCount = 0;
     this._keepaliveCount = 0;
+    this._preRoll = []; // up to 3 previous frames (120ms)
+  }
+
+  _pushPreRoll(bufCopy) {
+    this._preRoll.push(bufCopy);
+    if (this._preRoll.length > 3) this._preRoll.shift();
   }
 
   process(inputs) {
@@ -56,39 +74,75 @@ class CoveCaptureProcessor extends AudioWorkletProcessor {
 
       if (this._outIdx >= this._chunkSize) {
         const rms = Math.sqrt(this._energySq / this._chunkSize);
-        const thresh = Math.min(0.045, Math.max(0.012, this._noiseFloor * 2.4));
 
-        if (rms >= thresh) {
-          this._speechFrames++;
-          this._silenceMs = 0;
-          if (this._speechFrames >= 2) {
-            this._wasSpeaking = true;
-          }
-          const buf = this._out.buffer.slice(0);
-          this.port.postMessage({ buffer: buf, rms }, [buf]);
-        } else {
-          this._noiseFloor = this._noiseFloor * 0.94 + rms * 0.06;
-          this._silenceMs += 40;
-          if (this._wasSpeaking && this._silenceMs <= 280) {
-            // Send a brief zeroed tail during initial pause, then flush end-of-turn immediately at 280ms
-            this._out.fill(0);
-            const buf = this._out.buffer.slice(0);
-            this.port.postMessage({ buffer: buf, rms }, [buf]);
-          } else if (this._wasSpeaking && this._silenceMs > 280) {
-            this._wasSpeaking = false;
-            this._speechFrames = 0;
-            this.port.postMessage({ speechEnd: true, rms });
+        // Foreground-speaker adaptive thresholds (rejects quiet background chatter)
+        const noiseAnchor = Math.max(0.018, this._noiseFloor * 3.0);
+        const speakerAnchor = this._primaryPeakRms * 0.24;
+        const openThresh = Math.min(0.095, Math.max(noiseAnchor, speakerAnchor));
+        const sustainThresh = openThresh * 0.42;
+
+        if (!this._gateOpen) {
+          if (rms >= openThresh) {
+            this._loudStreak++;
+            this._pushPreRoll(this._out.buffer.slice(0));
+            if (this._loudStreak >= 2) {
+              this._gateOpen = true;
+              this._hangoverFrames = 5; // 200ms hangover so soft endings stay intact
+              this._silenceTailCount = 0;
+              // Decay primary peak slightly toward current speaker
+              this._primaryPeakRms = Math.max(rms, this._primaryPeakRms * 0.85 + rms * 0.15);
+              while (this._preRoll.length > 0) {
+                const pre = this._preRoll.shift();
+                this.port.postMessage({ buffer: pre, rms }, [pre]);
+              }
+            }
           } else {
-            // Suppressed background hiss; emit periodic RMS / light keepalive every ~480ms
-            this._keepaliveCount++;
-            if (this._keepaliveCount >= 12) {
-              this._keepaliveCount = 0;
+            this._loudStreak = 0;
+            this._noiseFloor = this._noiseFloor * 0.94 + rms * 0.06;
+            this._primaryPeakRms = Math.max(0.04, this._primaryPeakRms * 0.997);
+            this._pushPreRoll(this._out.buffer.slice(0));
+
+            // Send short digital silence tail right after gate closes so Gemini VAD ends turn fast
+            if (this._silenceTailCount > 0) {
+              this._silenceTailCount--;
               this._out.fill(0);
-              const buf = this._out.buffer.slice(0);
-              this.port.postMessage({ buffer: buf, rms, silence: true }, [buf]);
+              const sil = this._out.buffer.slice(0);
+              this.port.postMessage({ buffer: sil, rms: 0, silence: true }, [sil]);
+            } else {
+              this._keepaliveCount++;
+              if (this._keepaliveCount >= 18) {
+                this._keepaliveCount = 0;
+                this._out.fill(0);
+                const sil = this._out.buffer.slice(0);
+                this.port.postMessage({ buffer: sil, rms: 0, silence: true }, [sil]);
+              }
             }
           }
+        } else {
+          // Gate is open: stream foreground speaker cleanly
+          if (rms >= sustainThresh) {
+            this._hangoverFrames = 5;
+            if (rms > this._primaryPeakRms) {
+              this._primaryPeakRms = this._primaryPeakRms * 0.7 + rms * 0.3;
+            } else {
+              this._primaryPeakRms = Math.max(0.045, this._primaryPeakRms * 0.995 + rms * 0.005);
+            }
+            const buf = this._out.buffer.slice(0);
+            this.port.postMessage({ buffer: buf, rms }, [buf]);
+          } else if (this._hangoverFrames > 0) {
+            this._hangoverFrames--;
+            const buf = this._out.buffer.slice(0);
+            this.port.postMessage({ buffer: buf, rms }, [buf]);
+          } else {
+            this._gateOpen = false;
+            this._loudStreak = 0;
+            this._silenceTailCount = 6; // 240ms crisp 0.0000 tail triggers Gemini END_SENSITIVITY_HIGH (~100ms)
+            this._out.fill(0);
+            const sil = this._out.buffer.slice(0);
+            this.port.postMessage({ buffer: sil, rms: 0, silence: true }, [sil]);
+          }
         }
+
         this._outIdx = 0;
         this._energySq = 0;
       }
@@ -156,7 +210,6 @@ class CovePlayerProcessor extends AudioWorkletProcessor {
       out.fill(0);
       if (this._playing) {
         this._silentFrames++;
-        // Report finished only after a brief jitter cushion (~140ms)
         if (this._silentFrames > Math.ceil((sampleRate * 0.14) / n)) {
           this._playing = false;
           this.port.postMessage({ type: 'state', playing: false });
@@ -203,10 +256,14 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
 
   const wsRef = useRef<WebSocket | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
+  const workletsLoadedRef = useRef(false)
   const streamRef = useRef<MediaStream | null>(null)
   const captureNodeRef = useRef<AudioWorkletNode | null>(null)
   const playerNodeRef = useRef<AudioWorkletNode | null>(null)
-  const captureGainRef = useRef<GainNode | null>(null)
+  const captureNodesToDisconnectRef = useRef<AudioNode[]>([])
+  const keepaliveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const warmedMetaRef = useRef<{ journeyId: string; language: string; voiceName: string } | null>(null)
+  const isMicActiveRef = useRef(false)
   const mutedRef = useRef(false)
   const ttsEnabledRef = useRef(callbacks.ttsEnabled !== false)
   const lastRmsUiRef = useRef(0)
@@ -225,7 +282,29 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
     setIsAiSpeaking(false)
   }, [])
 
+  const detachMicOnly = useCallback(() => {
+    isMicActiveRef.current = false
+    setIsMicStreaming(false)
+    setMicEnergy(0)
+    for (const node of captureNodesToDisconnectRef.current) {
+      try {
+        node.disconnect()
+      } catch {}
+    }
+    captureNodesToDisconnectRef.current = []
+    captureNodeRef.current = null
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop())
+      streamRef.current = null
+    }
+  }, [])
+
   const stopLiveSession = useCallback(() => {
+    if (keepaliveTimerRef.current) {
+      clearInterval(keepaliveTimerRef.current)
+      keepaliveTimerRef.current = null
+    }
+    detachMicOnly()
     if (wsRef.current) {
       try {
         wsRef.current.close()
@@ -233,32 +312,232 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
       wsRef.current = null
     }
     try {
-      captureNodeRef.current?.disconnect()
-    } catch {}
-    captureNodeRef.current = null
-    try {
-      captureGainRef.current?.disconnect()
-    } catch {}
-    captureGainRef.current = null
-    try {
       playerNodeRef.current?.port.postMessage({ type: 'clear' })
       playerNodeRef.current?.disconnect()
     } catch {}
     playerNodeRef.current = null
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop())
-      streamRef.current = null
-    }
     if (audioCtxRef.current) {
       audioCtxRef.current.close().catch(() => {})
       audioCtxRef.current = null
     }
+    workletsLoadedRef.current = false
+    warmedMetaRef.current = null
     mutedRef.current = false
-    setIsMicStreaming(false)
     setIsAiSpeaking(false)
-    setMicEnergy(0)
     setConnectionState('disconnected')
+  }, [detachMicOnly])
+
+  const ensureAudioEngine = useCallback(async (): Promise<AudioContext> => {
+    let ctx = audioCtxRef.current
+    if (!ctx || ctx.state === 'closed') {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      ctx = new AudioCtx()
+      audioCtxRef.current = ctx
+      workletsLoadedRef.current = false
+    }
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {})
+    }
+    if (!workletsLoadedRef.current) {
+      const captureUrl = URL.createObjectURL(
+        new Blob([CAPTURE_WORKLET_CODE], { type: 'application/javascript' })
+      )
+      const playerUrl = URL.createObjectURL(
+        new Blob([PLAYER_WORKLET_CODE], { type: 'application/javascript' })
+      )
+      try {
+        await Promise.all([
+          ctx.audioWorklet.addModule(captureUrl),
+          ctx.audioWorklet.addModule(playerUrl),
+        ])
+        workletsLoadedRef.current = true
+      } finally {
+        URL.revokeObjectURL(captureUrl)
+        URL.revokeObjectURL(playerUrl)
+      }
+    }
+    if (!playerNodeRef.current) {
+      const playerNode = new AudioWorkletNode(ctx, 'cove-live-player')
+      playerNode.connect(ctx.destination)
+      playerNode.port.onmessage = (ev) => {
+        if (ev.data?.type === 'state') {
+          setIsAiSpeaking(Boolean(ev.data.playing))
+        }
+      }
+      playerNodeRef.current = playerNode
+    }
+    return ctx
   }, [])
+
+  const openWsConnection = useCallback(
+    async ({
+      journeyId,
+      language = 'auto',
+      voiceName = 'Aoede',
+      asStandby = false,
+    }: {
+      journeyId: string
+      language?: string
+      voiceName?: string
+      asStandby?: boolean
+    }): Promise<boolean> => {
+      // Reuse existing hot WebSocket if matching session is already open!
+      const curMeta = warmedMetaRef.current
+      if (
+        wsRef.current &&
+        wsRef.current.readyState === WebSocket.OPEN &&
+        curMeta &&
+        curMeta.journeyId === journeyId &&
+        curMeta.language === language &&
+        curMeta.voiceName === voiceName
+      ) {
+        return true
+      }
+
+      if (keepaliveTimerRef.current) {
+        clearInterval(keepaliveTimerRef.current)
+        keepaliveTimerRef.current = null
+      }
+      if (wsRef.current) {
+        try {
+          wsRef.current.close()
+        } catch {}
+        wsRef.current = null
+      }
+
+      warmedMetaRef.current = { journeyId, language, voiceName }
+      if (!asStandby) {
+        setConnectionState('connecting')
+      }
+
+      const q = new URLSearchParams({ language, voice: voiceName })
+      const ws = new WebSocket(wsUrl(`/ws/live/${journeyId}?${q.toString()}`))
+      ws.binaryType = 'arraybuffer'
+      wsRef.current = ws
+
+      return await new Promise<boolean>((resolve) => {
+        let settled = false
+        const timeout = setTimeout(() => {
+          if (!settled) {
+            settled = true
+            if (!asStandby) {
+              setLiveError('Timed out connecting to Gemini Live session.')
+              setConnectionState('error')
+            }
+            resolve(false)
+          }
+        }, 12000)
+
+        ws.onmessage = (ev) => {
+          if (ev.data instanceof ArrayBuffer) {
+            if (ttsEnabledRef.current && playerNodeRef.current) {
+              if (audioCtxRef.current?.state === 'suspended') {
+                void audioCtxRef.current.resume().catch(() => {})
+              }
+              const copy = ev.data.slice(0)
+              playerNodeRef.current.port.postMessage({ type: 'enqueue', pcm: copy }, [copy])
+            }
+            return
+          }
+          try {
+            const msg = JSON.parse(String(ev.data))
+            if (msg.type === 'live_ready') {
+              if (msg.payload?.voice_name) setActiveVoice(msg.payload.voice_name)
+              setConnectionState(isMicActiveRef.current ? 'live' : 'ready')
+              if (!keepaliveTimerRef.current) {
+                keepaliveTimerRef.current = setInterval(() => {
+                  if (!isMicActiveRef.current && ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({ type: 'keepalive' }))
+                  }
+                }, 20000)
+              }
+              if (!settled) {
+                settled = true
+                clearTimeout(timeout)
+                resolve(true)
+              }
+            } else if (msg.type === 'interrupted') {
+              clearPlayback()
+              cbRef.current.onInterrupted?.()
+            } else if (msg.type === 'input_transcript') {
+              cbRef.current.onInputTranscript?.(msg.text || '', Boolean(msg.finished))
+            } else if (msg.type === 'output_transcript') {
+              cbRef.current.onOutputTranscript?.(msg.text || '', Boolean(msg.finished))
+            } else if (msg.type === 'turn_complete') {
+              cbRef.current.onTurnComplete?.(msg.payload || {})
+            } else if (msg.type === 'tool_event') {
+              cbRef.current.onToolEvent?.(msg.payload || {})
+            } else if (msg.type === 'escalation_alert') {
+              cbRef.current.onEscalation?.(msg.payload || {})
+            } else if (msg.type === 'journey_update') {
+              cbRef.current.onJourneyUpdate?.(msg.payload || {})
+            } else if (msg.type === 'live_error') {
+              const errStr = msg.error || 'Gemini Live error'
+              if (!asStandby) {
+                setLiveError(errStr)
+                setConnectionState('error')
+                cbRef.current.onError?.(errStr)
+              }
+              if (!settled) {
+                settled = true
+                clearTimeout(timeout)
+                resolve(false)
+              }
+            }
+          } catch {}
+        }
+
+        ws.onerror = () => {
+          if (!settled) {
+            settled = true
+            clearTimeout(timeout)
+            if (!asStandby) setLiveError('Gemini Live WebSocket connection failed.')
+            resolve(false)
+          }
+        }
+
+        ws.onclose = () => {
+          if (keepaliveTimerRef.current) {
+            clearInterval(keepaliveTimerRef.current)
+            keepaliveTimerRef.current = null
+          }
+          if (!settled) {
+            settled = true
+            clearTimeout(timeout)
+            resolve(false)
+          }
+          if (wsRef.current === ws) {
+            wsRef.current = null
+            detachMicOnly()
+            setConnectionState('disconnected')
+          }
+        }
+      })
+    },
+    [clearPlayback, detachMicOnly]
+  )
+
+  /** Pre-open Gemini Live WebSocket right when portal opens so Tap-to-Speak is 0ms instant! */
+  const prewarmSession = useCallback(
+    async (opts: { journeyId: string; language?: string; voiceName?: string }) => {
+      if (!opts.journeyId || opts.journeyId.startsWith('JRN-2026') || opts.journeyId.startsWith('JRN-LOCAL')) {
+        return false
+      }
+      return await openWsConnection({ ...opts, asStandby: true })
+    },
+    [openWsConnection]
+  )
+
+  const pauseMic = useCallback(() => {
+    detachMicOnly()
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      setConnectionState('ready')
+    } else {
+      setConnectionState('disconnected')
+    }
+  }, [detachMicOnly])
 
   const startLiveSession = useCallback(
     async ({
@@ -270,184 +549,100 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
       language?: string
       voiceName?: string
     }): Promise<boolean> => {
-      stopLiveSession()
       setLiveError(null)
-      setConnectionState('connecting')
 
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Microphone access requires HTTPS or localhost in this browser.')
         }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1,
-          },
-        })
-        streamRef.current = stream
 
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-        const ctx = new AudioCtx()
-        audioCtxRef.current = ctx
+        // Run mic permission, AudioContext worklets, AND Gemini Live WS handshake IN PARALLEL!
+        // If already pre-warmed, openWsConnection returns immediately in 0ms!
+        const [stream, ctx, wsOk] = await Promise.all([
+          navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1,
+            },
+          }),
+          ensureAudioEngine(),
+          openWsConnection({ journeyId, language, voiceName, asStandby: false }),
+        ])
+
+        if (!wsOk || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+          stream.getTracks().forEach((t) => t.stop())
+          return false
+        }
+
         if (ctx.state === 'suspended') {
           await ctx.resume()
         }
 
-        const captureUrl = URL.createObjectURL(
-          new Blob([CAPTURE_WORKLET_CODE], { type: 'application/javascript' })
-        )
-        const playerUrl = URL.createObjectURL(
-          new Blob([PLAYER_WORKLET_CODE], { type: 'application/javascript' })
-        )
-        try {
-          await ctx.audioWorklet.addModule(captureUrl)
-          await ctx.audioWorklet.addModule(playerUrl)
-        } finally {
-          URL.revokeObjectURL(captureUrl)
-          URL.revokeObjectURL(playerUrl)
-        }
-
-        const playerNode = new AudioWorkletNode(ctx, 'cove-live-player')
-        playerNode.connect(ctx.destination)
-        playerNode.port.onmessage = (ev) => {
-          if (ev.data?.type === 'state') {
-            setIsAiSpeaking(Boolean(ev.data.playing))
-          }
-        }
-        playerNodeRef.current = playerNode
+        detachMicOnly()
+        streamRef.current = stream
 
         const source = ctx.createMediaStreamSource(stream)
+        // Speech-band filtering isolates vocal range and rejects low-frequency room/fan hum
+        const highpass = ctx.createBiquadFilter()
+        highpass.type = 'highpass'
+        highpass.frequency.value = 140
+        highpass.Q.value = 0.7
+
+        const lowpass = ctx.createBiquadFilter()
+        lowpass.type = 'lowpass'
+        lowpass.frequency.value = 6400
+        lowpass.Q.value = 0.7
+
         const captureNode = new AudioWorkletNode(ctx, 'cove-live-capture')
         const silentSink = ctx.createGain()
         silentSink.gain.value = 0
-        source.connect(captureNode)
+
+        source.connect(highpass)
+        highpass.connect(lowpass)
+        lowpass.connect(captureNode)
         captureNode.connect(silentSink)
         silentSink.connect(ctx.destination)
+
+        captureNodesToDisconnectRef.current = [source, highpass, lowpass, captureNode, silentSink]
         captureNodeRef.current = captureNode
-        captureGainRef.current = silentSink
 
-        const q = new URLSearchParams({ language, voice: voiceName })
-        const ws = new WebSocket(wsUrl(`/ws/live/${journeyId}?${q.toString()}`))
-        ws.binaryType = 'arraybuffer'
-        wsRef.current = ws
-
+        const activeWs = wsRef.current
         captureNode.port.onmessage = (ev) => {
-          const data = ev.data as { buffer?: ArrayBuffer; rms?: number; speechEnd?: boolean; silence?: boolean } | undefined
+          const data = ev.data as { buffer?: ArrayBuffer; rms?: number; silence?: boolean } | undefined
           if (!data) return
           const now = performance.now()
           if (typeof data.rms === 'number' && now - lastRmsUiRef.current >= 70) {
             lastRmsUiRef.current = now
             setMicEnergy(mutedRef.current ? 0 : data.rms)
           }
-          if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return
-          if (data.speechEnd) {
-            ws.send(JSON.stringify({ type: 'audio_end' }))
-            return
-          }
-          if (data.buffer) {
-            ws.send(data.buffer)
+          if (!mutedRef.current && data.buffer && activeWs.readyState === WebSocket.OPEN) {
+            activeWs.send(data.buffer)
           }
         }
 
-        return await new Promise<boolean>((resolve) => {
-          let settled = false
-          const timeout = setTimeout(() => {
-            if (!settled) {
-              settled = true
-              setLiveError('Timed out connecting to Gemini Live session.')
-              stopLiveSession()
-              resolve(false)
-            }
-          }, 12000)
-
-          ws.onmessage = (ev) => {
-            if (ev.data instanceof ArrayBuffer) {
-              if (ttsEnabledRef.current && playerNodeRef.current) {
-                const copy = ev.data.slice(0)
-                playerNodeRef.current.port.postMessage({ type: 'enqueue', pcm: copy }, [copy])
-              }
-              return
-            }
-            try {
-              const msg = JSON.parse(String(ev.data))
-              if (msg.type === 'live_ready') {
-                setConnectionState('live')
-                setIsMicStreaming(true)
-                if (msg.payload?.voice_name) setActiveVoice(msg.payload.voice_name)
-                if (!settled) {
-                  settled = true
-                  clearTimeout(timeout)
-                  resolve(true)
-                }
-              } else if (msg.type === 'interrupted') {
-                clearPlayback()
-                cbRef.current.onInterrupted?.()
-              } else if (msg.type === 'input_transcript') {
-                cbRef.current.onInputTranscript?.(msg.text || '', Boolean(msg.finished))
-              } else if (msg.type === 'output_transcript') {
-                cbRef.current.onOutputTranscript?.(msg.text || '', Boolean(msg.finished))
-              } else if (msg.type === 'turn_complete') {
-                cbRef.current.onTurnComplete?.(msg.payload || {})
-              } else if (msg.type === 'tool_event') {
-                cbRef.current.onToolEvent?.(msg.payload || {})
-              } else if (msg.type === 'escalation_alert') {
-                cbRef.current.onEscalation?.(msg.payload || {})
-              } else if (msg.type === 'journey_update') {
-                cbRef.current.onJourneyUpdate?.(msg.payload || {})
-              } else if (msg.type === 'live_error') {
-                const errStr = msg.error || 'Gemini Live error'
-                setLiveError(errStr)
-                setConnectionState('error')
-                cbRef.current.onError?.(errStr)
-                if (!settled) {
-                  settled = true
-                  clearTimeout(timeout)
-                  stopLiveSession()
-                  resolve(false)
-                }
-              }
-            } catch {}
-          }
-
-          ws.onerror = () => {
-            if (!settled) {
-              settled = true
-              clearTimeout(timeout)
-              setLiveError('Gemini Live WebSocket connection failed.')
-              stopLiveSession()
-              resolve(false)
-            }
-          }
-
-          ws.onclose = () => {
-            if (!settled) {
-              settled = true
-              clearTimeout(timeout)
-              stopLiveSession()
-              resolve(false)
-            } else {
-              stopLiveSession()
-            }
-          }
-        })
+        isMicActiveRef.current = true
+        setIsMicStreaming(true)
+        setConnectionState('live')
+        return true
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to start Gemini Live session.'
         setLiveError(msg)
-        stopLiveSession()
+        detachMicOnly()
         return false
       }
     },
-    [clearPlayback, stopLiveSession]
+    [detachMicOnly, ensureAudioEngine, openWsConnection]
   )
 
   const sendLiveText = useCallback((text: string): boolean => {
     const cleaned = text.trim()
     if (!cleaned || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       return false
+    }
+    if (audioCtxRef.current?.state === 'suspended') {
+      void audioCtxRef.current.resume().catch(() => {})
     }
     wsRef.current.send(JSON.stringify({ type: 'text', text: cleaned }))
     return true
@@ -471,13 +666,16 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
   return {
     connectionState,
     isLiveConnected: connectionState === 'live',
+    isLiveWarmed: connectionState === 'ready' || connectionState === 'live',
     isMicStreaming,
     isAiSpeaking,
     micEnergy,
     liveError,
     activeVoice,
     clearLiveError: () => setLiveError(null),
+    prewarmSession,
     startLiveSession,
+    pauseMic,
     stopLiveSession,
     sendLiveText,
     interruptLive,

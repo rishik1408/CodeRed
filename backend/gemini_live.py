@@ -64,6 +64,9 @@ GEMINI_LIVE_VOICES = [
 
 ALLOWED_LIVE_VOICES = {v["voice_id"] for v in GEMINI_LIVE_VOICES}
 
+_KB_SUMMARY_CACHE: str | None = None
+_DOCS_CACHE: tuple[float, list[dict[str, Any]]] = (0.0, [])
+
 
 def live_is_configured() -> bool:
     return bool((settings.gemini_api_key or "").strip())
@@ -195,13 +198,29 @@ def _live_tool_declarations() -> list[dict[str, Any]]:
     ]
 
 
+def _get_cached_kb_summary() -> str:
+    global _KB_SUMMARY_CACHE
+    if _KB_SUMMARY_CACHE is None:
+        _KB_SUMMARY_CACHE = "\n".join(
+            f"- [{e.get('kb_id', '')}] {e.get('title', '')}: {e.get('content_en', '')}"
+            for e in knowledge_base.entries[:8]
+        )
+    return _KB_SUMMARY_CACHE
+
+
 def _load_session_context(journey_id: str) -> dict[str, Any]:
+    global _DOCS_CACHE
     with db_session() as conn:
         jrow = conn.execute("SELECT * FROM journeys WHERE journey_id = ?", (journey_id,)).fetchone()
         if not jrow:
             return {}
         journey = dict(jrow)
-        docs = [dict(r) for r in conn.execute("SELECT doctor_id, name, department, room_no, consultation_fee, available_days FROM doctors ORDER BY department").fetchall()]
+        now_m = time.monotonic()
+        if now_m - _DOCS_CACHE[0] < 60.0 and _DOCS_CACHE[1]:
+            docs = _DOCS_CACHE[1]
+        else:
+            docs = [dict(r) for r in conn.execute("SELECT doctor_id, name, department, room_no, consultation_fee, available_days FROM doctors ORDER BY department").fetchall()]
+            _DOCS_CACHE = (now_m, docs)
         patient = None
         appts: list[dict[str, Any]] = []
         if journey.get("patient_id"):
@@ -214,35 +233,31 @@ def _load_session_context(journey_id: str) -> dict[str, Any]:
                     "SELECT a.appointment_id, a.department, a.slot_date, a.slot_time, a.status, a.token_number, d.name AS doctor_name "
                     "FROM appointments a JOIN doctors d ON a.doctor_id = d.doctor_id "
                     "WHERE a.patient_id = ? AND a.status IN ('BOOKED', 'RESCHEDULED', 'CHECKED_IN', 'NO_SHOW') "
-                    "ORDER BY a.slot_date ASC, a.slot_time ASC LIMIT 10",
+                    "ORDER BY a.slot_date ASC, a.slot_time ASC LIMIT 8",
                     (journey["patient_id"],),
                 ).fetchall()
             ]
         hist_rows = conn.execute(
-            "SELECT speaker, masked_text FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id DESC LIMIT 8",
+            "SELECT speaker, masked_text FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id DESC LIMIT 6",
             (journey_id,),
         ).fetchall()
         avail_rows = conn.execute(
             "SELECT s.doctor_id, s.slot_date, s.slot_time FROM doctor_slots s "
-            "WHERE s.status = 'AVAILABLE' AND s.slot_date >= ? ORDER BY s.slot_date ASC, s.slot_time ASC LIMIT 40",
+            "WHERE s.status = 'AVAILABLE' AND s.slot_date >= ? ORDER BY s.slot_date ASC, s.slot_time ASC LIMIT 32",
             (today_str(0),),
         ).fetchall()
     slots_by_doc: dict[str, list[str]] = {}
     for r in avail_rows:
         lst = slots_by_doc.setdefault(r["doctor_id"], [])
-        if len(lst) < 4:
+        if len(lst) < 3:
             lst.append(f"{r['slot_date']} {r['slot_time']}")
-    kb_summary = "\n".join(
-        f"- [{e.get('kb_id', '')}] {e.get('title', '')}: {e.get('content_en', '')}"
-        for e in knowledge_base.entries[:10]
-    )
     return {
         "journey": journey,
         "patient": patient,
         "doctors": docs,
         "appointments": appts,
         "slots_by_doc": slots_by_doc,
-        "kb_summary": kb_summary,
+        "kb_summary": _get_cached_kb_summary(),
         "history": [{"speaker": r["speaker"], "text": r["masked_text"]} for r in reversed(hist_rows)],
     }
 
@@ -286,7 +301,8 @@ def _build_live_system_instruction(ctx: dict[str, Any], language: str) -> str:
 Today's date is {today_str(0)}. Tomorrow's date is {today_str(1)}. Emergency Helpline: {settings.emergency_helpline}.
 
 STYLE & REAL-TIME VOICE RULES:
-- This is a live native speech-to-speech phone call. Answer immediately in 1–2 crisp, warm sentences. Never read out markdown, asterisks, or [Source: ...].
+- This is a live native speech-to-speech phone call. Answer immediately in 1–2 natural sentences with ZERO filler ("one moment", "let me check"). Never read out markdown, asterisks, or [Source: ...].
+- Focus ONLY on the clear main speaker talking to you; ignore faint background noise or side chatter.
 - {lang_rule}
 - If the patient interrupts you while speaking, immediately stop and respond to what they just said.
 - LATENCY RULE: General hospital timings, parking, prep/fasting rules, fees, and doctor next open slots are ALREADY listed below — answer those directly right away without unnecessary tool roundtrips! Only call tools when performing a mutation (book/cancel/reschedule), fetching live billing/reports/queues, checking another specific date, or escalating safety.
@@ -701,8 +717,8 @@ async def relay_gemini_live_session(
                     "disabled": False,
                     "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
                     "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-                    "prefixPaddingMs": 60,
-                    "silenceDurationMs": 120,
+                    "prefixPaddingMs": 40,
+                    "silenceDurationMs": 100,
                 },
                 "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
             },
@@ -810,6 +826,13 @@ async def relay_gemini_live_session(
                                 "clientContent": {
                                     "turns": [{"role": "user", "parts": [{"text": user_txt}]}],
                                     "turnComplete": True,
+                                }
+                            }))
+                        elif mtype == "keepalive":
+                            silent_b64 = base64.b64encode(b"\x00\x00" * 320).decode("ascii")
+                            await gemini_ws.send(json.dumps({
+                                "realtimeInput": {
+                                    "mediaChunks": [{"mimeType": "audio/pcm;rate=16000", "data": silent_b64}]
                                 }
                             }))
                         elif mtype == "audio_end":

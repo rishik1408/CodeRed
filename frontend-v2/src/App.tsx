@@ -668,6 +668,14 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       }))
 
       connectVoiceWs(res.journey_id)
+      // Pre-warm Gemini Live WebSocket immediately so Tap-to-Speak starts in 0ms
+      if (isPatient && geminiLiveConfigured && !isStaticPagesHost()) {
+        void geminiLive.prewarmSession({
+          journeyId: res.journey_id,
+          language: lang,
+          voiceName: geminiLiveVoice,
+        })
+      }
       return res.journey_id
     } catch {
       const localId = `JRN-LOCAL-${Date.now().toString(36).toUpperCase()}`
@@ -1085,8 +1093,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     geminiLive.clearLiveError()
 
     if (geminiLiveConfigured && !isStaticPagesHost()) {
-      if (geminiLive.isLiveConnected) {
-        geminiLive.stopLiveSession()
+      if (geminiLive.isMicStreaming) {
+        geminiLive.pauseMic()
         setIsLiveMicActive(false)
         setJourneyData((prev) => ({
           ...prev,
@@ -1097,6 +1105,11 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         let activeJid = journeyData.id
         if (!activeJid || activeJid.startsWith('JRN-2026')) {
           activeJid = await startNewBackendJourney()
+        }
+        // Optimistically switch UI straight into listening while pre-warmed WS attaches mic in <50ms
+        if (geminiLive.isLiveWarmed) {
+          setIsLiveMicActive(true)
+          setJourneyData((prev) => ({ ...prev, turnStatus: 'listening' }))
         }
         const ok = await geminiLive.startLiveSession({
           journeyId: activeJid,
@@ -1139,6 +1152,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   // Close live mic / hands-free cleanly if user closes or navigates away from the tab
   useEffect(() => {
     const closeMicOnExit = () => {
+      geminiLive.stopLiveSession()
       stopAllSpeech()
       stopListening()
       setIsLiveMicActive(false)
@@ -1149,7 +1163,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       window.removeEventListener('beforeunload', closeMicOnExit)
       window.removeEventListener('pagehide', closeMicOnExit)
     }
-  }, [stopAllSpeech, stopListening])
+  }, [geminiLive, stopAllSpeech, stopListening])
 
   // Send turn (from voice, fallback text input, or WhatsApp)
   const handleSendTextTurn = async (text: string, channel: 'voice' | 'whatsapp' = 'voice') => {
@@ -1184,8 +1198,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       }))
     }
 
-    // If an active Gemini Live full-duplex session is open, route typed message straight into it
-    if (channel === 'voice' && geminiLive.isLiveConnected && geminiLive.sendLiveText(text)) {
+    // If Gemini Live WS is pre-warmed or active, route typed text directly into the live session
+    if (channel === 'voice' && geminiLive.isLiveWarmed && geminiLive.sendLiveText(text)) {
       liveInputCommittedRef.current = text.trim()
       return
     }
@@ -1464,17 +1478,17 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             onLogout()
           }}
           journey={journeyData}
-          isLiveMicActive={geminiLive.isLiveConnected || isLiveMicActive}
+          isLiveMicActive={geminiLive.isMicStreaming || isLiveMicActive}
           onToggleLiveMic={toggleLiveMic}
           onCommitRecordedTurn={commitRecordedTurn}
           onBargeIn={() => {
-            if (geminiLive.isLiveConnected) {
+            if (geminiLive.isLiveWarmed) {
               geminiLive.interruptLive()
             } else {
               handleBargeIn()
             }
           }}
-          micEnergy={geminiLive.isLiveConnected ? geminiLive.micEnergy : energy}
+          micEnergy={geminiLive.isMicStreaming ? geminiLive.micEnergy : energy}
           sttMode={sttMode}
           isTranscribing={isTranscribing}
           interimTranscript={interimTranscript}
