@@ -155,6 +155,10 @@ export interface TurnResponse {
   verified?: boolean;
   patient_id?: string | null;
   latency_ms?: number;
+  latency?: {
+    orchestration_ms?: number;
+    total_ms?: number;
+  };
 }
 
 export interface JourneyDetailResponse {
