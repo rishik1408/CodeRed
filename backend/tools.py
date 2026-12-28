@@ -255,13 +255,18 @@ def register_patient(
         row = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (patient_id,)).fetchone()
         if _should_sync_medicore():
             try:
+                allergy_list = (
+                    [a.strip() for a in allergies.split(",") if a.strip()]
+                    if allergies and allergies.strip().lower() not in {"none", "none reported", "nil", "n/a"}
+                    else []
+                )
                 medicore_client.create_patient({
                     "patient_number": patient_id,
                     "full_name": full_name.strip().title(),
                     "date_of_birth": norm_dob,
                     "gender": gender.lower() if gender.lower() in {"male", "female", "other"} else "other",
                     "phone": digits,
-                    "known_allergies": allergies,
+                    "known_allergies": allergy_list,
                     "notes": f"Registered via Cove ({insurance_tpa})",
                 })
             except Exception as exc:
