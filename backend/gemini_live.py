@@ -69,6 +69,7 @@ _KB_SUMMARY_CACHE: str | None = None
 _DOCS_CACHE: tuple[float, list[dict[str, Any]]] = (0.0, [])
 _ACTIVE_LIVE_SESSIONS: dict[str, tuple[str, WebSocket]] = {}
 _TEXT_HTTP_CLIENT = httpx.Client(timeout=8.0)
+_WORKING_UNIFIED_MODEL: str | None = None
 
 
 def _clean_transcript_chunk(text: str, language: str) -> str:
@@ -692,15 +693,8 @@ def run_unified_chat_agent(
         "- Respond directly as clean plain conversational text (1-3 crisp sentences; no markdown bullets or asterisks).\n"
         "- You share unified conversation memory and live hospital tools with Voice Asha — use tools for any booking, cancellation, reschedule, availability check, report/queue lookup, KB policy check, or clinical safety escalation."
     )
-    model = settings.gemini_model or "gemini-3.5-flash-lite"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-
-    gen_config: dict[str, Any] = {
-        "temperature": 0.2,
-        "maxOutputTokens": 480,
-    }
-    if "2.5" in model:
-        gen_config["thinkingConfig"] = {"thinkingBudget": 0}
+    global _WORKING_UNIFIED_MODEL
+    model = _WORKING_UNIFIED_MODEL or settings.gemini_model or "gemini-3.5-flash-lite"
 
     contents: list[dict[str, Any]] = [
         {"role": "user", "parts": [{"text": user_text}]},
@@ -710,20 +704,38 @@ def run_unified_chat_agent(
     last_tool_name: str | None = None
 
     for _round in range(3):
-        body = {
-            "system_instruction": {"parts": [{"text": sys_prompt}]},
-            "contents": contents,
-            "tools": [{"functionDeclarations": _live_tool_declarations()}],
-            "generationConfig": gen_config,
-        }
-        try:
-            resp = _TEXT_HTTP_CLIENT.post(url, params={"key": api_key}, json=body, timeout=8.0)
-            if resp.status_code >= 400:
-                logger.warning("Unified chat Gemini HTTP %s: %s", resp.status_code, resp.text[:200])
+        raw = None
+        candidates = [model] + (["gemini-3.5-flash-lite"] if model != "gemini-3.5-flash-lite" else [])
+        for cand in candidates:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent"
+            gen_config: dict[str, Any] = {
+                "temperature": 0.2,
+                "maxOutputTokens": 480,
+            }
+            if "2.5" in cand:
+                gen_config["thinkingConfig"] = {"thinkingBudget": 0}
+            body = {
+                "system_instruction": {"parts": [{"text": sys_prompt}]},
+                "contents": contents,
+                "tools": [{"functionDeclarations": _live_tool_declarations()}],
+                "generationConfig": gen_config,
+            }
+            try:
+                resp = _TEXT_HTTP_CLIENT.post(url, params={"key": api_key}, json=body, timeout=8.0)
+                if resp.status_code == 404:
+                    logger.warning("Unified chat model %s returned 404, falling back", cand)
+                    continue
+                if resp.status_code >= 400:
+                    logger.warning("Unified chat Gemini HTTP %s: %s", resp.status_code, resp.text[:200])
+                    return None
+                _WORKING_UNIFIED_MODEL = cand
+                model = cand
+                raw = resp.json()
+                break
+            except Exception as exc:
+                logger.warning("Unified chat Gemini call failed: %s", exc)
                 return None
-            raw = resp.json()
-        except Exception as exc:
-            logger.warning("Unified chat Gemini call failed: %s", exc)
+        if raw is None:
             return None
 
         parts = (
