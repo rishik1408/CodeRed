@@ -96,13 +96,10 @@ export default function App() {
   return <CoveConsole user={user} onLogout={logout} />
 }
 
-function defaultTabForRole(role: AuthUser['role'], email?: string): ConsoleTab {
-  const lower = (email || '').trim().toLowerCase()
-  if (lower.endsWith('@covesupervisor.in')) return 'supervisor'
-  if (lower.endsWith('@covestaff.in')) return 'operations'
+function defaultTabForRole(role: AuthUser['role']): ConsoleTab {
   if (role === 'nurse') return 'triage'
   if (role === 'admin') return 'admin_ops'
-  return 'operations'
+  return 'supervisor'
 }
 
 interface DeskQueueItem {
@@ -123,23 +120,16 @@ interface DeskQueueItem {
 function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
   const isPatient = user.role === 'patient'
   const isAdmin = user.role === 'admin'
-  const isSupervisor =
-    (user.email || '').trim().toLowerCase().endsWith('@covesupervisor.in') ||
-    user.department === 'Supervisor Operations'
-  const [currentTab, setCurrentTab] = useState<ConsoleTab>(defaultTabForRole(user.role, user.email))
+  const [currentTab, setCurrentTab] = useState<ConsoleTab>(defaultTabForRole(user.role))
   const [isTabLoading, setIsTabLoading] = useState(false)
   const [tabReloadNonce, setTabReloadNonce] = useState(0)
 
   const handleTabChange = useCallback(
     (nextTab: ConsoleTab) => {
-      if (user.role === 'staff' && !isSupervisor && nextTab === 'supervisor') {
-        setCurrentTab('operations')
-        return
-      }
       setCurrentTab(nextTab)
       setIsTabLoading(true)
     },
-    [isSupervisor, user.role]
+    []
   )
 
   const handleSimulateReload = useCallback(() => {
@@ -154,8 +144,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   }, [isTabLoading, currentTab, tabReloadNonce])
 
   useEffect(() => {
-    setCurrentTab(defaultTabForRole(user.role, user.email))
-  }, [user.user_id, user.role, user.email])
+    setCurrentTab(defaultTabForRole(user.role))
+  }, [user.user_id, user.role])
   const timelineStorageKey = `cove_timeline_${user.user_id}`
   const readSavedTimeline = () => {
     try {
@@ -365,7 +355,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     },
     []
   )
-  useWebSocket('/ws/supervisor', onSupervisorWs, !isPatient && currentTab === 'operations')
+  useWebSocket('/ws/supervisor', onSupervisorWs, false)
 
   const stopAllSpeech = useCallback(() => {
     ttsAbortRef.current?.abort()
@@ -1572,9 +1562,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
 
   return (
     <div
-      className={`relative bg-cove-ivory text-cove-noir flex flex-col font-sans selection:bg-cove-sand selection:text-cove-noir overflow-x-hidden ${
-        currentTab === 'operations' ? 'min-h-screen lg:h-screen lg:overflow-hidden' : 'min-h-screen'
-      }`}
+      className="relative bg-cove-ivory text-cove-noir flex flex-col font-sans selection:bg-cove-sand selection:text-cove-noir overflow-x-hidden min-h-screen"
     >
       {/* Same Interactive ShapeGrid Backdrop as Landing Page */}
       <div className="fixed inset-0 pointer-events-none z-0">
@@ -1601,10 +1589,6 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         <CoveHeader
           currentTab={currentTab}
           onTabChange={handleTabChange}
-          selectedJourneyKey={selectedJourneyKey}
-          onJourneyChange={handleSelectJourney}
-          isLiveMicActive={isLiveMicActive}
-          onToggleLiveMic={toggleLiveMic}
           hasCriticalAlert={journeyData.escalation.isActive}
           onOpenVoiceSettings={isAdmin ? () => setIsVoiceModalOpen(true) : undefined}
           onSimulateReload={handleSimulateReload}
@@ -1673,225 +1657,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           </div>
         )}
 
-        {/* 2. Sleek Active Voice Call Monitor Bar (Front Desk Reception Console only) */}
-        {user.role === 'staff' && currentTab === 'operations' && (
-          <>
-            <ActiveCallBar
-              journey={journeyData}
-              onBargeIn={handleBargeIn}
-              isLiveMicActive={isLiveMicActive}
-              onToggleMic={toggleLiveMic}
-              micEnergy={energy}
-              onEndCall={() => {
-                stopAllSpeech()
-                if (isLiveMicActive) {
-                  stopListening()
-                  setIsLiveMicActive(false)
-                }
-                startNewBackendJourney()
-              }}
-              onSelectLanguage={(l) => setCurrentLanguage(l)}
-              currentLanguage={currentLanguage}
-              voiceOptions={voiceOptions}
-              selectedVoiceId={selectedVoiceId}
-              onSelectVoice={async (vid) => {
-                setSelectedVoiceId(vid)
-                await api('/api/voice/config', {
-                  method: 'POST',
-                  body: JSON.stringify({ voice_id: vid }),
-                }).catch(() => {})
-              }}
-              elevenLabsConfigured={elevenLabsConfigured}
-              onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
-            />
-
-            {/* 3. Clean Patient-Journey Stepper */}
-            <JourneyStepper
-              activeStageId={journeyData.activeStageId}
-              verifiedStageIndex={verifiedStageIndex}
-              onSelectStage={handleSelectStage}
-            />
-
-            {/* Supervisor Desk Takeover Notification + Reception Desk Queue */}
-            {(deskAlert || deskQueue.some((q) => q.status !== 'COMPLETED') || staffDeskCall.callState !== 'idle') && (() => {
-              const inProgressItem = deskQueue.find((q) => q.status === 'IN_PROGRESS')
-              const waitingItems = deskQueue.filter((q) => q.status === 'WAITING')
-              const isFrontDeskOnCall =
-                staffDeskCall.callState !== 'idle' || Boolean(inProgressItem) || isLiveMicActive
-
-              return (
-                <div className="w-full px-5 sm:px-8 pt-3 space-y-2">
-                  {staffDeskCall.callState !== 'idle' && (
-                    <div className="rounded-xl bg-cove-noir text-cove-ivory border border-cove-plum/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="flex items-center gap-2.5">
-                        <span className={`w-2.5 h-2.5 rounded-full ${staffDeskCall.callState === 'connected' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400 animate-ping'}`} />
-                        <span className="font-semibold">
-                          {staffDeskCall.callState === 'connected'
-                            ? `Live 2-Way Desk Call (${staffDeskCall.activeJourneyId})`
-                            : `Connecting Desk Call (${staffDeskCall.activeJourneyId})…`}
-                          {waitingItems.length > 0 && ` • ${waitingItems.length} next in queue`}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={staffDeskCall.toggleMute}
-                          className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1"
-                        >
-                          {staffDeskCall.isMuted ? <MicOff size={12} /> : <Mic size={12} />}
-                          {staffDeskCall.isMuted ? 'Unmute' : 'Mute'}
-                        </button>
-                        <button
-                          onClick={staffDeskCall.endCall}
-                          className="px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs flex items-center gap-1"
-                        >
-                          <PhoneOff size={12} /> End Call
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {deskAlert && (
-                    <div className="rounded-xl bg-amber-500/15 border border-amber-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="flex items-center gap-2.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-                        <span className="font-semibold text-cove-noir">
-                          {isFrontDeskOnCall
-                            ? `Front Desk On Call — ${deskAlert.patient_name} (${deskAlert.queue_id}) added to queue`
-                            : `Supervisor Takeover Alert (${deskAlert.queue_id}): ${deskAlert.patient_name} — ${deskAlert.reason}`}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          disabled={isFrontDeskOnCall}
-                          title={isFrontDeskOnCall ? 'Finish current call before taking the next call in queue' : 'Open in Reception Console'}
-                          onClick={async () => {
-                            await api(`/api/desk-queue/${deskAlert.queue_id}/action`, {
-                              method: 'POST',
-                              body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
-                            }).catch(() => {})
-                            handleSelectJourney('journey_a', deskAlert.journey_id)
-                            setDeskAlert(null)
-                            loadDeskQueue()
-                          }}
-                          className="btn-cove-plum !rounded-full !py-1 !px-3 text-xs disabled:opacity-45"
-                        >
-                          {isFrontDeskOnCall ? 'Queued (On Call)' : 'Open in Desk'}
-                        </button>
-                        <button
-                          onClick={() => setDeskAlert(null)}
-                          className="btn-cove-ghost !rounded-full !py-1 !px-2.5 text-xs"
-                        >
-                          Dismiss
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {(inProgressItem || waitingItems.length > 0) && (
-                    <div className="rounded-xl bg-cove-ivory/90 border border-cove-mauve/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-mono uppercase tracking-wider text-cove-plum font-semibold">
-                          Reception Desk Queue ({waitingItems.length} waiting{inProgressItem ? ' • 1 active' : ''})
-                        </span>
-                        {isFrontDeskOnCall && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 font-mono text-[10px]">
-                            On Call — Next calls queued
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {[...(inProgressItem ? [inProgressItem] : []), ...waitingItems]
-                          .slice(0, 6)
-                          .map((item) => {
-                            const waitPos = waitingItems.findIndex((w) => w.queue_id === item.queue_id) + 1
-                            const isWaiting = item.status === 'WAITING'
-                            const blockedByActiveCall = isWaiting && isFrontDeskOnCall
-                            return (
-                              <div
-                                key={item.queue_id}
-                                className={`flex items-center gap-2 px-3 py-1 rounded-full border text-xs ${
-                                  item.status === 'IN_PROGRESS'
-                                    ? 'bg-emerald-50 border-emerald-400/50'
-                                    : 'bg-white border-cove-mauve/25'
-                                }`}
-                              >
-                                {isWaiting && (
-                                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-cove-plum/10 text-cove-plum font-bold">
-                                    #{waitPos}
-                                  </span>
-                                )}
-                                <span className={item.urgency === 'CRITICAL' ? 'text-rose-600 font-bold' : 'text-amber-700 font-semibold'}>
-                                  {item.urgency}
-                                </span>
-                                <span className="font-medium text-cove-noir">{item.patient_name}</span>
-                                <span className="font-mono text-[10px] text-cove-mauve">{item.status}</span>
-                                {isWaiting && (
-                                  <>
-                                    <button
-                                      disabled={blockedByActiveCall}
-                                      title={blockedByActiveCall ? 'Finish current call first' : 'Take this queued call'}
-                                      onClick={async () => {
-                                        await api(`/api/desk-queue/${item.queue_id}/action`, {
-                                          method: 'POST',
-                                          body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
-                                        }).catch(() => {})
-                                        handleSelectJourney('journey_a', item.journey_id)
-                                        loadDeskQueue()
-                                      }}
-                                      className="text-cove-plum hover:underline font-semibold disabled:opacity-40 disabled:no-underline"
-                                    >
-                                      Take
-                                    </button>
-                                    <button
-                                      disabled={blockedByActiveCall}
-                                      title={blockedByActiveCall ? 'Finish current call first' : 'Start 2-way voice call'}
-                                      onClick={async () => {
-                                        await api(`/api/desk-queue/${item.queue_id}/action`, {
-                                          method: 'POST',
-                                          body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
-                                        }).catch(() => {})
-                                        staffDeskCall.startCall(item.journey_id, user.full_name)
-                                        loadDeskQueue()
-                                      }}
-                                      className="text-emerald-700 hover:underline font-semibold disabled:opacity-40 disabled:no-underline"
-                                    >
-                                      Call
-                                    </button>
-                                  </>
-                                )}
-                                <button
-                                  onClick={async () => {
-                                    if (item.status === 'IN_PROGRESS' && staffDeskCall.callState !== 'idle') {
-                                      staffDeskCall.endCall()
-                                    }
-                                    await api(`/api/desk-queue/${item.queue_id}/action`, {
-                                      method: 'POST',
-                                      body: JSON.stringify({ action: 'complete', staff_name: user.full_name }),
-                                    }).catch(() => {})
-                                    loadDeskQueue()
-                                  }}
-                                  className="text-cove-mauve hover:text-cove-noir font-medium"
-                                >
-                                  Done
-                                </button>
-                              </div>
-                            )
-                          })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
-            })()}
-          </>
-        )}
-
         {/* 4. Main Views Canvas */}
-        <main
-          className={`flex-1 flex flex-col w-full px-5 sm:px-8 ${
-            user.role === 'staff' && currentTab === 'operations' ? 'py-3 min-h-0 lg:overflow-hidden' : 'py-5 min-h-0'
-          }`}
-        >
+        <main className="flex-1 flex flex-col w-full px-5 sm:px-8 py-5 min-h-0">
         <AnimatePresence mode="wait">
           {isTabLoading ? (
             <motion.div
@@ -1902,10 +1669,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               transition={{ duration: 0.16 }}
               className="flex-1 min-h-0 h-full"
             >
-              <TabContentSkeleton
-                variant={user.role === 'staff' && currentTab === 'operations' ? 'console' : 'analytics'}
-                theme="light"
-              />
+              <TabContentSkeleton variant="analytics" theme="light" />
             </motion.div>
           ) : (
             <motion.div
@@ -1916,64 +1680,11 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               className="flex-1 min-h-0 h-full"
             >
-              {user.role === 'staff' && currentTab === 'operations' ? (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-full lg:min-h-0">
-                  {/* Left Column: Live Conversation & Voice Stream (6 cols) */}
-                  <div className="lg:col-span-6 lg:h-full lg:min-h-0">
-                    <ConversationPanel
-                      dialogue={journeyData.dialogue}
-                      onSendTextTurn={(text) => handleSendTextTurn(text, 'voice')}
-                      interimTranscript={interimTranscript}
-                      isListening={isLiveMicActive || journeyData.turnStatus === 'listening'}
-                      isLiveMicActive={isLiveMicActive}
-                      onToggleLiveMic={toggleLiveMic}
-                      onCommitRecordedTurn={commitRecordedTurn}
-                      sttMode={sttMode}
-                      isTranscribing={isTranscribing}
-                      micError={sttCustomError || micError}
-                      onClearMicError={() => {
-                        setSttCustomError(null)
-                        clearMicError()
-                      }}
-                      elevenLabsConfigured={elevenLabsConfigured}
-                      onToggleWhatsApp={() => setIsWhatsAppOpen(!isWhatsAppOpen)}
-                      isWhatsAppOpen={isWhatsAppOpen}
-                      demoScenarios={demoScenarios}
-                      onRunScenario={handleRunDemoScenario}
-                      runningScenarioId={runningScenarioId}
-                      onResetJourney={() => {
-                        stopAllSpeech()
-                        startNewBackendJourney()
-                      }}
-                      ttsEnabled={ttsEnabled}
-                      onToggleTts={() => {
-                        if (ttsEnabled) stopAllSpeech()
-                        setTtsEnabled(!ttsEnabled)
-                      }}
-                      turnStatus={journeyData.turnStatus}
-                      micEnergy={energy}
-                      assistantName={assistantName}
-                    />
-                  </div>
-
-                  {/* Right Column: Extracted Context & Hospital Tool Actions (6 cols) */}
-                  <div className="lg:col-span-6 lg:h-full lg:min-h-0">
-                    <ExtractedContextPanel journey={journeyData} />
-                  </div>
-                </div>
-              ) : (
-                /* Role-Differentiated Staff / Nurse / Admin Operations Workspace */
-                <SupervisorAnalyticsView
-                  userRole={user.role as 'staff' | 'nurse' | 'admin'}
-                  activeTab={currentTab}
-                  onSelectJourney={(key, liveId) => {
-                    if (user.role === 'staff') {
-                      handleSelectJourney(key, liveId)
-                      handleTabChange('operations')
-                    }
-                  }}
-                />
-              )}
+              {/* Role-Differentiated Staff / Nurse / Admin Operations Workspace */}
+              <SupervisorAnalyticsView
+                userRole={user.role as 'staff' | 'nurse' | 'admin'}
+                activeTab={currentTab}
+              />
             </motion.div>
           )}
         </AnimatePresence>

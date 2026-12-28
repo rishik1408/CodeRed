@@ -16,7 +16,6 @@ import { DsTag } from './ds'
 import { useAuth } from '../context/AuthContext'
 
 export type ConsoleTab =
-  | 'operations'
   | 'supervisor'
   | 'triage'
   | 'safety'
@@ -26,10 +25,6 @@ export type ConsoleTab =
 interface CoveHeaderProps {
   currentTab: ConsoleTab
   onTabChange: (tab: ConsoleTab) => void
-  selectedJourneyKey: string
-  onJourneyChange: (key: string) => void
-  isLiveMicActive: boolean
-  onToggleLiveMic: () => void
   hasCriticalAlert?: boolean
   onOpenVoiceSettings?: () => void
   onSimulateReload?: () => void
@@ -37,7 +32,7 @@ interface CoveHeaderProps {
 }
 
 const ROLE_TAG: Record<string, { label: string; variant: 'primary' | 'danger' | 'sand' }> = {
-  staff: { label: 'Front Desk', variant: 'sand' },
+  staff: { label: 'Supervisor', variant: 'sand' },
   nurse: { label: 'Triage Nurse', variant: 'danger' },
   admin: { label: 'Hospital Admin', variant: 'primary' },
 }
@@ -45,30 +40,18 @@ const ROLE_TAG: Record<string, { label: string; variant: 'primary' | 'danger' | 
 export default function CoveHeader({
   currentTab,
   onTabChange,
-  selectedJourneyKey,
-  onJourneyChange,
   hasCriticalAlert,
   onOpenVoiceSettings,
   onSimulateReload,
   isTabLoading = false,
 }: CoveHeaderProps) {
   const { user, logout } = useAuth()
-  const role = user?.role ?? 'staff'
-  const isSupervisor =
-    (user?.email || '').trim().toLowerCase().endsWith('@covesupervisor.in') ||
-    user?.department === 'Supervisor Operations'
-  const roleMeta = isSupervisor
-    ? { label: 'Supervisor', variant: 'primary' as const }
-    : (ROLE_TAG[role] ?? ROLE_TAG.staff)
+  const role = user?.role ?? 'admin'
+  const roleMeta = ROLE_TAG[role] ?? ROLE_TAG.admin
 
   const roleTabs: SmoothTabItem[] =
     role === 'staff'
-      ? isSupervisor
-        ? [
-            { id: 'operations', label: 'Reception Console', icon: <Activity size={15} /> },
-            { id: 'supervisor', label: 'Supervisor Portal', icon: <BarChart3 size={15} /> },
-          ]
-        : [{ id: 'operations', label: 'Reception Console', icon: <Activity size={15} /> }]
+      ? [{ id: 'supervisor', label: 'Supervisor Portal', icon: <BarChart3 size={15} /> }]
       : role === 'nurse'
       ? [
           {
@@ -121,65 +104,27 @@ export default function CoveHeader({
           </div>
         </div>
 
-        {/* Center: Front Desk Preset Switcher OR Role Context Badge */}
-        {role === 'staff' && currentTab === 'operations' ? (
-          <div className="hidden lg:flex items-center gap-1.5 bg-cove-noir-subtle p-1 rounded-full border border-cove-plum/50">
-            <button
-              onClick={() => onJourneyChange('journey_a')}
-              className={`text-[13px] px-4 py-1.5 rounded-full transition-all font-medium ${
-                selectedJourneyKey === 'journey_a'
-                  ? 'bg-cove-plum text-cove-ivory shadow-sm'
-                  : 'text-cove-ivory/70 hover:text-cove-ivory hover:bg-cove-plum/30'
-              }`}
-            >
-              New Patient
-            </button>
-
-            <button
-              onClick={() => onJourneyChange('journey_b')}
-              className={`text-[13px] px-4 py-1.5 rounded-full transition-all font-medium ${
-                selectedJourneyKey === 'journey_b'
-                  ? 'bg-cove-plum text-cove-ivory shadow-sm'
-                  : 'text-cove-ivory/70 hover:text-cove-ivory hover:bg-cove-plum/30'
-              }`}
-            >
-              Reschedule
-            </button>
-
-            <button
-              onClick={() => onJourneyChange('journey_c')}
-              className={`text-[13px] px-4 py-1.5 rounded-full transition-all font-medium flex items-center gap-1.5 ${
-                selectedJourneyKey === 'journey_c'
-                  ? 'bg-cove-alert text-white shadow-sm'
-                  : 'text-cove-alert hover:bg-cove-alert/20'
-              }`}
-            >
-              <ShieldAlert size={14} />
-              Safety Alert
-            </button>
-          </div>
-        ) : (
-          <div className="hidden lg:flex items-center gap-2 px-4 py-1.5 rounded-full bg-cove-noir-subtle border border-cove-plum/50 text-xs text-cove-sand/90">
-            {role === 'nurse' && (
-              <>
-                <Stethoscope size={14} className="text-cove-alert" />
-                <span>Clinical Escalation &amp; Read-Only Call Review</span>
-              </>
-            )}
-            {role === 'admin' && (
-              <>
-                <Building2 size={14} className="text-cove-sand" />
-                <span>Hospital Command, Evals &amp; System Resilience</span>
-              </>
-            )}
-            {role === 'staff' && (
-              <>
-                <Activity size={14} className="text-cove-sand" />
-                <span>OPD Queue &amp; Proactive Outreach Desk</span>
-              </>
-            )}
-          </div>
-        )}
+        {/* Center: Role Context Badge */}
+        <div className="hidden lg:flex items-center gap-2 px-4 py-1.5 rounded-full bg-cove-noir-subtle border border-cove-plum/50 text-xs text-cove-sand/90">
+          {role === 'nurse' && (
+            <>
+              <Stethoscope size={14} className="text-cove-alert" />
+              <span>Clinical Escalation &amp; Read-Only Call Review</span>
+            </>
+          )}
+          {role === 'admin' && (
+            <>
+              <Building2 size={14} className="text-cove-sand" />
+              <span>Hospital Command, Evals &amp; System Resilience</span>
+            </>
+          )}
+          {role === 'staff' && (
+            <>
+              <BarChart3 size={14} className="text-cove-sand" />
+              <span>Supervisor Operations &amp; Doctor Dispatch</span>
+            </>
+          )}
+        </div>
 
         {/* Right: Admin Settings (admin only) + User Identity + Sign Out */}
         <div className="flex items-center gap-3">

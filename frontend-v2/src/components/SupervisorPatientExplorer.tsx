@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   Activity,
+  ArrowRightLeft,
   Bot,
   Calendar,
   Check,
+  ChevronDown,
   Clock,
   FileText,
   History,
+  LogOut,
   MessageSquare,
   Phone,
   PhoneCall,
@@ -203,6 +207,26 @@ function formatLatency(latencyJson?: string): string | null {
   return null
 }
 
+function getJourneyCareType(
+  journey?: PatientJourneySummary | null,
+  openEscalationCount = 0
+): 'OPD' | 'IPD' {
+  if (!journey) return openEscalationCount > 0 ? 'IPD' : 'OPD'
+  const slots = (journey.slots || {}) as Record<string, unknown>
+  const explicit = String(slots.care_type || slots.visit_type || slots.admission_type || '').toUpperCase()
+  if (explicit === 'IPD' || explicit === 'INPATIENT') return 'IPD'
+  if (explicit === 'OPD' || explicit === 'OUTPATIENT') return 'OPD'
+  const text = `${journey.intent || ''} ${slots.department || ''} ${slots.ward || ''} ${slots.room_no || ''}`.toLowerCase()
+  if (
+    journey.current_state === 'ESCALATED_TO_HUMAN' ||
+    openEscalationCount > 0 ||
+    /\b(ipd|inpatient|ward|icu|ccu|nicu|admit|admission|emergency|bed|ot|surgery)\b/.test(text)
+  ) {
+    return 'IPD'
+  }
+  return 'OPD'
+}
+
 export default function SupervisorPatientExplorer({
   refreshNonce,
   userRole,
@@ -214,7 +238,8 @@ export default function SupervisorPatientExplorer({
   const [directory, setDirectory] = useState<PatientDirectoryEntry[]>([])
   const [unlinkedJourneys, setUnlinkedJourneys] = useState<PatientJourneySummary[]>([])
   const [searchQuery, setSearchQuery] = useState('')
-  const [filterMode, setFilterMode] = useState<'all' | 'active' | 'escalated' | 'records'>('all')
+  const [filterMode, setFilterMode] = useState<'all' | 'active' | 'escalated'>('all')
+  const [careFilter, setCareFilter] = useState<'all' | 'opd' | 'ipd'>('all')
 
   const [selectedTarget, setSelectedTarget] = useState<
     { kind: 'patient'; id: string; journeyId?: string } | { kind: 'unlinked'; id: string } | null
@@ -222,9 +247,85 @@ export default function SupervisorPatientExplorer({
 
   const [patientDetail, setPatientDetail] = useState<PatientDetailPayload | null>(null)
   const [unlinkedDetail, setUnlinkedDetail] = useState<UnlinkedJourneyDetailPayload | null>(null)
-  const [detailTab, setDetailTab] = useState<'chat' | 'records' | 'tools'>('chat')
+  const [detailTab, setDetailTab] = useState<'chat' | 'records' | 'tools'>(
+    userRole === 'nurse' ? 'records' : 'chat'
+  )
+  const [careOverrides, setCareOverrides] = useState<Record<string, 'OPD' | 'IPD'>>(() => {
+    try {
+      const raw = window.localStorage.getItem('cove_patient_care_overrides')
+      return raw ? (JSON.parse(raw) as Record<string, 'OPD' | 'IPD'>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const [dischargedIds, setDischargedIds] = useState<Record<string, string>>(() => {
+    try {
+      const raw = window.localStorage.getItem('cove_patient_discharged_ids')
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const [openSections, setOpenSections] = useState<Record<'appointments' | 'reports' | 'notifications', boolean>>({
+    appointments: false,
+    reports: false,
+    notifications: false,
+  })
+  const [careToast, setCareToast] = useState<string | null>(null)
   const [loadingList, setLoadingList] = useState(false)
   const [loadingDetail, setLoadingDetail] = useState(false)
+
+  const resolveCareType = useCallback(
+    (id: string | undefined, journey?: PatientJourneySummary | null, openEsc = 0): 'OPD' | 'IPD' => {
+      if (id && careOverrides[id]) return careOverrides[id]
+      return getJourneyCareType(journey, openEsc)
+    },
+    [careOverrides]
+  )
+
+  const handleConvertToIpd = useCallback((id: string, name: string) => {
+    setCareOverrides((prev) => {
+      const next = { ...prev, [id]: 'IPD' as const }
+      try {
+        window.localStorage.setItem('cove_patient_care_overrides', JSON.stringify(next))
+      } catch {}
+      return next
+    })
+    setDischargedIds((prev) => {
+      if (!prev[id]) return prev
+      const next = { ...prev }
+      delete next[id]
+      try {
+        window.localStorage.setItem('cove_patient_discharged_ids', JSON.stringify(next))
+      } catch {}
+      return next
+    })
+    setCareToast(`${name} converted from OPD to IPD`)
+    window.setTimeout(() => setCareToast(null), 3500)
+  }, [])
+
+  const handleDischargeIpd = useCallback((id: string, name: string) => {
+    setCareOverrides((prev) => {
+      const next = { ...prev, [id]: 'OPD' as const }
+      try {
+        window.localStorage.setItem('cove_patient_care_overrides', JSON.stringify(next))
+      } catch {}
+      return next
+    })
+    setDischargedIds((prev) => {
+      const next = { ...prev, [id]: new Date().toLocaleTimeString() }
+      try {
+        window.localStorage.setItem('cove_patient_discharged_ids', JSON.stringify(next))
+      } catch {}
+      return next
+    })
+    setCareToast(`${name} discharged from IPD`)
+    window.setTimeout(() => setCareToast(null), 3500)
+  }, [])
+
+  const toggleSection = useCallback((key: 'appointments' | 'reports' | 'notifications') => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }))
+  }, [])
 
   const chatEndRef = useRef<HTMLDivElement | null>(null)
 
@@ -301,20 +402,35 @@ export default function SupervisorPatientExplorer({
     }
   }, [patientDetail?.turns?.length, unlinkedDetail?.turns?.length, detailTab])
 
+  const opdPatientCount = useMemo(
+    () =>
+      directory.filter(
+        (item) => resolveCareType(item.patient.patient_id, item.latest_journey, item.open_escalation_count) === 'OPD'
+      ).length,
+    [directory, resolveCareType]
+  )
+  const ipdPatientCount = useMemo(
+    () =>
+      directory.filter(
+        (item) => resolveCareType(item.patient.patient_id, item.latest_journey, item.open_escalation_count) === 'IPD'
+      ).length,
+    [directory, resolveCareType]
+  )
+
   const filteredPatients = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return directory.filter((item) => {
       const p = item.patient
       const lj = item.latest_journey
+      const care = resolveCareType(p.patient_id, lj, item.open_escalation_count)
+      if (careFilter === 'opd' && care !== 'OPD') return false
+      if (careFilter === 'ipd' && care !== 'IPD') return false
       if (filterMode === 'active' && !lj) return false
       if (
         filterMode === 'escalated' &&
         lj?.current_state !== 'ESCALATED_TO_HUMAN' &&
         item.open_escalation_count === 0
       ) {
-        return false
-      }
-      if (filterMode === 'records' && item.appointment_count === 0 && item.report_count === 0) {
         return false
       }
       if (!q) return true
@@ -326,12 +442,14 @@ export default function SupervisorPatientExplorer({
         (lj?.intent || '').toLowerCase().includes(q)
       )
     })
-  }, [directory, searchQuery, filterMode])
+  }, [directory, searchQuery, filterMode, careFilter, resolveCareType])
 
   const filteredUnlinked = useMemo(() => {
-    if (filterMode === 'records') return []
     const q = searchQuery.trim().toLowerCase()
     return unlinkedJourneys.filter((j) => {
+      const care = resolveCareType(j.journey_id, j, j.current_state === 'ESCALATED_TO_HUMAN' ? 1 : 0)
+      if (careFilter === 'opd' && care !== 'OPD') return false
+      if (careFilter === 'ipd' && care !== 'IPD') return false
       if (filterMode === 'escalated' && j.current_state !== 'ESCALATED_TO_HUMAN') return false
       if (!q) return true
       const callerName = String((j.slots as Record<string, unknown>)?.full_name || '')
@@ -341,7 +459,7 @@ export default function SupervisorPatientExplorer({
         j.current_state.toLowerCase().includes(q)
       )
     })
-  }, [unlinkedJourneys, searchQuery, filterMode])
+  }, [unlinkedJourneys, searchQuery, filterMode, careFilter, resolveCareType])
 
   const activeJourney: PatientJourneySummary | null =
     selectedTarget?.kind === 'patient'
@@ -392,7 +510,9 @@ export default function SupervisorPatientExplorer({
             <span className="w-2 h-2 rounded-full bg-cove-success animate-pulse" />
             Live Sync
           </span>
-          <span className="badge-cove-neutral">{directory.length} Registered Patients</span>
+          <span className="badge-cove-neutral">{directory.length} Patients</span>
+          <span className="px-2.5 py-1 rounded-full bg-cove-plum/10 text-cove-plum font-medium">OPD: {opdPatientCount}</span>
+          <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 font-medium">IPD: {ipdPatientCount}</span>
           {unlinkedJourneys.length > 0 && (
             <span className="badge-cove-warning">{unlinkedJourneys.length} Active Walk-In / Unlinked Calls</span>
           )}
@@ -414,13 +534,12 @@ export default function SupervisorPatientExplorer({
             />
           </div>
 
-          <div className="flex flex-wrap gap-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {(
               [
                 ['all', 'All'],
                 ['active', 'Has AI Chat'],
                 ['escalated', 'Escalated'],
-                ['records', 'With Records'],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -430,6 +549,29 @@ export default function SupervisorPatientExplorer({
                 className={`px-2.5 py-1 rounded-full border transition-all ${
                   filterMode === key
                     ? 'bg-cove-noir text-cove-ivory border-cove-noir font-medium'
+                    : 'bg-cove-ivory/80 text-cove-mauve border-cove-mauve/20 hover:text-cove-noir'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <span className="mx-0.5 text-cove-mauve/40">|</span>
+            {(
+              [
+                ['all', 'All Care'],
+                ['opd', 'OPD'],
+                ['ipd', 'IPD'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setCareFilter(key)}
+                className={`px-2.5 py-1 rounded-full border transition-all ${
+                  careFilter === key
+                    ? key === 'ipd'
+                      ? 'bg-amber-600 text-white border-amber-600 font-medium'
+                      : 'bg-cove-plum text-cove-ivory border-cove-plum font-medium'
                     : 'bg-cove-ivory/80 text-cove-mauve border-cove-mauve/20 hover:text-cove-noir'
                 }`}
               >
@@ -449,6 +591,7 @@ export default function SupervisorPatientExplorer({
                   const st = getStageProgress(lj?.current_state)
                   const isSelected = selectedTarget?.kind === 'patient' && selectedTarget.id === p.patient_id
                   const isEscalated = st.isEscalated || item.open_escalation_count > 0
+                  const careType = resolveCareType(p.patient_id, lj, item.open_escalation_count)
 
                   return (
                     <button
@@ -465,11 +608,22 @@ export default function SupervisorPatientExplorer({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-display font-semibold text-sm text-cove-noir truncate">
-                            {p.full_name}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-display font-semibold text-sm text-cove-noir truncate">
+                              {p.full_name}
+                            </p>
+                            <span
+                              className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded uppercase flex-shrink-0 ${
+                                careType === 'IPD'
+                                  ? 'bg-amber-500/20 text-amber-800 border border-amber-500/30'
+                                  : 'bg-cove-plum/12 text-cove-plum border border-cove-plum/20'
+                              }`}
+                            >
+                              {careType}
+                            </span>
+                          </div>
                           <p className="text-[11px] font-mono text-cove-mauve">
-                            {p.patient_id} &bull; {p.phone}
+                            {p.patient_id}
                           </p>
                         </div>
                         {isEscalated ? (
@@ -598,6 +752,31 @@ export default function SupervisorPatientExplorer({
                         <span className="font-mono text-xs px-2 py-0.5 rounded-full bg-white border border-cove-mauve/25 text-cove-plum">
                           {patientDetail ? patientDetail.patient.patient_id : activeJourney?.journey_id}
                         </span>
+                        {(() => {
+                          const targetId = patientDetail ? patientDetail.patient.patient_id : activeJourney?.journey_id
+                          const careType = resolveCareType(
+                            targetId,
+                            activeJourney,
+                            activeEscalations.filter((e) => e.status === 'OPEN').length
+                          )
+                          const dischargedAt = targetId ? dischargedIds[targetId] : undefined
+                          return (
+                            <>
+                              <span
+                                className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full uppercase ${
+                                  careType === 'IPD'
+                                    ? 'bg-amber-500/20 text-amber-800 border border-amber-500/30'
+                                    : 'bg-cove-plum/12 text-cove-plum border border-cove-plum/20'
+                                }`}
+                              >
+                                {careType} Patient
+                              </span>
+                              {dischargedAt && (
+                                <span className="badge-cove-success text-[10px]">Discharged</span>
+                              )}
+                            </>
+                          )
+                        })()}
                         {patientDetail?.patient.insurance_tpa && (
                           <span className="badge-cove-neutral text-[10px]">
                             {patientDetail.patient.insurance_tpa}
@@ -628,6 +807,40 @@ export default function SupervisorPatientExplorer({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {userRole === 'nurse' && (() => {
+                      const targetId = patientDetail
+                        ? patientDetail.patient.patient_id
+                        : activeJourney?.journey_id
+                      const targetName = patientDetail
+                        ? patientDetail.patient.full_name
+                        : String((activeJourney?.slots as Record<string, unknown>)?.full_name || 'Patient')
+                      if (!targetId) return null
+                      const careType = resolveCareType(
+                        targetId,
+                        activeJourney,
+                        activeEscalations.filter((e) => e.status === 'OPEN').length
+                      )
+                      return careType === 'OPD' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleConvertToIpd(targetId, targetName)}
+                          className="!rounded-full !py-1.5 !px-3.5 text-xs inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-sm transition-colors"
+                        >
+                          <ArrowRightLeft size={13} />
+                          Convert OPD &rarr; IPD
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleDischargeIpd(targetId, targetName)}
+                          className="!rounded-full !py-1.5 !px-3.5 text-xs inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm transition-colors"
+                        >
+                          <LogOut size={13} />
+                          Discharge IPD
+                        </button>
+                      )
+                    })()}
+
                     {onStartCall && activeJourney && (
                       <button
                         type="button"
@@ -805,6 +1018,24 @@ export default function SupervisorPatientExplorer({
                                 v !== null &&
                                 v !== undefined &&
                                 !['existing_appointments', 'offered_slots', 'gemini_plan'].includes(k) &&
+                                !(
+                                  patientDetail &&
+                                  [
+                                    'full_name',
+                                    'name',
+                                    'patient_id',
+                                    'uhid',
+                                    'phone',
+                                    'phone_masked',
+                                    'dob',
+                                    'date_of_birth',
+                                    'insurance_tpa',
+                                    'gender',
+                                    'preferred_language',
+                                    'language',
+                                    'allergies',
+                                  ].includes(k)
+                                ) &&
                                 typeof v !== 'object' &&
                                 !(Array.isArray(v) && v.some((x) => typeof x === 'object')) &&
                                 String(v).trim() !== ''
@@ -829,49 +1060,267 @@ export default function SupervisorPatientExplorer({
                 </div>
               </div>
 
-              {/* Detail Sub-Tabs: Live Chat / Records & Appointments / AI Tools & Audit */}
+              {/* Detail Sub-Tabs */}
               <div className="flex flex-wrap items-center gap-2 border-b border-cove-mauve/20 pb-2">
-                <button
-                  type="button"
-                  onClick={() => setDetailTab('chat')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-all ${
-                    detailTab === 'chat'
-                      ? 'bg-cove-noir text-cove-ivory shadow-sm'
-                      : 'bg-cove-ivory text-cove-plum hover:bg-cove-sand/30'
-                  }`}
-                >
-                  <MessageSquare size={13} />
-                  Live Chat ({activeTurns.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDetailTab('records')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-all ${
-                    detailTab === 'records'
-                      ? 'bg-cove-noir text-cove-ivory shadow-sm'
-                      : 'bg-cove-ivory text-cove-plum hover:bg-cove-sand/30'
-                  }`}
-                >
-                  <FileText size={13} />
-                  Records, Appts &amp; Billing (
-                  {(patientDetail?.appointments.length || 0) + (patientDetail?.reports_and_billing.length || 0)})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDetailTab('tools')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-all ${
-                    detailTab === 'tools'
-                      ? 'bg-cove-noir text-cove-ivory shadow-sm'
-                      : 'bg-cove-ivory text-cove-plum hover:bg-cove-sand/30'
-                  }`}
-                >
-                  <Wrench size={13} />
-                  AI Tool Calls &amp; Audit ({activeTools.length + activeAuditLogs.length})
-                </button>
+                {userRole === 'nurse' ? (
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab('records')}
+                    className="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 bg-cove-noir text-cove-ivory shadow-sm"
+                  >
+                    <FileText size={13} />
+                    Patient Records &amp; Appointments (
+                    {(patientDetail?.appointments.length || 0) + (patientDetail?.reports_and_billing.length || 0)})
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab('chat')}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-all ${
+                        detailTab === 'chat'
+                          ? 'bg-cove-noir text-cove-ivory shadow-sm'
+                          : 'bg-cove-ivory text-cove-plum hover:bg-cove-sand/30'
+                      }`}
+                    >
+                      <MessageSquare size={13} />
+                      Live Chat ({activeTurns.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab('tools')}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-all ${
+                        detailTab === 'tools'
+                          ? 'bg-cove-noir text-cove-ivory shadow-sm'
+                          : 'bg-cove-ivory text-cove-plum hover:bg-cove-sand/30'
+                      }`}
+                    >
+                      <Wrench size={13} />
+                      AI Tool Calls &amp; Audit ({activeTools.length + activeAuditLogs.length})
+                    </button>
+                  </>
+                )}
               </div>
 
+              {careToast && (
+                <div className="rounded-xl bg-emerald-500/12 border border-emerald-500/30 px-3 py-2 text-xs font-medium text-emerald-800 flex items-center gap-2">
+                  <Check size={14} className="text-emerald-600" />
+                  <span>{careToast}</span>
+                </div>
+              )}
+
+              {/* NURSE VIEW: PATIENT RECORDS, APPOINTMENTS & BILLING */}
+              {userRole === 'nurse' && detailTab === 'records' && (
+                <div className="space-y-3 max-h-[440px] overflow-y-auto pr-1">
+                  {patientDetail ? (
+                    <>
+                      {/* Extended Profile Details (non-duplicated fields only) */}
+                      <div className="rounded-2xl border border-cove-mauve/20 bg-cove-ivory/60 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <p className="cove-kicker">Emergency Contact</p>
+                          <p className="font-medium text-cove-noir mt-0.5">
+                            {patientDetail.patient.emergency_contact_name || 'Not listed'}
+                          </p>
+                          <p className="font-mono text-[11px] text-cove-mauve">
+                            {patientDetail.patient.emergency_contact_phone || '—'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="cove-kicker">Aadhaar (Masked)</p>
+                          <p className="font-mono font-medium text-cove-noir mt-0.5">
+                            {patientDetail.patient.aadhaar_last4 || 'Not linked'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Dropdown 1: Appointments & Bookings */}
+                      <div className="rounded-2xl border border-cove-mauve/20 bg-white overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => toggleSection('appointments')}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-cove-noir hover:bg-cove-ivory/60 transition-colors"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Calendar size={14} className="text-cove-plum" />
+                            <span>Appointments &amp; Bookings ({patientDetail.appointments.length})</span>
+                          </span>
+                          <ChevronDown
+                            size={15}
+                            className={`text-cove-mauve transition-transform duration-200 ${
+                              openSections.appointments ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        <AnimatePresence initial={false}>
+                          {openSections.appointments && (
+                            <motion.div
+                              initial={{ height: 0, opacity: 0 }}
+                              animate={{ height: 'auto', opacity: 1 }}
+                              exit={{ height: 0, opacity: 0 }}
+                              transition={{ duration: 0.2, ease: 'easeInOut' }}
+                              className="overflow-hidden border-t border-cove-mauve/15"
+                            >
+                              <div className="p-3 space-y-2 bg-cove-ivory/35">
+                                {patientDetail.appointments.length === 0 ? (
+                                  <p className="text-xs text-cove-mauve">No appointments on file.</p>
+                                ) : (
+                                  patientDetail.appointments.map((a) => (
+                                    <div
+                                      key={a.appointment_id}
+                                      className="p-3 rounded-xl bg-white border border-cove-mauve/20 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                    >
+                                      <div>
+                                        <p className="font-display font-semibold text-cove-noir">
+                                          {a.doctor_name} &bull; {a.department}
+                                        </p>
+                                        <p className="font-mono text-[11px] text-cove-mauve">
+                                          {a.slot_date} at {a.slot_time} &bull; {a.room_no || 'OPD'} &bull; Token:{' '}
+                                          {a.token_number || 'Pending'}
+                                        </p>
+                                        {a.notes && <p className="text-[11px] text-cove-noir/75 mt-1">{a.notes}</p>}
+                                      </div>
+                                      <div className="text-right space-y-1">
+                                        <span
+                                          className={`text-[10px] ${
+                                            a.status === 'BOOKED' || a.status === 'CONFIRMED'
+                                              ? 'badge-cove-success'
+                                              : a.status === 'CANCELLED'
+                                              ? 'badge-cove-urgent'
+                                              : 'badge-cove-neutral'
+                                          }`}
+                                        >
+                                          {a.status}
+                                        </span>
+                                        <p className="font-mono text-[10px] text-cove-mauve">
+                                          {a.prep_sent ? 'Prep Sent' : 'Prep Pending'}
+                                        </p>
+                                      </div>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+
+                      {/* Dropdown 2: Lab Reports & Billing */}
+                      <div className="rounded-2xl border border-cove-mauve/20 bg-white overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => toggleSection('reports')}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-cove-noir hover:bg-cove-ivory/60 transition-colors"
+                        >
+                          <span className="flex items-center gap-2">
+                            <FileText size={14} className="text-cove-plum" />
+                            <span>Lab Reports &amp; Billing ({patientDetail.reports_and_billing.length})</span>
+                          </span>
+                          <ChevronDown
+                            size={15}
+                            className={`text-cove-mauve transition-transform duration-200 ${
+                              openSections.reports ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        <AnimatePresence initial={false}>
+                          {openSections.reports && (
+                            <motion.div
+                              initial={{ height: 0, opacity: 0 }}
+                              animate={{ height: 'auto', opacity: 1 }}
+                              exit={{ height: 0, opacity: 0 }}
+                              transition={{ duration: 0.2, ease: 'easeInOut' }}
+                              className="overflow-hidden border-t border-cove-mauve/15"
+                            >
+                              <div className="p-3 space-y-2 bg-cove-ivory/35">
+                                {patientDetail.reports_and_billing.length === 0 ? (
+                                  <p className="text-xs text-cove-mauve">No lab reports or billing statements on file.</p>
+                                ) : (
+                                  patientDetail.reports_and_billing.map((r) => (
+                                    <div
+                                      key={r.record_id}
+                                      className="p-3 rounded-xl bg-white border border-cove-mauve/20 space-y-1 text-xs"
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-display font-semibold text-cove-noir">{r.title}</span>
+                                        <div className="flex items-center gap-2 font-mono text-[10px]">
+                                          {r.amount_inr > 0 && <span className="text-cove-noir font-semibold">₹{r.amount_inr}</span>}
+                                          <span className="badge-cove-neutral">{r.status}</span>
+                                        </div>
+                                      </div>
+                                      <p className="text-[11px] text-cove-noir/80">{r.summary}</p>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+
+                      {/* Dropdown 3: Notifications & Reminders */}
+                      <div className="rounded-2xl border border-cove-mauve/20 bg-white overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => toggleSection('notifications')}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-cove-noir hover:bg-cove-ivory/60 transition-colors"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Clock size={14} className="text-cove-plum" />
+                            <span>Notifications &amp; Reminders ({patientDetail.notifications.length})</span>
+                          </span>
+                          <ChevronDown
+                            size={15}
+                            className={`text-cove-mauve transition-transform duration-200 ${
+                              openSections.notifications ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        <AnimatePresence initial={false}>
+                          {openSections.notifications && (
+                            <motion.div
+                              initial={{ height: 0, opacity: 0 }}
+                              animate={{ height: 'auto', opacity: 1 }}
+                              exit={{ height: 0, opacity: 0 }}
+                              transition={{ duration: 0.2, ease: 'easeInOut' }}
+                              className="overflow-hidden border-t border-cove-mauve/15"
+                            >
+                              <div className="p-3 space-y-2 bg-cove-ivory/35">
+                                {patientDetail.notifications.length === 0 ? (
+                                  <p className="text-xs text-cove-mauve">No notifications sent to this patient yet.</p>
+                                ) : (
+                                  patientDetail.notifications.map((n) => (
+                                    <div
+                                      key={n.notification_id}
+                                      className="p-2.5 rounded-xl bg-white border border-cove-mauve/15 text-xs space-y-1"
+                                    >
+                                      <div className="flex items-center justify-between font-mono text-[10px]">
+                                        <span className="uppercase font-semibold text-cove-success">
+                                          {n.channel} &bull; {n.message_type}
+                                        </span>
+                                        <span className="text-cove-mauve">
+                                          {n.status} &bull; {new Date(n.created_at).toLocaleString()}
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-cove-noir/85">{n.body}</p>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-cove-mauve p-4 rounded-xl bg-cove-ivory/60 border border-cove-mauve/20">
+                      Unlinked caller session — hospital EHR records will attach automatically once the patient registers or verifies with their phone/DOB.
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* TAB 1: LIVE CHAT */}
-              {detailTab === 'chat' && (
+              {userRole !== 'nurse' && detailTab === 'chat' && (
                 <div className="rounded-2xl border border-cove-mauve/20 bg-white p-4 space-y-3 max-h-[380px] overflow-y-auto">
                   {activeTurns.length === 0 ? (
                     <div className="py-10 text-center space-y-1">
@@ -915,158 +1364,8 @@ export default function SupervisorPatientExplorer({
                 </div>
               )}
 
-              {/* TAB 2: RECORDS, APPOINTMENTS & BILLING */}
-              {detailTab === 'records' && (
-                <div className="space-y-4 max-h-[420px] overflow-y-auto pr-1">
-                  {patientDetail ? (
-                    <>
-                      {/* Extended Profile Details */}
-                      <div className="rounded-2xl border border-cove-mauve/20 bg-cove-ivory/60 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                        <div>
-                          <p className="cove-kicker">Emergency Contact</p>
-                          <p className="font-medium text-cove-noir mt-0.5">
-                            {patientDetail.patient.emergency_contact_name || 'Not listed'}
-                          </p>
-                          <p className="font-mono text-[11px] text-cove-mauve">
-                            {patientDetail.patient.emergency_contact_phone || '—'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="cove-kicker">Aadhaar (Masked)</p>
-                          <p className="font-mono font-medium text-cove-noir mt-0.5">
-                            {patientDetail.patient.aadhaar_last4 || 'Not linked'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="cove-kicker">Insurance / TPA</p>
-                          <p className="font-medium text-cove-noir mt-0.5">
-                            {patientDetail.patient.insurance_tpa || 'Self-Pay'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="cove-kicker">Allergies</p>
-                          <p className="font-medium text-cove-alert mt-0.5">
-                            {patientDetail.patient.allergies || 'None reported'}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Appointments */}
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-cove-noir">
-                          <Calendar size={14} className="text-cove-plum" />
-                          <span>Appointments ({patientDetail.appointments.length})</span>
-                        </div>
-                        {patientDetail.appointments.length === 0 ? (
-                          <p className="text-xs text-cove-mauve p-3 rounded-xl bg-cove-ivory/50 border border-cove-mauve/15">
-                            No appointments on file.
-                          </p>
-                        ) : (
-                          patientDetail.appointments.map((a) => (
-                            <div
-                              key={a.appointment_id}
-                              className="p-3 rounded-xl bg-white border border-cove-mauve/20 flex flex-wrap items-center justify-between gap-2 text-xs"
-                            >
-                              <div>
-                                <p className="font-display font-semibold text-cove-noir">
-                                  {a.doctor_name} &bull; {a.department}
-                                </p>
-                                <p className="font-mono text-[11px] text-cove-mauve">
-                                  {a.slot_date} at {a.slot_time} &bull; {a.room_no || 'OPD'} &bull; Token:{' '}
-                                  {a.token_number || 'Pending'}
-                                </p>
-                                {a.notes && <p className="text-[11px] text-cove-noir/75 mt-1">{a.notes}</p>}
-                              </div>
-                              <div className="text-right space-y-1">
-                                <span
-                                  className={`text-[10px] ${
-                                    a.status === 'BOOKED' || a.status === 'CONFIRMED'
-                                      ? 'badge-cove-success'
-                                      : a.status === 'CANCELLED'
-                                      ? 'badge-cove-urgent'
-                                      : 'badge-cove-neutral'
-                                  }`}
-                                >
-                                  {a.status}
-                                </span>
-                                <p className="font-mono text-[10px] text-cove-mauve">
-                                  {a.prep_sent ? 'Prep Sent' : 'Prep Pending'}
-                                </p>
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
-
-                      {/* Billing & Lab Reports */}
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-cove-noir">
-                          <FileText size={14} className="text-cove-plum" />
-                          <span>Billing &amp; Lab Reports ({patientDetail.reports_and_billing.length})</span>
-                        </div>
-                        {patientDetail.reports_and_billing.length === 0 ? (
-                          <p className="text-xs text-cove-mauve p-3 rounded-xl bg-cove-ivory/50 border border-cove-mauve/15">
-                            No lab reports or billing statements on file.
-                          </p>
-                        ) : (
-                          patientDetail.reports_and_billing.map((r) => (
-                            <div
-                              key={r.record_id}
-                              className="p-3 rounded-xl bg-white border border-cove-mauve/20 space-y-1 text-xs"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-display font-semibold text-cove-noir">{r.title}</span>
-                                <div className="flex items-center gap-2 font-mono text-[10px]">
-                                  {r.amount_inr > 0 && <span className="text-cove-noir font-semibold">₹{r.amount_inr}</span>}
-                                  <span className="badge-cove-neutral">{r.status}</span>
-                                </div>
-                              </div>
-                              <p className="text-[11px] text-cove-noir/80">{r.summary}</p>
-                            </div>
-                          ))
-                        )}
-                      </div>
-
-                      {/* Notifications Dispatched */}
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-cove-noir">
-                          <Clock size={14} className="text-cove-plum" />
-                          <span>Notifications &amp; Reminders ({patientDetail.notifications.length})</span>
-                        </div>
-                        {patientDetail.notifications.length === 0 ? (
-                          <p className="text-xs text-cove-mauve p-3 rounded-xl bg-cove-ivory/50 border border-cove-mauve/15">
-                            No notifications sent to this patient yet.
-                          </p>
-                        ) : (
-                          patientDetail.notifications.map((n) => (
-                            <div
-                              key={n.notification_id}
-                              className="p-2.5 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15 text-xs space-y-1"
-                            >
-                              <div className="flex items-center justify-between font-mono text-[10px]">
-                                <span className="uppercase font-semibold text-cove-success">
-                                  {n.channel} &bull; {n.message_type}
-                                </span>
-                                <span className="text-cove-mauve">
-                                  {n.status} &bull; {new Date(n.created_at).toLocaleString()}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-cove-noir/85">{n.body}</p>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-xs text-cove-mauve p-4 rounded-xl bg-cove-ivory/60 border border-cove-mauve/20">
-                      Unlinked caller session — hospital EHR records will attach automatically once the patient registers or verifies with their phone/DOB.
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 3: AI TOOL CALLS & AUDIT TRAIL */}
-              {detailTab === 'tools' && (
+              {/* TAB 2: AI TOOL CALLS & AUDIT TRAIL */}
+              {userRole !== 'nurse' && detailTab === 'tools' && (
                 <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-cove-noir">

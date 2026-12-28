@@ -12,9 +12,9 @@ interface AuthModalProps {
 
 const ROLE_META: Record<string, { label: string; variant: 'primary' | 'danger' | 'sand' | 'success' }> = {
   patient: { label: 'Patient', variant: 'success' },
-  staff: { label: 'Front Desk', variant: 'primary' },
+  staff: { label: 'Supervisor', variant: 'sand' },
   nurse: { label: 'Triage Nurse', variant: 'danger' },
-  admin: { label: 'Supervisor', variant: 'sand' },
+  admin: { label: 'Hospital Admin', variant: 'sand' },
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, initialMode = 'staff', onClose }) => {
@@ -24,7 +24,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, initialMode = 'sta
   const [portalMode, setPortalMode] = useState<'patient' | 'staff'>(initialMode)
   const [patientTab, setPatientTab] = useState<'signin' | 'register'>('signin')
   const [email, setEmail] = useState(
-    initialMode === 'patient' ? 'rohan@patient.cove.in' : 'reception@covehospital.in'
+    initialMode === 'patient' ? 'rohan@patient.cove.in' : 'admin@covehospital.in'
   )
   const [password, setPassword] = useState('cove-demo-2026')
   const [fullName, setFullName] = useState('')
@@ -38,7 +38,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, initialMode = 'sta
     if (isOpen) {
       setPortalMode(initialMode)
       setError(null)
-      setEmail(initialMode === 'patient' ? 'rohan@patient.cove.in' : 'reception@covehospital.in')
+      setEmail(initialMode === 'patient' ? 'rohan@patient.cove.in' : 'admin@covehospital.in')
       setPassword('cove-demo-2026')
     }
   }, [isOpen, initialMode])
@@ -49,12 +49,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, initialMode = 'sta
     setPortalMode(mode)
     setError(null)
     setPatientTab('signin')
-    setEmail(mode === 'patient' ? 'rohan@patient.cove.in' : 'reception@covehospital.in')
+    setEmail(mode === 'patient' ? 'rohan@patient.cove.in' : 'admin@covehospital.in')
     setPassword('cove-demo-2026')
   }
 
   const visibleAccounts = accounts.filter((a) =>
-    portalMode === 'patient' ? a.role === 'patient' : a.role !== 'patient'
+    portalMode === 'patient'
+      ? a.role === 'patient'
+      : a.role !== 'patient' && (a.role !== 'staff' || a.email.toLowerCase().endsWith('@covesupervisor.in'))
   )
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -256,7 +258,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, initialMode = 'sta
 
           <div className="space-y-1.5">
             {visibleAccounts.map((acct) => {
-              const meta = ROLE_META[acct.role] ?? ROLE_META.staff
+              const meta = ROLE_META[acct.role] ?? ROLE_META.admin
               const isBusy = demoLoadingEmail === acct.email
               return (
                 <button

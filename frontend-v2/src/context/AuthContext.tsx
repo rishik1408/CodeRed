@@ -21,13 +21,6 @@ export const STATIC_DEMO_ACCOUNTS: AuthUser[] = [
     phone: '9845012345',
   },
   {
-    user_id: 'USR-001',
-    email: 'reception@covehospital.in',
-    full_name: 'Ananya Sharma',
-    role: 'staff',
-    department: 'Front Desk Operations',
-  },
-  {
     user_id: 'USR-002',
     email: 'triage@covehospital.in',
     full_name: 'Nurse Priya Nair',
@@ -85,7 +78,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Refresh demo accounts in background so landing page never blocks on cold Render spin-up
       api<{ accounts: AuthUser[] }>('/api/auth/demo-accounts')
         .then((demos) => {
-          if (active && demos.accounts?.length) setDemoAccounts(demos.accounts)
+          if (active && demos.accounts?.length) {
+            const filtered = demos.accounts.filter(
+              (a) => a.role !== 'staff' || (a.email || '').toLowerCase().endsWith('@covesupervisor.in')
+            )
+            if (filtered.length) setDemoAccounts(filtered)
+          }
         })
         .catch(() => {})
 
