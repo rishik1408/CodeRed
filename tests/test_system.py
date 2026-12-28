@@ -613,6 +613,46 @@ def test_webrtc_signaling_relay():
                     assert hang["type"] == "hangup"
 
 
+def test_supervisor_desk_takeover_queue_and_domain_accounts():
+    with TestClient(app) as client:
+        sup_login = client.post("/api/auth/login", json={"email": "supervisor@covesupervisor.in", "password": "cove-demo-2026"})
+        assert sup_login.status_code == 200
+        assert sup_login.json()["user"]["role"] == "staff"
+
+        desk_login = client.post("/api/auth/login", json={"email": "desk@covestaff.in", "password": "cove-demo-2026"})
+        assert desk_login.status_code == 200
+        assert desk_login.json()["user"]["role"] == "staff"
+
+        j_id = client.post("/api/journeys", json={"channel": "voice", "language": "en"}).json()["journey_id"]
+        turn = client.post(
+            f"/api/journeys/{j_id}/turn",
+            json={"text": "I have severe chest pain and shortness of breath", "channel": "voice", "language": "en"},
+        ).json()
+        esc_id = turn["escalation"]["escalation_id"]
+
+        with client.websocket_connect("/ws/supervisor") as sup_ws:
+            takeover = client.post(
+                f"/api/escalations/{esc_id}/takeover-desk",
+                json={"staff_name": "Cove Shift Supervisor", "notes": "Take over at front desk"},
+            )
+            assert takeover.status_code == 200
+            q_id = takeover.json()["queue_item"]["queue_id"]
+
+            ws_events = [sup_ws.receive_json(), sup_ws.receive_json()]
+            assert any(e["type"] == "desk_takeover_queued" and e["payload"]["queue_id"] == q_id for e in ws_events)
+
+        q_list = client.get("/api/desk-queue").json()["queue"]
+        assert any(q["queue_id"] == q_id and q["status"] == "WAITING" for q in q_list)
+
+        started = client.post(f"/api/desk-queue/{q_id}/action", json={"action": "start", "staff_name": "Front Desk"})
+        assert started.status_code == 200
+        assert started.json()["queue_item"]["status"] == "IN_PROGRESS"
+
+        completed = client.post(f"/api/desk-queue/{q_id}/action", json={"action": "complete", "staff_name": "Front Desk"})
+        assert completed.status_code == 200
+        assert completed.json()["queue_item"]["status"] == "COMPLETED"
+
+
 def test_register_patient_formats_medicore_allergies_as_list(monkeypatch):
     from backend import tools as tools_mod
 
@@ -635,6 +675,19 @@ def test_register_patient_formats_medicore_allergies_as_list(monkeypatch):
     assert len(captured) == 2
     assert captured[0]["known_allergies"] == []
     assert captured[1]["known_allergies"] == ["Penicillin", "Latex"]
+
+
+def test_cardiologist_keyword_resolves_cardiology_and_medicore_doctor():
+    from backend.orchestrator import orchestrator
+
+    with TestClient(app) as client:
+        client.post("/api/hospital/medicore/sync?replace_legacy=true")
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        res = orchestrator.process_turn(j["journey_id"], "Hey, can you book an appointment with the cardiologist tomorrow?")
+        assert res["slots"].get("department") == "Cardiology"
+        assert res["state"] == "APPOINTMENT_ORCHESTRATION"
+        assert "which department" not in res["reply"].lower()
+        assert "cardiology" in res["reply"].lower()
 
 
 def test_55_scenario_evaluation_suite():

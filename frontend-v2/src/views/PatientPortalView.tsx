@@ -220,7 +220,7 @@ export default function PatientPortalView({
       <div className="relative z-10 flex-1 flex flex-col min-h-0">
       {/* Patient Portal Header */}
       <header className="sticky top-0 z-40 w-full bg-cove-noir text-cove-ivory border-b border-cove-plum/45 shadow-cove-deep flex-shrink-0">
-        <div className="max-w-[1600px] mx-auto px-5 sm:px-8 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+        <div className="w-full px-5 sm:px-8 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 shrink-0">
             <CoveLogo theme="dark" size="md" showTagline={false} />
             <DsTag variant="sand" border={false} className="hidden xl:inline-flex h-[24px] px-2.5 text-[11px]">
@@ -303,7 +303,7 @@ export default function PatientPortalView({
         onSelectStage={onSelectStage}
       />
 
-      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-4 sm:px-8 py-3 flex flex-col gap-3">
+      <main className="flex-1 min-h-0 w-full px-4 sm:px-8 py-3 flex flex-col gap-3">
         {/* Emergency Clinical Safety Alert (Patient-friendly version) */}
         {isEscalated && (
           <div className="rounded-2xl bg-cove-alert-bg border-2 border-cove-alert p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-alert-glow flex-shrink-0">

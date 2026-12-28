@@ -9,6 +9,7 @@ import {
   History,
   MessageSquare,
   Phone,
+  PhoneCall,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -173,6 +174,8 @@ interface SupervisorPatientExplorerProps {
   refreshNonce: number
   userRole: 'staff' | 'nurse' | 'admin'
   onOpenInDesk?: (journeyId: string) => void
+  onStartCall?: (journeyId: string) => void
+  callState?: string
   initialPatientId?: string | null
 }
 
@@ -204,6 +207,8 @@ export default function SupervisorPatientExplorer({
   refreshNonce,
   userRole,
   onOpenInDesk,
+  onStartCall,
+  callState = 'idle',
   initialPatientId,
 }: SupervisorPatientExplorerProps) {
   const [directory, setDirectory] = useState<PatientDirectoryEntry[]>([])
@@ -622,15 +627,33 @@ export default function SupervisorPatientExplorer({
                     </div>
                   </div>
 
-                  {userRole === 'staff' && onOpenInDesk && activeJourney && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenInDesk(activeJourney.journey_id)}
-                      className="btn-cove-primary !rounded-full !py-1.5 !px-3.5 text-xs"
-                    >
-                      Take Over in Desk
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onStartCall && activeJourney && (
+                      <button
+                        type="button"
+                        onClick={() => onStartCall(activeJourney.journey_id)}
+                        disabled={callState !== 'idle'}
+                        className={`!rounded-full !py-1.5 !px-3.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50 ${
+                          progress.isEscalated
+                            ? 'bg-cove-alert hover:bg-red-700 text-white font-semibold shadow-sm'
+                            : 'btn-cove-plum'
+                        }`}
+                      >
+                        <PhoneCall size={13} />
+                        {progress.isEscalated ? 'Join Escalated Call' : 'Call Patient'}
+                      </button>
+                    )}
+
+                    {userRole === 'staff' && onOpenInDesk && activeJourney && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenInDesk(activeJourney.journey_id)}
+                        className="btn-cove-primary !rounded-full !py-1.5 !px-3.5 text-xs"
+                      >
+                        Take Over in Desk
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* HOW FAR THE AI HAS TAKEN THE PATIENT */}
@@ -728,19 +751,32 @@ export default function SupervisorPatientExplorer({
                       </div>
 
                       {progress.isEscalated && (
-                        <div className="p-3 rounded-xl bg-cove-alert/10 border border-cove-alert/35 flex items-start gap-2.5 text-xs">
-                          <ShieldAlert size={16} className="text-cove-alert flex-shrink-0 mt-0.5" />
-                          <div className="space-y-0.5">
-                            <p className="font-semibold text-cove-alert">
-                              AI Handoff Active: Escalated to Human Clinical / Front-Desk Staff
-                            </p>
-                            {activeEscalations[0] && (
-                              <p className="text-cove-noir/85">
-                                <span className="font-mono font-semibold">[{activeEscalations[0].urgency}]</span>{' '}
-                                {activeEscalations[0].reason} &bull; Status: {activeEscalations[0].status}
+                        <div className="p-3 rounded-xl bg-cove-alert/10 border border-cove-alert/35 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                          <div className="flex items-start gap-2.5">
+                            <ShieldAlert size={16} className="text-cove-alert flex-shrink-0 mt-0.5" />
+                            <div className="space-y-0.5">
+                              <p className="font-semibold text-cove-alert">
+                                AI Handoff Active: Escalated to Human Clinical / Front-Desk Staff
                               </p>
-                            )}
+                              {activeEscalations[0] && (
+                                <p className="text-cove-noir/85">
+                                  <span className="font-mono font-semibold">[{activeEscalations[0].urgency}]</span>{' '}
+                                  {activeEscalations[0].reason} &bull; Status: {activeEscalations[0].status}
+                                </p>
+                              )}
+                            </div>
                           </div>
+                          {onStartCall && (
+                            <button
+                              type="button"
+                              onClick={() => onStartCall(activeJourney.journey_id)}
+                              disabled={callState !== 'idle'}
+                              className="px-3.5 py-1.5 rounded-full bg-cove-alert hover:bg-red-700 text-white font-semibold inline-flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+                            >
+                              <PhoneCall size={13} />
+                              {callState === 'idle' ? 'Get in Call Now' : 'Call Active…'}
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -764,7 +800,15 @@ export default function SupervisorPatientExplorer({
                             {activeJourney.verified ? 'Identity Verified' : 'Unverified'}
                           </span>
                           {Object.entries({ ...(activeJourney.slots || {}), ...(activeJourney.intake || {}) })
-                            .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+                            .filter(
+                              ([k, v]) =>
+                                v !== null &&
+                                v !== undefined &&
+                                !['existing_appointments', 'offered_slots', 'gemini_plan'].includes(k) &&
+                                typeof v !== 'object' &&
+                                !(Array.isArray(v) && v.some((x) => typeof x === 'object')) &&
+                                String(v).trim() !== ''
+                            )
                             .slice(0, 8)
                             .map(([k, v]) => (
                               <span

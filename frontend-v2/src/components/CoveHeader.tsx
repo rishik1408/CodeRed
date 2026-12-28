@@ -85,7 +85,7 @@ export default function CoveHeader({
 
   return (
     <header className="sticky top-0 z-40 w-full bg-cove-noir text-cove-ivory border-b border-cove-plum/45 shadow-cove-deep flex-shrink-0">
-      <div className="max-w-[1680px] mx-auto px-5 sm:px-8 py-2.5 flex items-center justify-between gap-4">
+      <div className="w-full px-5 sm:px-8 py-2.5 flex items-center justify-between gap-4">
         {/* Left: Brand + Role-Specific View Switcher */}
         <div className="flex items-center gap-5">
           <CoveLogo theme="dark" size="md" showTagline={false} />

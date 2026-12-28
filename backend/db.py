@@ -171,6 +171,22 @@ CREATE TABLE IF NOT EXISTS escalations (
     FOREIGN KEY (journey_id) REFERENCES journeys(journey_id)
 );
 
+CREATE TABLE IF NOT EXISTS desk_handoff_queue (
+    queue_id TEXT PRIMARY KEY,
+    escalation_id TEXT NOT NULL,
+    journey_id TEXT NOT NULL,
+    patient_id TEXT,
+    patient_name TEXT DEFAULT '',
+    urgency TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    assigned_by TEXT DEFAULT '',
+    assigned_to TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'WAITING',
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
     notification_id TEXT PRIMARY KEY,
     journey_id TEXT,
@@ -379,6 +395,23 @@ POSTGRES_SCHEMA_STATEMENTS: list[str] = [
         body TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'SENT',
         created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.desk_handoff_queue (
+        queue_id TEXT PRIMARY KEY,
+        escalation_id TEXT NOT NULL,
+        journey_id TEXT NOT NULL,
+        patient_id TEXT,
+        patient_name TEXT DEFAULT '',
+        urgency TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        assigned_by TEXT DEFAULT '',
+        assigned_to TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'WAITING',
+        notes TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
     )
     """,
     """
@@ -713,14 +746,34 @@ def _seed_demo_users(conn: sqlite3.Connection) -> None:
     import bcrypt
 
     now = utc_now_iso()
-    demo_accounts = get_demo_accounts()
+    demo_accounts = list(get_demo_accounts())
+    demo_accounts.extend([
+        {
+            "user_id": "USR-DESK-01",
+            "email": "desk@covestaff.in",
+            "full_name": "Front Desk Receptionist",
+            "role": "staff",
+            "department": "Reception Desk",
+            "password": "cove-demo-2026",
+        },
+        {
+            "user_id": "USR-SUP-01",
+            "email": "supervisor@covesupervisor.in",
+            "full_name": "Cove Shift Supervisor",
+            "role": "staff",
+            "department": "Supervisor Operations",
+            "password": "cove-demo-2026",
+        },
+    ])
     existing_ids = {r[0] for r in conn.execute("SELECT user_id FROM users").fetchall()}
     rows = []
     for acc in demo_accounts:
         uid = acc["user_id"]
-        if uid in existing_ids:
-            continue
         hashed = bcrypt.hashpw(acc["password"].encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        if uid in existing_ids:
+            if uid in {"USR-DESK-01", "USR-SUP-01"}:
+                conn.execute("UPDATE users SET hashed_password = ? WHERE user_id = ?", (hashed, uid))
+            continue
         rows.append((
             uid,
             acc["email"],

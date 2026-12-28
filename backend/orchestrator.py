@@ -48,6 +48,8 @@ HINGLISH_MARKERS = {
 
 DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "cardiology": ("Cardiology", "DOC-CARD-01"),
+    "cardiologist": ("Cardiology", "DOC-CARD-01"),
+    "cardiac": ("Cardiology", "DOC-CARD-01"),
     "heart": ("Cardiology", "DOC-CARD-01"),
     "bp": ("Cardiology", "DOC-CARD-01"),
     "ecg": ("Cardiology", "DOC-CARD-01"),
@@ -56,6 +58,7 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "हृदय": ("Cardiology", "DOC-CARD-01"),
     "दिल": ("Cardiology", "DOC-CARD-01"),
     "general medicine": ("General Medicine", "DOC-GMED-01"),
+    "general physician": ("General Medicine", "DOC-GMED-01"),
     "physician": ("General Medicine", "DOC-GMED-01"),
     "checkup": ("General Medicine", "DOC-GMED-01"),
     "diabetes": ("General Medicine", "DOC-GMED-01"),
@@ -72,6 +75,7 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "फिजिशियन": ("General Medicine", "DOC-GMED-01"),
     "orthopedics": ("Orthopedics", "DOC-ORTH-01"),
     "orthopedic": ("Orthopedics", "DOC-ORTH-01"),
+    "orthopedist": ("Orthopedics", "DOC-ORTH-01"),
     "ortho": ("Orthopedics", "DOC-ORTH-01"),
     "knee": ("Orthopedics", "DOC-ORTH-01"),
     "joint": ("Orthopedics", "DOC-ORTH-01"),
@@ -88,6 +92,7 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "जोड़ों": ("Orthopedics", "DOC-ORTH-01"),
     "pediatrics": ("Pediatrics", "DOC-PEDI-01"),
     "pediatric": ("Pediatrics", "DOC-PEDI-01"),
+    "pediatrician": ("Pediatrics", "DOC-PEDI-01"),
     "child": ("Pediatrics", "DOC-PEDI-01"),
     "baby": ("Pediatrics", "DOC-PEDI-01"),
     "bachcha": ("Pediatrics", "DOC-PEDI-01"),
@@ -97,6 +102,9 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "शिशु": ("Pediatrics", "DOC-PEDI-01"),
     "टीकाकरण": ("Pediatrics", "DOC-PEDI-01"),
     "gynecology": ("Gynecology", "DOC-GYNA-01"),
+    "gynecologist": ("Gynecology", "DOC-GYNA-01"),
+    "gynaecologist": ("Gynecology", "DOC-GYNA-01"),
+    "gynaecology": ("Gynecology", "DOC-GYNA-01"),
     "obg": ("Gynecology", "DOC-GYNA-01"),
     "pregnancy": ("Gynecology", "DOC-GYNA-01"),
     "anc": ("Gynecology", "DOC-GYNA-01"),
@@ -105,6 +113,7 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "महिला": ("Gynecology", "DOC-GYNA-01"),
     "गर्भावस्था": ("Gynecology", "DOC-GYNA-01"),
     "gastroenterology": ("Gastroenterology", "DOC-GAST-01"),
+    "gastroenterologist": ("Gastroenterology", "DOC-GAST-01"),
     "gastro": ("Gastroenterology", "DOC-GAST-01"),
     "stomach": ("Gastroenterology", "DOC-GAST-01"),
     "liver": ("Gastroenterology", "DOC-GAST-01"),
@@ -118,6 +127,7 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "पेट": ("Gastroenterology", "DOC-GAST-01"),
     "लिवर": ("Gastroenterology", "DOC-GAST-01"),
     "radiology": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "radiologist": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "ultrasound": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "mri": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "x-ray": ("Radiology & Diagnostics", "DOC-RADI-01"),
@@ -1640,6 +1650,25 @@ class PatientJourneyOrchestrator:
 
         # Appointment Orchestration: check availability & book
         current_state = transition_state(journey_id, current_state.value, JourneyState.APPOINTMENT_ORCHESTRATION, "Orchestrating doctor slot")
+        if slots.get("department"):
+            with db_session() as conn:
+                valid_doc = (
+                    conn.execute("SELECT doctor_id FROM doctors WHERE doctor_id = ?", (slots["doctor_id"],)).fetchone()
+                    if slots.get("doctor_id")
+                    else None
+                )
+            if not valid_doc:
+                docs = execute_tool(
+                    journey_id,
+                    "get_departments_and_doctors",
+                    {"department": slots["department"]},
+                    get_departments_and_doctors,
+                )
+                tool_events.append({"tool": "get_departments_and_doctors", "result": docs})
+                if docs.get("doctors"):
+                    slots["doctor_id"] = docs["doctors"][0]["doctor_id"]
+                else:
+                    slots.pop("doctor_id", None)
         if (slots.get("prefer_earliest") or "slot_choice_index" in slots) and (
             not slots.get("slot_date") or not slots.get("slot_time")
         ):

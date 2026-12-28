@@ -31,7 +31,7 @@ export default function JourneyStepper({
 
   return (
     <div className="px-5 sm:px-8 pt-2 overflow-x-auto flex-shrink-0">
-      <div className="max-w-[1680px] mx-auto bg-white/95 border border-cove-mauve/20 rounded-full px-4 py-1.5 flex items-center justify-between gap-1.5 min-w-[780px]">
+      <div className="w-full bg-white/95 border border-cove-mauve/20 rounded-full px-4 py-1.5 flex items-center justify-between gap-1.5 min-w-[780px]">
         {COVE_STAGES.map((stage, idx) => {
           const isCurrent = stage.id === activeStageId
           const isPassed = !isEscalatedStage && (currentIndex > idx || (highestVerified > idx && !isCurrent))
