@@ -164,40 +164,83 @@ export const coveApi = {
 
   transcribeAudio: async (fileUri: string, language?: string): Promise<{ text: string; provider: string }> => {
     const token = useAuthStore.getState().token;
-    const form = new FormData();
     const ext = fileUri.split('.').pop()?.toLowerCase() || 'm4a';
 
     if (Platform.OS === 'web') {
+      const form = new FormData();
       const fileResp = await fetch(fileUri);
       const blob = await fileResp.blob();
       form.append('audio', blob, `recording.${ext}`);
-    } else {
-      const audioFile = new ExpoFile(fileUri);
-      form.append('audio', audioFile, `recording.${ext}`);
+      if (language && language !== 'auto') {
+        form.append('language', language);
+      }
+      const res = await fetch(`${API_BASE_URL}/api/voice/stt`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: form,
+      });
+      if (!res.ok) {
+        let msg = `Speech recognition error (${res.status})`;
+        try {
+          const j = (await res.json()) as { detail?: string };
+          msg = j.detail || msg;
+        } catch {
+          // ignore
+        }
+        throw new ApiError(res.status, msg);
+      }
+      return (await res.json()) as { text: string; provider: string };
     }
 
+    const mimeMap: Record<string, string> = {
+      m4a: 'audio/mp4',
+      mp4: 'audio/mp4',
+      aac: 'audio/aac',
+      wav: 'audio/wav',
+      mp3: 'audio/mpeg',
+      ogg: 'audio/ogg',
+      caf: 'audio/x-caf',
+    };
+    const form = new FormData();
+    form.append(
+      'audio',
+      {
+        uri: fileUri,
+        name: `recording.${ext}`,
+        type: mimeMap[ext] || 'audio/mp4',
+      } as unknown as Blob
+    );
     if (language && language !== 'auto') {
       form.append('language', language);
     }
 
-    const res = await fetch(`${API_BASE_URL}/api/voice/stt`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      body: form,
-    });
-
-    if (!res.ok) {
-      let msg = `Speech recognition error (${res.status})`;
-      try {
-        const j = (await res.json()) as { detail?: string };
-        msg = j.detail || msg;
-      } catch {
-        // ignore
+    return await new Promise<{ text: string; provider: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE_URL}/api/voice/stt`);
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       }
-      throw new ApiError(res.status, msg);
-    }
-
-    return (await res.json()) as { text: string; provider: string };
+      xhr.timeout = 60000;
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText) as { text: string; provider: string });
+          } catch {
+            reject(new ApiError(xhr.status, 'Invalid STT response from server'));
+          }
+        } else {
+          let msg = `Speech recognition error (${xhr.status})`;
+          try {
+            const j = JSON.parse(xhr.responseText) as { detail?: string };
+            if (j?.detail) msg = j.detail;
+          } catch {}
+          reject(new ApiError(xhr.status, msg));
+        }
+      };
+      xhr.onerror = () => reject(new ApiError(0, 'Network error uploading audio'));
+      xhr.ontimeout = () => reject(new ApiError(408, 'Audio upload timed out'));
+      xhr.send(form);
+    });
   },
 
   synthesizeTtsBytes: async (

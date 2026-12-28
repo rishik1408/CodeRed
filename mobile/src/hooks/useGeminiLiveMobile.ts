@@ -108,9 +108,9 @@ try {
     useAudioRecorder?: () => AudioStudioHookResult;
     AudioStudioModule?: unknown;
   };
-  if (typeof mod?.useAudioRecorder === 'function') {
+  if (typeof mod?.useAudioRecorder === 'function' && Platform.OS !== 'web' && Boolean(mod?.AudioStudioModule)) {
     useStudioRecorderSafe = mod.useAudioRecorder;
-    hasNativeAudioStudio = Platform.OS !== 'web' && Boolean(mod.AudioStudioModule);
+    hasNativeAudioStudio = true;
   }
 } catch {
   hasNativeAudioStudio = false;

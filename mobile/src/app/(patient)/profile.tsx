@@ -125,7 +125,7 @@ export default function PatientProfileScreen() {
             </View>
             <View className="flex-1">
               <Text className="text-sm font-bold text-noir">
-                ElevenLabs Voice Replies
+                Gemini Live Voice Replies
               </Text>
               <Text className="text-xs text-mauve mt-0.5">
                 Auto-play Asha’s spoken replies after every turn

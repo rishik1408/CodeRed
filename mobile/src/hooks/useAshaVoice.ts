@@ -76,6 +76,7 @@ export function useAshaVoice() {
   const relistenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendingGuardRef = useRef(false);
   const calibratingUntilRef = useRef(0);
+  const recordingStartedAtRef = useRef(0);
   const isRecordingRef = useRef(false);
   const journeyIdRef = useRef<string | null>(null);
   const hasStartedCurrentPlaybackRef = useRef(false);
@@ -145,10 +146,6 @@ export function useAshaVoice() {
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
     isMeteringEnabled: true,
-    android: {
-      ...RecordingPresets.HIGH_QUALITY.android,
-      audioSource: 'voice_communication',
-    },
   });
   const recorderState = useAudioRecorderState(recorder, 100);
   const player = useAudioPlayer(null, { updateInterval: 120 });
@@ -193,6 +190,7 @@ export function useAshaVoice() {
 
   const stopPlayback = useCallback(async () => {
     playbackSessionRef.current += 1;
+    hasStartedCurrentPlaybackRef.current = false;
     try {
       player.pause();
     } catch {
@@ -233,17 +231,32 @@ export function useAshaVoice() {
       }
     }
 
-    await setAudioModeAsync({
-      allowsRecording: true,
-      playsInSilentMode: true,
-      shouldRouteThroughEarpiece: false,
-    });
+    try {
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+        shouldRouteThroughEarpiece: false,
+      });
 
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    setOrbStatus('listening');
-    orbStatusRef.current = 'listening';
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      const now = Date.now();
+      recordingStartedAtRef.current = now;
+      calibratingUntilRef.current = now + 650;
+      setOrbStatus('listening');
+      orbStatusRef.current = 'listening';
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (err) {
+      setIsCallActive(false);
+      isCallActiveRef.current = false;
+      setOrbStatus('idle');
+      orbStatusRef.current = 'idle';
+      setErrorBanner(
+        err instanceof Error
+          ? `Microphone error: ${err.message}`
+          : 'Could not start microphone recording. Check mic permissions and try again.'
+      );
+    }
   }, [clearTimers, recorder, stopPlayback]);
 
   const scheduleAutoRelisten = useCallback(async () => {
@@ -316,50 +329,30 @@ export function useAshaVoice() {
         // ignore audio mode warning
       }
 
-      try {
-        const { buffer, contentType } = await coveApi.synthesizeTtsBytes(spoken, language);
-        if (playbackSessionRef.current !== mySession) return;
-        try {
-          currentTtsFileRef.current?.delete();
-        } catch {
-          // ignore cleanup
-        }
-        const ext = contentType.toLowerCase().includes('wav') ? 'wav' : 'mp3';
-        const cacheFile = new File(Paths.cache, `asha_tts_${Date.now()}.${ext}`);
-        cacheFile.create({ overwrite: true });
-        await cacheFile.write(new Uint8Array(buffer));
-        currentTtsFileRef.current = cacheFile;
-
-        if (playbackSessionRef.current !== mySession) return;
-        player.replace(cacheFile.uri);
-        player.play();
-      } catch {
-        if (playbackSessionRef.current !== mySession) return;
-        // Fallback to native device TTS if ElevenLabs/Sarvam isn't configured or offline
-        const speechLang =
-          language === 'hi' ? 'hi-IN' : language === 'kn' ? 'kn-IN' : 'en-IN';
-        Speech.speak(spoken, {
-          language: speechLang,
-          rate: 0.98,
-          onDone: () => {
-            if (playbackSessionRef.current === mySession) {
-              void scheduleAutoRelisten();
-            }
-          },
-          onStopped: () => {
-            if (playbackSessionRef.current === mySession && orbStatusRef.current === 'speaking') {
-              setOrbStatus('idle');
-            }
-          },
-          onError: () => {
-            if (playbackSessionRef.current === mySession) {
-              void scheduleAutoRelisten();
-            }
-          },
-        });
-      }
+      // Use device Speech.speak when Gemini Live native audio stream isn't active (no ElevenLabs/Sarvam)
+      const speechLang =
+        language === 'hi' ? 'hi-IN' : language === 'kn' ? 'kn-IN' : 'en-IN';
+      Speech.speak(spoken, {
+        language: speechLang,
+        rate: 0.98,
+        onDone: () => {
+          if (playbackSessionRef.current === mySession) {
+            void scheduleAutoRelisten();
+          }
+        },
+        onStopped: () => {
+          if (playbackSessionRef.current === mySession && orbStatusRef.current === 'speaking') {
+            setOrbStatus('idle');
+          }
+        },
+        onError: () => {
+          if (playbackSessionRef.current === mySession) {
+            void scheduleAutoRelisten();
+          }
+        },
+      });
     },
-    [player, recorder, scheduleAutoRelisten, voiceRepliesEnabled]
+    [recorder, scheduleAutoRelisten, voiceRepliesEnabled]
   );
 
   const connectVoiceSocket = useCallback((jid: string) => {
@@ -413,6 +406,7 @@ export function useAshaVoice() {
     };
   }, []);
 
+  const geminiLiveDisconnect = geminiLive.disconnect;
   const endVoiceCall = useCallback(async () => {
     setHandsFreeEnabled(false);
     handsFreeEnabledRef.current = false;
@@ -427,27 +421,30 @@ export function useAshaVoice() {
       }
     }
     await stopPlayback();
-    await geminiLive.disconnect();
+    await geminiLiveDisconnect();
     setOrbStatus('idle');
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, [clearTimers, geminiLive, recorder, stopPlayback]);
+  }, [clearTimers, geminiLiveDisconnect, recorder, stopPlayback]);
+
+  const endVoiceCallRef = useRef(endVoiceCall);
+  endVoiceCallRef.current = endVoiceCall;
 
   // Close hands-free immediately on logout, app background/close, or unmount
   useEffect(() => {
     if (!user) {
-      void endVoiceCall();
+      void endVoiceCallRef.current();
     }
-  }, [endVoiceCall, user]);
+  }, [user]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active' && (handsFreeEnabledRef.current || isCallActiveRef.current)) {
-        void endVoiceCall();
+        void endVoiceCallRef.current();
       }
     });
     const handleBeforeUnload = () => {
       if (handsFreeEnabledRef.current || isCallActiveRef.current) {
-        void endVoiceCall();
+        void endVoiceCallRef.current();
       }
     };
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -460,9 +457,9 @@ export function useAshaVoice() {
         window.removeEventListener('beforeunload', handleBeforeUnload);
         window.removeEventListener('pagehide', handleBeforeUnload);
       }
-      void endVoiceCall();
+      void endVoiceCallRef.current();
     };
-  }, [endVoiceCall]);
+  }, []);
 
   const startFreshJourney = useCallback(async () => {
     setInitializing(true);
@@ -486,17 +483,13 @@ export function useAshaVoice() {
         setGeminiLiveConfigured(glCfg);
         setGeminiLiveVoice(glVoice);
 
-        if (glCfg && geminiLive.isNativePcmSupported) {
-          setVoiceProviderLabel('Gemini Live · Speech-to-Speech');
+        if (glCfg) {
+          setVoiceProviderLabel(
+            geminiLive.isNativePcmSupported ? 'Gemini Live · Speech-to-Speech' : 'Gemini Live'
+          );
           void geminiLive.prewarm(journey.journey_id, preferredLanguage, glVoice);
-        } else if (vCfg.sarvam_configured && vCfg.provider === 'sarvam') {
-          setVoiceProviderLabel('Sarvam Voice');
-        } else if (vCfg.elevenlabs_configured) {
-          setVoiceProviderLabel('ElevenLabs Voice');
-        } else if (glCfg) {
-          setVoiceProviderLabel('Gemini Voice');
         } else {
-          setVoiceProviderLabel('Device Voice');
+          setVoiceProviderLabel('Gemini Live');
         }
       }
       setJourneyId(journey.journey_id);
@@ -685,25 +678,13 @@ export function useAshaVoice() {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     try {
-      await recorder.stop();
-      const uri = recorder.uri || recorderState.url;
-      if (!uri) {
-        await scheduleAutoRelisten();
-        return;
-      }
-
-      const stt = await coveApi.transcribeAudio(uri, preferredLanguage);
-      const transcript = (stt.text || '').trim();
-      if (!transcript) {
-        if (isCallActiveRef.current) {
-          await scheduleAutoRelisten();
-        } else {
-          setOrbStatus('idle');
-          setErrorBanner("Didn't catch clear speech — tap the orb to speak again or type below.");
-        }
-        return;
-      }
-      await sendTextTurn(transcript);
+      try {
+        await recorder.stop();
+      } catch {}
+      setOrbStatus('idle');
+      setErrorBanner(
+        'Gemini Live native mic streaming requires a Development Build. Please type your message below — Gemini Live will reply with voice.'
+      );
     } catch (err) {
       setOrbStatus('idle');
       setErrorBanner(
@@ -729,13 +710,14 @@ export function useAshaVoice() {
     await startRecordingTurn();
   }, [startRecordingTurn, stopPlayback]);
 
-  // Adaptive Peak-Hysteresis VAD Stop-Detection (only active while listening, never while Asha speaks)
+  // Adaptive Peak-Hysteresis VAD Stop-Detection (only active in Hands-Free mode while listening)
   useEffect(() => {
-    if (orbStatus !== 'listening' || typeof recorderState.metering !== 'number') {
+    if (!handsFreeEnabledRef.current || orbStatus !== 'listening' || typeof recorderState.metering !== 'number') {
       return;
     }
 
     const db = recorderState.metering;
+    if (db === 0 || db <= -120) return;
     if (Date.now() < calibratingUntilRef.current) {
       if (db > -120 && db < -12) {
         noiseFloorDbRef.current = noiseFloorDbRef.current * 0.8 + db * 0.2;
@@ -752,7 +734,7 @@ export function useAshaVoice() {
       if (db >= startThreshold) {
         speechFramesRef.current += 1;
         peakSpeechDbRef.current = Math.max(peakSpeechDbRef.current, db);
-        if (speechFramesRef.current >= 3) {
+        if (speechFramesRef.current >= 4) {
           speechDetectedRef.current = true;
         }
       }
@@ -779,7 +761,7 @@ export function useAshaVoice() {
         if (orbStatusRef.current === 'listening') {
           void stopRecordingAndSend();
         }
-      }, 850);
+      }, 1100);
     }
   }, [orbStatus, recorderState.metering, stopRecordingAndSend]);
 
@@ -859,6 +841,7 @@ export function useAshaVoice() {
     }
 
     if (orbStatus === 'listening') {
+      if (Date.now() - recordingStartedAtRef.current < 450) return;
       await stopRecordingAndSend();
       return;
     }
