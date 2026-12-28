@@ -826,6 +826,77 @@ async def telegram_webhook(update: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
 
 
+@app.get("/api/rtc/ice-servers")
+def rtc_ice_servers() -> dict[str, Any]:
+    servers: list[dict[str, Any]] = [
+        {"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]},
+    ]
+    turn_url = (os.getenv("TURN_URL") or "").strip()
+    if turn_url:
+        entry: dict[str, Any] = {"urls": [turn_url]}
+        if os.getenv("TURN_USERNAME"):
+            entry["username"] = os.getenv("TURN_USERNAME")
+        if os.getenv("TURN_CREDENTIAL"):
+            entry["credential"] = os.getenv("TURN_CREDENTIAL")
+        servers.append(entry)
+    return {"iceServers": servers}
+
+
+@app.websocket("/ws/rtc/{journey_id}")
+async def rtc_ws(ws: WebSocket, journey_id: str, role: str = "patient") -> None:
+    norm_role = "staff" if role == "staff" else "patient"
+    other_role = "patient" if norm_role == "staff" else "staff"
+    await ws_hub.connect_rtc(journey_id, norm_role, ws)
+    try:
+        while True:
+            raw = await ws.receive_text()
+            msg = json.loads(raw)
+            msg_type = msg.get("type", "")
+            payload = msg.get("payload") if isinstance(msg.get("payload"), dict) else {}
+
+            if msg_type in {"call_request", "offer"} and norm_role == "staff":
+                staff_name = payload.get("staff_name") or "Front-Desk Staff"
+                ws_hub.rtc_sessions[journey_id] = {
+                    "journey_id": journey_id,
+                    "staff_name": staff_name,
+                    "status": "ringing" if msg_type == "call_request" else "active",
+                    "started_at": utc_now_iso(),
+                }
+                await ws_hub.send_voice(
+                    journey_id,
+                    "rtc_incoming_call",
+                    {"journey_id": journey_id, "staff_name": staff_name},
+                )
+                await ws_hub.broadcast_supervisor(
+                    "rtc_call_started",
+                    {"journey_id": journey_id, "staff_name": staff_name},
+                )
+                log_audit(journey_id, "RTC_CALL_STARTED", staff_name, "INFO", {"role": norm_role})
+
+            if msg_type == "answer" and journey_id in ws_hub.rtc_sessions:
+                ws_hub.rtc_sessions[journey_id]["status"] = "active"
+
+            if msg_type == "hangup":
+                ws_hub.rtc_sessions.pop(journey_id, None)
+                await ws_hub.send_rtc_to_role(
+                    journey_id,
+                    other_role,
+                    {"type": "hangup", "role": norm_role, "payload": payload},
+                )
+                await ws_hub.send_voice(journey_id, "rtc_call_ended", {"journey_id": journey_id, "by": norm_role})
+                await ws_hub.broadcast_supervisor("rtc_call_ended", {"journey_id": journey_id, "by": norm_role})
+                log_audit(journey_id, "RTC_CALL_ENDED", norm_role, "INFO", {})
+                continue
+
+            await ws_hub.send_rtc_to_role(
+                journey_id,
+                other_role,
+                {"type": msg_type, "role": norm_role, "payload": payload},
+            )
+    except WebSocketDisconnect:
+        await ws_hub.disconnect_rtc(journey_id, norm_role, ws)
+
+
 @app.websocket("/ws/supervisor")
 async def supervisor_ws(ws: WebSocket) -> None:
     await ws_hub.connect_supervisor(ws)

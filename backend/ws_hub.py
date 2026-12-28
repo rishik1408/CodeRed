@@ -1,8 +1,7 @@
-"""WebSocket broadcast hub for real-time voice streaming and supervisor command center updates."""
+"""WebSocket broadcast hub for real-time voice streaming, WebRTC signaling, and supervisor updates."""
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 from fastapi import WebSocket
 
@@ -11,6 +10,8 @@ class WebSocketHub:
     def __init__(self) -> None:
         self.supervisor_sockets: set[WebSocket] = set()
         self.voice_sockets: dict[str, set[WebSocket]] = {}
+        self.rtc_peers: dict[str, dict[str, set[WebSocket]]] = {}
+        self.rtc_sessions: dict[str, dict[str, Any]] = {}
 
     async def connect_supervisor(self, ws: WebSocket) -> None:
         await ws.accept()
@@ -26,6 +27,39 @@ class WebSocketHub:
     def disconnect_voice(self, journey_id: str, ws: WebSocket) -> None:
         if journey_id in self.voice_sockets:
             self.voice_sockets[journey_id].discard(ws)
+
+    async def connect_rtc(self, journey_id: str, role: str, ws: WebSocket) -> None:
+        await ws.accept()
+        norm_role = "staff" if role == "staff" else "patient"
+        peers = self.rtc_peers.setdefault(journey_id, {"patient": set(), "staff": set()})
+        peers[norm_role].add(ws)
+        other_role = "patient" if norm_role == "staff" else "staff"
+        await self.send_rtc_to_role(journey_id, other_role, {"type": "peer_joined", "role": norm_role, "journey_id": journey_id})
+
+    async def disconnect_rtc(self, journey_id: str, role: str, ws: WebSocket) -> None:
+        norm_role = "staff" if role == "staff" else "patient"
+        peers = self.rtc_peers.get(journey_id)
+        if peers and norm_role in peers:
+            peers[norm_role].discard(ws)
+            other_role = "patient" if norm_role == "staff" else "staff"
+            await self.send_rtc_to_role(journey_id, other_role, {"type": "peer_left", "role": norm_role, "journey_id": journey_id})
+            if not peers["patient"] and not peers["staff"]:
+                self.rtc_peers.pop(journey_id, None)
+                self.rtc_sessions.pop(journey_id, None)
+
+    async def send_rtc_to_role(self, journey_id: str, target_role: str, msg: dict[str, Any]) -> None:
+        peers = self.rtc_peers.get(journey_id)
+        if not peers:
+            return
+        sockets = peers.get(target_role, set())
+        dead: list[WebSocket] = []
+        for ws in list(sockets):
+            try:
+                await ws.send_json(msg)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            sockets.discard(ws)
 
     async def broadcast_supervisor(self, event_type: str, payload: dict[str, Any]) -> None:
         if not self.supervisor_sockets:

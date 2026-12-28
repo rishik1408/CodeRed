@@ -16,10 +16,15 @@ import {
   ShieldAlert,
   CheckCircle2,
   X,
+  PhoneCall,
+  PhoneOff,
+  Mic,
+  MicOff,
 } from 'lucide-react'
 import { api, isStaticPagesHost, type Escalation, type Journey } from '../lib/api'
 import { STATIC_SUPERVISOR_SNAPSHOT } from '../lib/localDemoEngine'
 import { useWebSocket } from '../hooks/useWebSocket'
+import { useWebRtcCall } from '../hooks/useWebRtcCall'
 import type { ConsoleTab } from './CoveHeader'
 import SupervisorPatientExplorer from './SupervisorPatientExplorer'
 
@@ -190,6 +195,7 @@ export default function SupervisorAnalyticsView({
     userRole === 'nurse' ? 'Nurse Priya Nair (Triage)' : 'Ananya Sharma (Front Desk)'
   )
   const [staffNotes, setStaffNotes] = useState('')
+  const staffCall = useWebRtcCall('staff')
 
   const evalLoadedRef = React.useRef(false)
 
@@ -439,6 +445,37 @@ export default function SupervisorAnalyticsView({
               <span className="badge-cove-urgent text-xs">{openEscalations.length} Open</span>
             </div>
 
+            {staffCall.callState !== 'idle' && (
+              <div className="p-3 rounded-xl bg-cove-noir text-cove-ivory flex flex-wrap items-center justify-between gap-3 border border-cove-plum/40">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <span className={`w-2.5 h-2.5 rounded-full ${staffCall.callState === 'connected' ? 'bg-emerald-400 animate-pulse' : staffCall.callState === 'error' ? 'bg-rose-400' : 'bg-amber-400 animate-ping'}`} />
+                  <div>
+                    <p className="font-semibold">
+                      {staffCall.callState === 'calling' && `Ringing patient (${staffCall.activeJourneyId})…`}
+                      {staffCall.callState === 'connecting' && `Connecting 2-way WebRTC audio…`}
+                      {staffCall.callState === 'connected' && `Live 2-Way Voice Call (${staffCall.activeJourneyId})`}
+                      {staffCall.callState === 'error' && (staffCall.errorMsg || 'Call failed')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={staffCall.toggleMute}
+                    className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1.5"
+                  >
+                    {staffCall.isMuted ? <MicOff size={13} /> : <Mic size={13} />}
+                    {staffCall.isMuted ? 'Unmute' : 'Mute'}
+                  </button>
+                  <button
+                    onClick={staffCall.endCall}
+                    className="px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs flex items-center gap-1.5"
+                  >
+                    <PhoneOff size={13} /> End Call
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
               {escalations.length === 0 ? (
                 <div className="p-8 text-center text-sm text-cove-mauve">
@@ -510,6 +547,15 @@ export default function SupervisorAnalyticsView({
                             className="btn-cove-plum !rounded-full text-xs"
                           >
                             <UserCheck size={13} /> Claim Handoff
+                          </button>
+                        )}
+                        {esc.status !== 'RESOLVED' && (
+                          <button
+                            onClick={() => staffCall.startCall(esc.journey_id, staffName)}
+                            disabled={staffCall.callState !== 'idle'}
+                            className="btn-cove-plum !rounded-full text-xs disabled:opacity-50"
+                          >
+                            <PhoneCall size={13} /> Call Patient
                           </button>
                         )}
                         {esc.status !== 'RESOLVED' && (
