@@ -903,7 +903,12 @@ def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any
     doc_rows = [medicore_client.map_doctor_row(d) for d in doctors_raw]
     if doc_rows:
         conn.executemany(
-            "INSERT OR REPLACE INTO doctors VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO doctors VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (doctor_id) DO UPDATE SET "
+            "name = EXCLUDED.name, department = EXCLUDED.department, qualification = EXCLUDED.qualification, "
+            "languages = EXCLUDED.languages, consultation_fee = EXCLUDED.consultation_fee, "
+            "room_no = EXCLUDED.room_no, avg_consult_min = EXCLUDED.avg_consult_min, "
+            "available_days = EXCLUDED.available_days",
             doc_rows,
         )
 
@@ -912,7 +917,13 @@ def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any
     pat_rows = [medicore_client.map_patient_row(p, now) for p in patients_raw]
     if pat_rows:
         conn.executemany(
-            "INSERT OR REPLACE INTO patients VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO patients VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (patient_id) DO UPDATE SET "
+            "full_name = EXCLUDED.full_name, phone = EXCLUDED.phone, dob = EXCLUDED.dob, "
+            "gender = EXCLUDED.gender, preferred_language = EXCLUDED.preferred_language, "
+            "aadhaar_last4 = EXCLUDED.aadhaar_last4, insurance_tpa = EXCLUDED.insurance_tpa, "
+            "emergency_contact_name = EXCLUDED.emergency_contact_name, "
+            "emergency_contact_phone = EXCLUDED.emergency_contact_phone, allergies = EXCLUDED.allergies",
             pat_rows,
         )
 
@@ -923,7 +934,15 @@ def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any
             appt_rows.append(mapped)
     if appt_rows:
         conn.executemany(
-            "INSERT OR REPLACE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (appointment_id) DO UPDATE SET "
+            "patient_id = EXCLUDED.patient_id, doctor_id = EXCLUDED.doctor_id, "
+            "department = EXCLUDED.department, slot_date = EXCLUDED.slot_date, "
+            "slot_time = EXCLUDED.slot_time, visit_type = EXCLUDED.visit_type, "
+            "procedure_code = EXCLUDED.procedure_code, status = EXCLUDED.status, "
+            "prep_sent = EXCLUDED.prep_sent, token_number = EXCLUDED.token_number, "
+            "no_show_risk = EXCLUDED.no_show_risk, notes = EXCLUDED.notes, "
+            "updated_at = EXCLUDED.updated_at",
             appt_rows,
         )
 
@@ -935,7 +954,10 @@ def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any
         queue_rows.append((dept, f"{prefix}-{10 + idx}", waiting, 12 + idx * 2, now))
     if queue_rows:
         conn.executemany(
-            "INSERT OR REPLACE INTO department_queues VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO department_queues VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT (department) DO UPDATE SET "
+            "current_token = EXCLUDED.current_token, waiting_count = EXCLUDED.waiting_count, "
+            "avg_wait_min = EXCLUDED.avg_wait_min, updated_at = EXCLUDED.updated_at",
             queue_rows,
         )
 
