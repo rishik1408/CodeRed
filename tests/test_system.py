@@ -615,11 +615,11 @@ def test_webrtc_signaling_relay():
 
 def test_supervisor_desk_takeover_queue_and_domain_accounts():
     with TestClient(app) as client:
-        sup_login = client.post("/api/auth/login", json={"email": "supervisor@covesupervisor.in", "password": "cove-demo-pass"})
+        sup_login = client.post("/api/auth/login", json={"email": "supervisor@covesupervisor.in", "password": "cove-demo-2026"})
         assert sup_login.status_code == 200
         assert sup_login.json()["user"]["role"] == "staff"
 
-        desk_login = client.post("/api/auth/login", json={"email": "desk@covestaff.in", "password": "cove-demo-pass"})
+        desk_login = client.post("/api/auth/login", json={"email": "desk@covestaff.in", "password": "cove-demo-2026"})
         assert desk_login.status_code == 200
         assert desk_login.json()["user"]["role"] == "staff"
 

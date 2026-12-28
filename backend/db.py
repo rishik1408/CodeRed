@@ -754,7 +754,7 @@ def _seed_demo_users(conn: sqlite3.Connection) -> None:
             "full_name": "Front Desk Receptionist",
             "role": "staff",
             "department": "Reception Desk",
-            "password": "cove-demo-pass",
+            "password": "cove-demo-2026",
         },
         {
             "user_id": "USR-SUP-01",
@@ -762,16 +762,18 @@ def _seed_demo_users(conn: sqlite3.Connection) -> None:
             "full_name": "Cove Shift Supervisor",
             "role": "staff",
             "department": "Supervisor Operations",
-            "password": "cove-demo-pass",
+            "password": "cove-demo-2026",
         },
     ])
     existing_ids = {r[0] for r in conn.execute("SELECT user_id FROM users").fetchall()}
     rows = []
     for acc in demo_accounts:
         uid = acc["user_id"]
-        if uid in existing_ids:
-            continue
         hashed = bcrypt.hashpw(acc["password"].encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        if uid in existing_ids:
+            if uid in {"USR-DESK-01", "USR-SUP-01"}:
+                conn.execute("UPDATE users SET hashed_password = ? WHERE user_id = ?", (hashed, uid))
+            continue
         rows.append((
             uid,
             acc["email"],
