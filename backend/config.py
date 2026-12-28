@@ -50,7 +50,7 @@ class Settings(BaseModel):
 
     # 1. Gemini AI (Main Brain + Gemini Live Native Speech-to-Speech)
     gemini_api_key: str | None = (os.getenv("GEMINI_API_KEY") or "").strip() or None
-    gemini_model: str = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    gemini_model: str = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
     gemini_live_model: str = (
         os.getenv("GEMINI_LIVE_MODEL") or "models/gemini-2.5-flash-native-audio-preview-12-2025"
     ).strip()
