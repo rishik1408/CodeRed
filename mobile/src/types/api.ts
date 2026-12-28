@@ -247,11 +247,13 @@ export interface VoiceConfig {
 }
 
 export interface IncomingRtcCall {
-  active: boolean;
-  journey_id: string | null;
-  patient_id?: string | null;
-  staff_name?: string;
-  status?: string;
+  incoming: {
+    journey_id: string;
+    patient_id?: string | null;
+    staff_name?: string;
+    status?: string;
+    started_at?: string;
+  } | null;
 }
 
 export interface SupervisorPatientItem {

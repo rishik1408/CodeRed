@@ -656,13 +656,13 @@ export function useAshaVoice() {
       try {
         const res = await coveApi.incomingRtcCall(pid);
         if (cancelled) return;
-        if (res.active && res.journey_id) {
+        if (res.incoming?.journey_id) {
           setIncomingStaffCall((prev) =>
-            prev?.journeyId === res.journey_id
+            prev?.journeyId === res.incoming!.journey_id
               ? prev
               : {
-                  journeyId: res.journey_id!,
-                  staffName: res.staff_name || 'Hospital Staff',
+                  journeyId: res.incoming!.journey_id,
+                  staffName: res.incoming!.staff_name || 'Hospital Staff',
                 }
           );
         } else {

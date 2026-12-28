@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
+import { setAudioModeAsync } from 'expo-audio';
 import * as WebBrowser from 'expo-web-browser';
 
 import { coveApi, getRtcWsUrl } from '@/api/client';
+
+// Register react-native-webrtc globals (RTCPeerConnection, mediaDevices, etc.) on native dev/APK builds
+if (Platform.OS !== 'web') {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const webrtc = require('react-native-webrtc') as { registerGlobals?: () => void };
+    webrtc.registerGlobals?.();
+  } catch {
+    // Expo Go without custom dev client does not include native WebRTC module
+  }
+}
 
 export type RtcCallState = 'idle' | 'calling' | 'connecting' | 'connected' | 'error';
 
@@ -175,8 +187,14 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
       }
 
       try {
+        if (Platform.OS !== 'web') {
+          await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }).catch(() => {});
+        }
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          audio:
+            Platform.OS === 'web'
+              ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+              : true,
         });
         localStreamRef.current = stream;
 
@@ -255,8 +273,14 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
       }
 
       try {
+        if (Platform.OS !== 'web') {
+          await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }).catch(() => {});
+        }
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          audio:
+            Platform.OS === 'web'
+              ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+              : true,
         });
         localStreamRef.current = stream;
 
