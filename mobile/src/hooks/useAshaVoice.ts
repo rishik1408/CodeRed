@@ -44,6 +44,10 @@ export function useAshaVoice() {
   const [wsConnected, setWsConnected] = useState(false);
   const [messages, setMessages] = useState<VoiceChatMessage[]>([]);
   const [activeEscalation, setActiveEscalation] = useState<Escalation | null>(null);
+  const [incomingStaffCall, setIncomingStaffCall] = useState<{
+    journeyId: string;
+    staffName: string;
+  } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [initializing, setInitializing] = useState(true);
 
@@ -298,6 +302,28 @@ export function useAshaVoice() {
           const resolve = pendingRestResolveRef.current;
           pendingRestResolveRef.current = null;
           resolve(packet.payload as TurnResponse);
+        } else if (packet.type === 'rtc_incoming_call') {
+          const p = packet.payload as { journey_id?: string; staff_name?: string };
+          setIncomingStaffCall({
+            journeyId: p.journey_id || jid,
+            staffName: p.staff_name || 'Hospital Staff',
+          });
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        } else if (packet.type === 'rtc_call_ended') {
+          setIncomingStaffCall(null);
+        } else if (packet.type === 'staff_message') {
+          const p = packet.payload as { text?: string; staff_name?: string; timestamp?: string };
+          if (p.text) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `staff-${Date.now()}`,
+                speaker: 'assistant',
+                text: `${p.staff_name ? `[${p.staff_name}] ` : ''}${p.text}`,
+                timestamp: p.timestamp || new Date().toISOString(),
+              },
+            ]);
+          }
         }
       } catch {
         // ignore malformed packet
@@ -619,6 +645,44 @@ export function useAshaVoice() {
     await startRecordingTurn();
   }, [orbStatus, startRecordingTurn, stopRecordingAndSend, triggerBargeIn]);
 
+  // Fallback polling for incoming staff WebRTC calls (catches calls after reload or on newer sessions)
+  useEffect(() => {
+    const pid = user?.patient_id;
+    if (!pid || user?.role !== 'patient') return;
+    let cancelled = false;
+
+    const checkIncoming = async () => {
+      try {
+        const res = await coveApi.incomingRtcCall(pid);
+        if (cancelled) return;
+        if (res.active && res.journey_id) {
+          setIncomingStaffCall((prev) =>
+            prev?.journeyId === res.journey_id
+              ? prev
+              : {
+                  journeyId: res.journey_id!,
+                  staffName: res.staff_name || 'Hospital Staff',
+                }
+          );
+        } else {
+          setIncomingStaffCall((prev) => (prev ? null : prev));
+        }
+      } catch {
+        // ignore transient polling errors
+      }
+    };
+
+    void checkIncoming();
+    const timer = setInterval(() => {
+      void checkIncoming();
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user?.patient_id, user?.role]);
+
   return {
     journeyId,
     journeyState,
@@ -628,6 +692,8 @@ export function useAshaVoice() {
     wsConnected,
     messages,
     activeEscalation,
+    incomingStaffCall,
+    dismissIncomingCall: () => setIncomingStaffCall(null),
     errorBanner,
     initializing,
     clearError: () => setErrorBanner(null),
