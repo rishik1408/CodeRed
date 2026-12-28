@@ -16,6 +16,7 @@ load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = Path(os.getenv("AROGYA_DB_PATH", str(DATA_DIR / "arogyacare.db")))
+DATABASE_URL = (os.getenv("SUPABASE_DB_URL") or os.getenv("DATABASE_URL") or "").strip()
 _HOSPITAL_PROFILE = get_hospital_profile()
 
 # Latency budget targets in milliseconds for real-time voice interaction

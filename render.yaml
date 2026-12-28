@@ -9,6 +9,10 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.7"
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        value: https://jofjhlhgxdibwyffbzyb.supabase.co
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_VOICE_ID

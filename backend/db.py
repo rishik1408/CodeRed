@@ -1,15 +1,32 @@
-"""SQLite database initialization, persistence helpers, and realistic hospital seed data."""
+"""Database initialization, Supabase Postgres + SQLite compatibility layer, and seed data."""
 
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from backend.config import DB_PATH
+from backend.config import DATABASE_URL as _CONFIG_DATABASE_URL, DB_PATH
+
+try:  # Optional in minimal offline test runs without psycopg
+    import psycopg
+    from psycopg_pool import ConnectionPool
+except ImportError:  # pragma: no cover
+    psycopg = None  # type: ignore[assignment]
+    ConnectionPool = None  # type: ignore[assignment]
+
+DB_INTEGRITY_ERRORS: tuple[type[BaseException], ...] = (
+    (sqlite3.IntegrityError, psycopg.IntegrityError) if psycopg is not None else (sqlite3.IntegrityError,)
+)
+
+_DEFAULT_DB_PATH = DB_PATH
+_PG_POOL: Any = None
+_PG_POOL_DSN: str = ""
 from backend.synthetic_data import (
     get_appointments,
     get_audit_logs,
@@ -230,6 +247,355 @@ CREATE TABLE IF NOT EXISTS telegram_reminder_logs (
 );
 """
 
+POSTGRES_SCHEMA_STATEMENTS: list[str] = [
+    """
+    CREATE TABLE IF NOT EXISTS public.patients (
+        patient_id TEXT PRIMARY KEY,
+        full_name TEXT NOT NULL,
+        phone TEXT NOT NULL UNIQUE,
+        dob TEXT NOT NULL,
+        gender TEXT DEFAULT 'Unspecified',
+        preferred_language TEXT DEFAULT 'en',
+        aadhaar_last4 TEXT DEFAULT '',
+        insurance_tpa TEXT DEFAULT 'Self-Pay',
+        emergency_contact_name TEXT DEFAULT '',
+        emergency_contact_phone TEXT DEFAULT '',
+        allergies TEXT DEFAULT 'None reported',
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.doctors (
+        doctor_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        department TEXT NOT NULL,
+        qualification TEXT NOT NULL,
+        languages TEXT NOT NULL,
+        consultation_fee INTEGER NOT NULL,
+        room_no TEXT NOT NULL,
+        avg_consult_min INTEGER DEFAULT 15,
+        available_days TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.doctor_slots (
+        slot_id TEXT PRIMARY KEY,
+        doctor_id TEXT NOT NULL REFERENCES public.doctors(doctor_id),
+        slot_date TEXT NOT NULL,
+        slot_time TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'AVAILABLE',
+        appointment_id TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.appointments (
+        appointment_id TEXT PRIMARY KEY,
+        patient_id TEXT NOT NULL REFERENCES public.patients(patient_id),
+        doctor_id TEXT NOT NULL REFERENCES public.doctors(doctor_id),
+        department TEXT NOT NULL,
+        slot_date TEXT NOT NULL,
+        slot_time TEXT NOT NULL,
+        visit_type TEXT DEFAULT 'OPD Consultation',
+        procedure_code TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'BOOKED',
+        prep_sent INTEGER DEFAULT 0,
+        token_number TEXT DEFAULT '',
+        no_show_risk DOUBLE PRECISION DEFAULT 0.12,
+        notes TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.journeys (
+        journey_id TEXT PRIMARY KEY,
+        patient_id TEXT,
+        active_channel TEXT NOT NULL DEFAULT 'voice',
+        language TEXT NOT NULL DEFAULT 'en',
+        current_state TEXT NOT NULL DEFAULT 'CALL_STARTED',
+        intent TEXT DEFAULT '',
+        intent_category TEXT DEFAULT '',
+        verified INTEGER DEFAULT 0,
+        slots_json TEXT NOT NULL DEFAULT '{}',
+        intake_json TEXT NOT NULL DEFAULT '{}',
+        confusion_count INTEGER DEFAULT 0,
+        turn_count INTEGER DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.conversation_turns (
+        turn_id BIGSERIAL PRIMARY KEY,
+        journey_id TEXT NOT NULL REFERENCES public.journeys(journey_id),
+        channel TEXT NOT NULL,
+        speaker TEXT NOT NULL,
+        language TEXT NOT NULL,
+        raw_text TEXT NOT NULL,
+        masked_text TEXT NOT NULL,
+        interrupted INTEGER DEFAULT 0,
+        latency_json TEXT DEFAULT '{}',
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.tool_calls (
+        call_id BIGSERIAL PRIMARY KEY,
+        journey_id TEXT NOT NULL REFERENCES public.journeys(journey_id),
+        tool_name TEXT NOT NULL,
+        masked_args_json TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        latency_ms DOUBLE PRECISION NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.escalations (
+        escalation_id TEXT PRIMARY KEY,
+        journey_id TEXT NOT NULL REFERENCES public.journeys(journey_id),
+        patient_id TEXT,
+        urgency TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        matched_triggers_json TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        extracted_data_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'OPEN',
+        assigned_staff TEXT DEFAULT '',
+        staff_notes TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.notifications (
+        notification_id TEXT PRIMARY KEY,
+        journey_id TEXT,
+        patient_id TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        message_type TEXT NOT NULL,
+        body TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'SENT',
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.billing_and_reports (
+        record_id TEXT PRIMARY KEY,
+        patient_id TEXT NOT NULL REFERENCES public.patients(patient_id),
+        record_type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL,
+        amount_inr INTEGER DEFAULT 0,
+        summary TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.department_queues (
+        department TEXT PRIMARY KEY,
+        current_token TEXT NOT NULL,
+        waiting_count INTEGER NOT NULL,
+        avg_wait_min INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.audit_logs (
+        audit_id BIGSERIAL PRIMARY KEY,
+        journey_id TEXT,
+        event_type TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        severity TEXT NOT NULL DEFAULT 'INFO',
+        details_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.users (
+        user_id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        full_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        department TEXT NOT NULL DEFAULT 'Front Desk',
+        patient_id TEXT,
+        phone TEXT,
+        hashed_password TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.telegram_links (
+        chat_id TEXT PRIMARY KEY,
+        telegram_username TEXT DEFAULT '',
+        telegram_first_name TEXT DEFAULT '',
+        patient_id TEXT,
+        active_journey_id TEXT,
+        language TEXT DEFAULT 'auto',
+        voice_replies INTEGER DEFAULT 0,
+        reminders_enabled INTEGER DEFAULT 1,
+        last_interaction_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS public.telegram_reminder_logs (
+        reminder_key TEXT PRIMARY KEY,
+        appointment_id TEXT NOT NULL,
+        patient_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        reminder_stage TEXT NOT NULL,
+        message_body TEXT NOT NULL,
+        sent_at TEXT NOT NULL
+    )
+    """,
+    "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS patient_id TEXT",
+    "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS phone TEXT",
+]
+
+
+class _CompatRow(dict):
+    """Dict row compatible with both dict(row)/row['col'] and sqlite3-style row[0] positional access."""
+
+    def __init__(self, mapping: dict[str, Any], values: list[Any]) -> None:
+        super().__init__(mapping)
+        self._values = values
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
+
+
+def _replace_qmarks_with_percent_s(sql: str) -> str:
+    """Convert SQLite '?' placeholders outside string literals to psycopg '%s'."""
+    out: list[str] = []
+    in_single = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_single and i + 1 < n and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_single = not in_single
+        elif ch == "?" and not in_single:
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def translate_sql_for_postgres(sql: str) -> str:
+    """Translate SQLite idioms used across backend modules to clean PostgreSQL SQL."""
+    converted = _replace_qmarks_with_percent_s(sql).strip().rstrip(";")
+    if re.match(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b", converted, flags=re.IGNORECASE):
+        converted = re.sub(
+            r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b",
+            "INSERT INTO",
+            converted,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        converted = f"{converted} ON CONFLICT DO NOTHING"
+    return converted
+
+
+class _CompatCursor:
+    def __init__(self, raw_cursor: Any, cols: list[str], rows: list[tuple[Any, ...]] | None = None) -> None:
+        self._cursor = raw_cursor
+        self._cols = cols
+        self._rows = rows
+
+    def _wrap(self, tup: tuple[Any, ...] | None) -> _CompatRow | None:
+        if tup is None:
+            return None
+        vals = list(tup)
+        mapping = dict(zip(self._cols, vals))
+        return _CompatRow(mapping, vals)
+
+    def fetchone(self) -> _CompatRow | None:
+        if self._rows is not None:
+            return self._wrap(self._rows[0]) if self._rows else None
+        return self._wrap(self._cursor.fetchone())
+
+    def fetchall(self) -> list[_CompatRow]:
+        raw_rows = self._rows if self._rows is not None else self._cursor.fetchall()
+        return [self._wrap(r) for r in raw_rows if r is not None]
+
+
+class _CompatPostgresConnection:
+    def __init__(self, pg_conn: Any) -> None:
+        self._conn = pg_conn
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] | None = None) -> _CompatCursor:
+        pg_sql = translate_sql_for_postgres(sql)
+        cur = self._conn.cursor()
+        if params is not None:
+            cur.execute(pg_sql, tuple(params))
+        else:
+            cur.execute(pg_sql)
+        cols = [d.name for d in (cur.description or [])]
+        rows = cur.fetchall() if cols else []
+        cur.close()
+        return _CompatCursor(cur, cols, rows)
+
+    def executemany(self, sql: str, seq_of_params: list[tuple[Any, ...]] | list[list[Any]]) -> None:
+        if not seq_of_params:
+            return
+        pg_sql = translate_sql_for_postgres(sql)
+        cur = self._conn.cursor()
+        cur.executemany(pg_sql, [tuple(p) for p in seq_of_params])
+        cur.close()
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+
+def _configured_database_url() -> str:
+    return (os.getenv("SUPABASE_DB_URL") or os.getenv("DATABASE_URL") or _CONFIG_DATABASE_URL or "").strip()
+
+
+def use_postgres(db_path: Path | None = None) -> bool:
+    """Use Supabase Postgres whenever configured unless tests override DB_PATH/db_path for isolation."""
+    dsn = _configured_database_url()
+    return bool(dsn) and db_path is None and DB_PATH == _DEFAULT_DB_PATH
+
+
+def db_backend_name() -> str:
+    if use_postgres():
+        return "supabase_postgres" if "supabase" in _configured_database_url().lower() else "postgres"
+    return "sqlite"
+
+
+def _get_pg_pool() -> Any:
+    global _PG_POOL, _PG_POOL_DSN
+    dsn = _configured_database_url()
+    if not dsn:
+        raise RuntimeError("DATABASE_URL is not configured.")
+    if psycopg is None or ConnectionPool is None:
+        raise RuntimeError("psycopg and psycopg_pool are required for Postgres/Supabase connections.")
+    if _PG_POOL is None or _PG_POOL_DSN != dsn:
+        if _PG_POOL is not None:
+            try:
+                _PG_POOL.close()
+            except Exception:
+                pass
+        kwargs: dict[str, Any] = {"prepare_threshold": None}
+        if "sslmode=" not in dsn.lower() and "localhost" not in dsn and "127.0.0.1" not in dsn:
+            kwargs["sslmode"] = "require"
+        _PG_POOL = ConnectionPool(dsn, min_size=1, max_size=8, kwargs=kwargs, open=True)
+        _PG_POOL_DSN = dsn
+    return _PG_POOL
+
 
 def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     target = db_path or DB_PATH
@@ -240,7 +606,19 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
 
 
 @contextmanager
-def db_session(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
+def db_session(db_path: Path | None = None) -> Iterator[Any]:
+    if use_postgres(db_path):
+        pool = _get_pg_pool()
+        with pool.connection() as pg_conn:
+            wrapped = _CompatPostgresConnection(pg_conn)
+            try:
+                yield wrapped
+                pg_conn.commit()
+            except Exception:
+                pg_conn.rollback()
+                raise
+        return
+
     conn = get_connection(db_path)
     try:
         yield conn
@@ -253,6 +631,18 @@ def db_session(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 
 def init_db(db_path: Path | None = None, reset: bool = False) -> None:
+    if use_postgres(db_path):
+        with db_session() as conn:
+            for stmt in POSTGRES_SCHEMA_STATEMENTS:
+                conn.execute(stmt)
+            existing_doctors = conn.execute("SELECT COUNT(*) FROM doctors").fetchone()[0]
+            if existing_doctors == 0:
+                _seed_data(conn)
+            else:
+                _ensure_upcoming_slots(conn)
+            _seed_demo_users(conn)
+        return
+
     target = db_path or DB_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
     if reset and target.exists():

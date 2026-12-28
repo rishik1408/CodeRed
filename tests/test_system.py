@@ -527,6 +527,27 @@ def test_medication_question_mid_booking_triggers_clinical_boundary():
     assert followup["escalation"] is not None
 
 
+def test_postgres_sql_translator_and_compat_row():
+    from backend.db import _CompatRow, translate_sql_for_postgres
+
+    q1 = translate_sql_for_postgres("INSERT OR IGNORE INTO doctor_slots VALUES (?, ?, 'AVAILABLE')")
+    assert q1 == "INSERT INTO doctor_slots VALUES (%s, %s, 'AVAILABLE') ON CONFLICT DO NOTHING"
+
+    q2 = translate_sql_for_postgres("SELECT * FROM journeys WHERE intent = 'How can I help?' AND journey_id = ?")
+    assert q2 == "SELECT * FROM journeys WHERE intent = 'How can I help?' AND journey_id = %s"
+
+    row = _CompatRow({"patient_id": "PAT-1001", "full_name": "Rohan Kulkarni"}, ["PAT-1001", "Rohan Kulkarni"])
+    assert row["patient_id"] == "PAT-1001"
+    assert row[0] == "PAT-1001"
+    assert row[1] == "Rohan Kulkarni"
+    assert dict(row) == {"patient_id": "PAT-1001", "full_name": "Rohan Kulkarni"}
+
+    with TestClient(app) as client:
+        h = client.get("/api/health").json()
+        assert h["status"] == "ok"
+        assert h["database"] == "sqlite"
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50

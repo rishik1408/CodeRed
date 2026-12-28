@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend.config import BASE_DIR, LATENCY_BUDGET_MS, settings
-from backend.db import db_session, init_db, today_str, utc_now_iso
+from backend.db import DB_INTEGRITY_ERRORS, db_backend_name, db_session, init_db, today_str, utc_now_iso
 from backend.knowledge import knowledge_base
 from backend.orchestrator import orchestrator, parse_flexible_dob
 from backend.privacy import mask_dict_values, mask_patient_record
@@ -127,7 +127,12 @@ def _split_tts_chunks(text: str) -> list[str]:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "hospital": settings.hospital_name, "assistant": settings.assistant_name}
+    return {
+        "status": "ok",
+        "hospital": settings.hospital_name,
+        "assistant": settings.assistant_name,
+        "database": db_backend_name(),
+    }
 
 
 @app.get("/api/config")
@@ -775,13 +780,16 @@ def register_user(req: RegisterReq) -> dict[str, Any]:
     uid = f"USR-{uuid.uuid4().hex[:6].upper()}"
     hashed = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
-    with db_session() as conn:
-        conn.execute(
-            "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
-            "VALUES (?, ?, ?, 'patient', 'Patient Portal', ?, ?, ?, ?)",
-            (uid, email, req.full_name.strip(), patient_id, digits, hashed, utc_now_iso()),
-        )
-        row = dict(conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone())
+    try:
+        with db_session() as conn:
+            conn.execute(
+                "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
+                "VALUES (?, ?, ?, 'patient', 'Patient Portal', ?, ?, ?, ?)",
+                (uid, email, req.full_name.strip(), patient_id, digits, hashed, utc_now_iso()),
+            )
+            row = dict(conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone())
+    except DB_INTEGRITY_ERRORS:
+        raise HTTPException(status_code=409, detail="An account with this email or phone already exists")
 
     user_public = _user_public_dict(row)
     token = _create_access_token(user_public)
