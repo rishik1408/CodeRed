@@ -31,7 +31,12 @@ LATENCY_BUDGET_MS = {
 
 
 class Settings(BaseModel):
-    hospital_name: str = _HOSPITAL_PROFILE.get("name", "ArogyaCare Multispecialty Hospital")
+    hospital_name: str = os.getenv(
+        "HOSPITAL_NAME",
+        "MediCore Hospital"
+        if os.getenv("MEDICORE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+        else _HOSPITAL_PROFILE.get("name", "ArogyaCare Multispecialty Hospital"),
+    )
     assistant_name: str = _HOSPITAL_PROFILE.get("assistant_name", "Asha")
     emergency_helpline: str = _HOSPITAL_PROFILE.get("emergency_helpline", "108 / 080-4112-0911")
     front_desk_ext: str = _HOSPITAL_PROFILE.get("front_desk_ext", "Ext. 100 (24x7 Triage & Front Desk)")

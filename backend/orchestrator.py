@@ -16,6 +16,7 @@ from backend.knowledge import knowledge_base
 from backend.privacy import mask_dict_values, redact_text_for_logs
 from backend.safety import SafetyAssessment, evaluate_safety
 from backend.state_machine import JourneyState, transition_state
+from backend.medicore_client import medicore_client
 from backend.synthetic_data import get_doctors
 from backend.tools import (
     book_appointment,
@@ -127,13 +128,25 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "एक्स-रे": ("Radiology & Diagnostics", "DOC-RADI-01"),
 }
 
-# Merge doctor names and aliases from the single synthetic hospital dataset
+# Merge doctor names and aliases from MediCore snapshot and synthetic dataset
 for _doc in get_doctors():
     _pair = (_doc["department"], _doc["doctor_id"])
     DEPT_KEYWORDS.setdefault(_doc["department"].lower(), _pair)
     DEPT_KEYWORDS.setdefault(_doc["name"].lower(), _pair)
     for _alias in _doc.get("aliases", []):
         DEPT_KEYWORDS[_alias.lower()] = _pair
+
+for _mdoc in medicore_client.load_offline_snapshot().get("doctors", []):
+    _md_id = _mdoc.get("doctor_number") or _mdoc.get("id")
+    _md_dept = _mdoc.get("department") or "General Medicine"
+    _md_name = (_mdoc.get("full_name") or "").strip()
+    if _md_id and _md_name:
+        _mpair = (_md_dept, _md_id)
+        DEPT_KEYWORDS.setdefault(_md_dept.lower(), _mpair)
+        DEPT_KEYWORDS[_md_name.lower()] = _mpair
+        _short = _md_name.replace("Dr. ", "").replace("Dr.", "").strip().lower()
+        if _short:
+            DEPT_KEYWORDS[_short] = _mpair
 
 _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 

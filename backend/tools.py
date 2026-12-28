@@ -3,13 +3,31 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import time
 import uuid
 from typing import Any, Callable
 
 from backend.db import db_session, today_str, utc_now_iso
 from backend.knowledge import knowledge_base
+from backend.medicore_client import medicore_client
 from backend.privacy import mask_dict_values, mask_patient_record, redact_text_for_logs
+
+logger = logging.getLogger(__name__)
+
+
+def _should_sync_medicore() -> bool:
+    return medicore_client.is_enabled() and not os.getenv("PYTEST_CURRENT_TEST")
+
+
+def _add_30_min(hhmm: str) -> str:
+    try:
+        h, m = [int(x) for x in hhmm[:5].split(":")]
+        total = h * 60 + m + 30
+        return f"{(total // 60) % 24:02d}:{total % 60:02d}:00"
+    except Exception:
+        return "09:30:00"
 
 
 class FaultInjector:
@@ -235,6 +253,19 @@ def register_patient(
             ),
         )
         row = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (patient_id,)).fetchone()
+        if _should_sync_medicore():
+            try:
+                medicore_client.create_patient({
+                    "patient_number": patient_id,
+                    "full_name": full_name.strip().title(),
+                    "date_of_birth": norm_dob,
+                    "gender": gender.lower() if gender.lower() in {"male", "female", "other"} else "other",
+                    "phone": digits,
+                    "known_allergies": allergies,
+                    "notes": f"Registered via Cove ({insurance_tpa})",
+                })
+            except Exception as exc:
+                logger.warning("MediCore create_patient sync skipped: %s", exc)
         return {"ok": True, "created": True, "patient": mask_patient_record(dict(row))}
 
 
@@ -316,6 +347,29 @@ def book_appointment(
             }
 
         appt_id = f"APT-{uuid.uuid4().hex[:6].upper()}"
+        if _should_sync_medicore():
+            try:
+                docs = medicore_client.list_doctors()
+                pats = medicore_client.list_patients()
+                doc_uuid = next((d["id"] for d in docs if d.get("doctor_number") == doctor_id or d.get("id") == doctor_id), None)
+                pat_uuid = next((p["id"] for p in pats if p.get("patient_number") == patient_id or p.get("id") == patient_id), None)
+                if doc_uuid and pat_uuid:
+                    mc_appt = medicore_client.create_appointment({
+                        "patient_id": pat_uuid,
+                        "doctor_id": doc_uuid,
+                        "appointment_date": slot_date,
+                        "start_time": f"{slot_time[:5]}:00",
+                        "end_time": _add_30_min(slot_time),
+                        "department": doc["department"],
+                        "reason": notes or visit_type,
+                        "status": "confirmed",
+                        "notes": f"Booked via Cove AI ({visit_type})",
+                    })
+                    if mc_appt.get("id"):
+                        appt_id = str(mc_appt["id"])
+            except Exception as exc:
+                logger.warning("MediCore create_appointment sync skipped: %s", exc)
+
         dept_prefix = doc["department"][:4].upper()
         token = f"{dept_prefix}-{str(abs(hash(appt_id)) % 89 + 10)}"
         now = utc_now_iso()
@@ -396,6 +450,16 @@ def reschedule_appointment(
             "WHERE appointment_id = ?",
             (new_date, new_time, utc_now_iso(), appointment_id),
         )
+        if _should_sync_medicore() and "-" in appointment_id and not appointment_id.startswith("APT-"):
+            try:
+                medicore_client.update_appointment(appointment_id, {
+                    "appointment_date": new_date,
+                    "start_time": f"{new_time[:5]}:00",
+                    "end_time": _add_30_min(new_time),
+                    "status": "confirmed",
+                })
+            except Exception as exc:
+                logger.warning("MediCore reschedule sync skipped: %s", exc)
         doc = conn.execute("SELECT name, room_no FROM doctors WHERE doctor_id = ?", (appt["doctor_id"],)).fetchone()
         return {
             "ok": True,
@@ -425,6 +489,14 @@ def cancel_appointment(appointment_id: str, reason: str = "Patient requested") -
             "UPDATE appointments SET status = 'CANCELLED', notes = ?, updated_at = ? WHERE appointment_id = ?",
             (reason, utc_now_iso(), appointment_id),
         )
+        if _should_sync_medicore() and "-" in appointment_id and not appointment_id.startswith("APT-"):
+            try:
+                medicore_client.update_appointment(appointment_id, {
+                    "status": "cancelled",
+                    "cancellation_reason": reason,
+                })
+            except Exception as exc:
+                logger.warning("MediCore cancel sync skipped: %s", exc)
         return {"ok": True, "appointment_id": appointment_id, "status": "CANCELLED"}
 
 

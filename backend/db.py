@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from backend.config import DATABASE_URL as _CONFIG_DATABASE_URL, DB_PATH
+from backend.medicore_client import medicore_client
 
 try:  # Optional in minimal offline test runs without psycopg
     import psycopg
@@ -631,15 +632,26 @@ def db_session(db_path: Path | None = None) -> Iterator[Any]:
 
 
 def init_db(db_path: Path | None = None, reset: bool = False) -> None:
+    use_medicore = medicore_client.is_enabled() and not os.getenv("PYTEST_CURRENT_TEST")
     if use_postgres(db_path):
         with db_session() as conn:
             for stmt in POSTGRES_SCHEMA_STATEMENTS:
                 conn.execute(stmt)
             existing_doctors = conn.execute("SELECT COUNT(*) FROM doctors").fetchone()[0]
             if existing_doctors == 0:
-                _seed_data(conn)
+                if use_medicore:
+                    sync_medicore_to_db(conn, force_replace=False)
+                else:
+                    _seed_data(conn)
             else:
-                _ensure_upcoming_slots(conn)
+                if use_medicore:
+                    has_legacy = conn.execute("SELECT 1 FROM doctors WHERE doctor_id = 'DOC-CARD-01'").fetchone()
+                    if has_legacy:
+                        sync_medicore_to_db(conn, force_replace=True)
+                    else:
+                        _ensure_upcoming_slots(conn)
+                else:
+                    _ensure_upcoming_slots(conn)
             _seed_demo_users(conn)
         return
 
@@ -659,9 +671,19 @@ def init_db(db_path: Path | None = None, reset: bool = False) -> None:
 
         existing_doctors = conn.execute("SELECT COUNT(*) FROM doctors").fetchone()[0]
         if existing_doctors == 0:
-            _seed_data(conn)
+            if use_medicore:
+                sync_medicore_to_db(conn, force_replace=False)
+            else:
+                _seed_data(conn)
         else:
-            _ensure_upcoming_slots(conn)
+            if use_medicore:
+                has_legacy = conn.execute("SELECT 1 FROM doctors WHERE doctor_id = 'DOC-CARD-01'").fetchone()
+                if has_legacy:
+                    sync_medicore_to_db(conn, force_replace=True)
+                else:
+                    _ensure_upcoming_slots(conn)
+            else:
+                _ensure_upcoming_slots(conn)
         _seed_demo_users(conn)
 
 
@@ -861,3 +883,70 @@ def _seed_data(conn: sqlite3.Connection) -> None:
             "INSERT INTO audit_logs (journey_id, event_type, actor, severity, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             audit_entries,
         )
+
+
+def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any]:
+    """Sync doctors, patients, appointments, and department queues from MediCore into Cove's DB."""
+    now = utc_now_iso()
+    bundle, source = medicore_client.fetch_bundle()
+    doctors_raw = bundle.get("doctors") or []
+    patients_raw = bundle.get("patients") or []
+    appts_raw = bundle.get("appointments") or []
+
+    if force_replace:
+        for tbl in ("appointments", "doctor_slots", "billing_and_reports", "department_queues", "doctors", "patients"):
+            conn.execute(f"DELETE FROM {tbl}")
+
+    doc_by_uuid = {d["id"]: d for d in doctors_raw if d.get("id")}
+    pat_by_uuid = {p["id"]: p for p in patients_raw if p.get("id")}
+
+    doc_rows = [medicore_client.map_doctor_row(d) for d in doctors_raw]
+    if doc_rows:
+        conn.executemany(
+            "INSERT OR REPLACE INTO doctors VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            doc_rows,
+        )
+
+    _ensure_upcoming_slots(conn)
+
+    pat_rows = [medicore_client.map_patient_row(p, now) for p in patients_raw]
+    if pat_rows:
+        conn.executemany(
+            "INSERT OR REPLACE INTO patients VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            pat_rows,
+        )
+
+    appt_rows = []
+    for a in appts_raw:
+        mapped = medicore_client.map_appointment_row(a, doc_by_uuid, pat_by_uuid, now)
+        if mapped:
+            appt_rows.append(mapped)
+    if appt_rows:
+        conn.executemany(
+            "INSERT OR REPLACE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            appt_rows,
+        )
+
+    depts = sorted({d.get("department") or "General Medicine" for d in doctors_raw})
+    queue_rows = []
+    for idx, dept in enumerate(depts):
+        prefix = dept[:4].upper()
+        waiting = sum(1 for a in appts_raw if (a.get("department") == dept and (a.get("status") or "").lower() in {"confirmed", "scheduled"}))
+        queue_rows.append((dept, f"{prefix}-{10 + idx}", waiting, 12 + idx * 2, now))
+    if queue_rows:
+        conn.executemany(
+            "INSERT OR REPLACE INTO department_queues VALUES (?, ?, ?, ?, ?)",
+            queue_rows,
+        )
+
+    medicore_client.last_synced_at = now
+    medicore_client.last_sync_source = source
+    return {
+        "source": source,
+        "synced_at": now,
+        "doctors": len(doc_rows),
+        "patients": len(pat_rows),
+        "appointments": len(appt_rows),
+        "beds": len(bundle.get("beds") or []),
+        "admissions": len(bundle.get("admissions") or []),
+    }
