@@ -195,6 +195,7 @@ export default function SupervisorAnalyticsView({
     userRole === 'nurse' ? 'Nurse Priya Nair (Triage)' : 'Ananya Sharma (Front Desk)'
   )
   const [staffNotes, setStaffNotes] = useState('')
+  const [takeoverNotice, setTakeoverNotice] = useState<string | null>(null)
   const staffCall = useWebRtcCall('staff')
 
   const evalLoadedRef = React.useRef(false)
@@ -303,6 +304,25 @@ export default function SupervisorAnalyticsView({
       })
       setActionModal(null)
       setStaffNotes('')
+      loadAllData()
+    } catch {}
+  }
+
+  const handleTakeOverInDesk = async (escId: string) => {
+    try {
+      const res = await api<{ ok: boolean; queue_item?: { queue_id: string; patient_name: string } }>(
+        `/api/escalations/${escId}/takeover-desk`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            staff_name: staffName.trim() || 'Shift Supervisor',
+            notes: 'Queued for Reception Desk takeover from Supervisor Portal',
+          }),
+        }
+      )
+      const qid = res.queue_item?.queue_id || escId
+      setTakeoverNotice(`✓ Sent ${escId} to Reception Desk Queue (${qid})`)
+      window.setTimeout(() => setTakeoverNotice(null), 5000)
       loadAllData()
     } catch {}
   }
@@ -551,6 +571,14 @@ export default function SupervisorAnalyticsView({
                         )}
                         {esc.status !== 'RESOLVED' && (
                           <button
+                            onClick={() => handleTakeOverInDesk(esc.escalation_id)}
+                            className="btn-cove-sand !rounded-full text-xs"
+                          >
+                            Take Over in Desk
+                          </button>
+                        )}
+                        {esc.status !== 'RESOLVED' && (
+                          <button
                             onClick={() => staffCall.startCall(esc.journey_id, staffName)}
                             disabled={staffCall.callState !== 'idle'}
                             className="btn-cove-plum !rounded-full text-xs disabled:opacity-50"
@@ -711,6 +739,113 @@ export default function SupervisorAnalyticsView({
               </div>
             </div>
           )}
+
+          {/* Supervisor Escalations & Desk Takeover Dispatch */}
+          <div className="cove-card p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-cove-mauve/15">
+              <div className="flex items-center gap-2">
+                <AlertTriangle size={17} className="text-cove-alert" />
+                <h3 className="font-serif font-semibold text-base text-cove-noir">
+                  Escalated Cases &amp; Reception Desk Dispatch
+                </h3>
+              </div>
+              <div className="flex items-center gap-2">
+                {takeoverNotice && (
+                  <span className="text-xs font-mono px-2.5 py-1 rounded-full bg-cove-success/15 text-cove-success border border-cove-success/30">
+                    {takeoverNotice}
+                  </span>
+                )}
+                <span className="badge-cove-urgent text-xs">{openEscalations.length} Open</span>
+              </div>
+            </div>
+
+            {staffCall.callState !== 'idle' && (
+              <div className="p-3 rounded-xl bg-cove-noir text-cove-ivory flex flex-wrap items-center justify-between gap-3 border border-cove-plum/40">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <span className={`w-2.5 h-2.5 rounded-full ${staffCall.callState === 'connected' ? 'bg-emerald-400 animate-pulse' : staffCall.callState === 'error' ? 'bg-rose-400' : 'bg-amber-400 animate-ping'}`} />
+                  <p className="font-semibold">
+                    {staffCall.callState === 'calling' && `Ringing patient (${staffCall.activeJourneyId})…`}
+                    {staffCall.callState === 'connecting' && `Connecting 2-way WebRTC audio…`}
+                    {staffCall.callState === 'connected' && `Live 2-Way Voice Call (${staffCall.activeJourneyId})`}
+                    {staffCall.callState === 'error' && (staffCall.errorMsg || 'Call failed')}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={staffCall.toggleMute}
+                    className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1.5"
+                  >
+                    {staffCall.isMuted ? <MicOff size={13} /> : <Mic size={13} />}
+                    {staffCall.isMuted ? 'Unmute' : 'Mute'}
+                  </button>
+                  <button
+                    onClick={staffCall.endCall}
+                    className="px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs flex items-center gap-1.5"
+                  >
+                    <PhoneOff size={13} /> End Call
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[340px] overflow-y-auto pr-1">
+              {escalations.length === 0 ? (
+                <div className="col-span-2 p-5 text-center text-xs text-cove-mauve">
+                  No active escalations. Urgent or critical patient calls will appear here for supervisor dispatch.
+                </div>
+              ) : (
+                escalations.slice(0, 8).map((esc) => (
+                  <div
+                    key={esc.escalation_id}
+                    className={`p-3.5 rounded-xl border space-y-2 ${
+                      esc.urgency === 'CRITICAL'
+                        ? 'bg-cove-alert-soft/50 border-cove-alert/35'
+                        : 'bg-cove-ivory/75 border-cove-mauve/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className={esc.urgency === 'CRITICAL' ? 'badge-cove-critical' : 'badge-cove-urgent'}>
+                          {esc.urgency}
+                        </span>
+                        <span className="font-mono text-[11px] text-cove-mauve">{esc.escalation_id}</span>
+                      </div>
+                      <span className="text-[11px] font-mono text-cove-plum">{esc.status}</span>
+                    </div>
+                    <p className="text-xs font-semibold text-cove-noir">{esc.reason}</p>
+                    <p className="text-[11px] text-cove-plum line-clamp-2">{esc.staff_notes || `Journey ${esc.journey_id}`}</p>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {esc.status !== 'RESOLVED' && (
+                        <button
+                          onClick={() => handleTakeOverInDesk(esc.escalation_id)}
+                          className="btn-cove-plum !rounded-full !py-1 !px-3 text-xs"
+                        >
+                          Take Over in Desk
+                        </button>
+                      )}
+                      {esc.status !== 'RESOLVED' && (
+                        <button
+                          onClick={() => staffCall.startCall(esc.journey_id, staffName)}
+                          disabled={staffCall.callState !== 'idle'}
+                          className="btn-cove-sand !rounded-full !py-1 !px-3 text-xs disabled:opacity-50"
+                        >
+                          <PhoneCall size={12} /> Call Patient
+                        </button>
+                      )}
+                      {userRole === 'staff' && onSelectJourney && (
+                        <button
+                          onClick={() => onSelectJourney('journey_a', esc.journey_id)}
+                          className="btn-cove-ghost !rounded-full !py-1 !px-3 text-xs"
+                        >
+                          <Eye size={12} /> Open in Desk
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Left 7 cols: Live Calls + OPD Queues */}

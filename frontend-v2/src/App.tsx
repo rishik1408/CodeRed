@@ -95,16 +95,34 @@ export default function App() {
   return <CoveConsole user={user} onLogout={logout} />
 }
 
-function defaultTabForRole(role: AuthUser['role']): ConsoleTab {
+function defaultTabForRole(role: AuthUser['role'], email?: string): ConsoleTab {
+  const lower = (email || '').trim().toLowerCase()
+  if (lower.endsWith('@covesupervisor.in')) return 'supervisor'
+  if (lower.endsWith('@covestaff.in')) return 'operations'
   if (role === 'nurse') return 'triage'
   if (role === 'admin') return 'admin_ops'
   return 'operations'
 }
 
+interface DeskQueueItem {
+  queue_id: string
+  escalation_id: string
+  journey_id: string
+  patient_id?: string | null
+  patient_name: string
+  urgency: string
+  reason: string
+  assigned_by: string
+  assigned_to: string
+  status: string
+  notes: string
+  created_at: string
+}
+
 function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
   const isPatient = user.role === 'patient'
   const isAdmin = user.role === 'admin'
-  const [currentTab, setCurrentTab] = useState<ConsoleTab>(defaultTabForRole(user.role))
+  const [currentTab, setCurrentTab] = useState<ConsoleTab>(defaultTabForRole(user.role, user.email))
   const [isTabLoading, setIsTabLoading] = useState(false)
   const [tabReloadNonce, setTabReloadNonce] = useState(0)
 
@@ -125,8 +143,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   }, [isTabLoading, currentTab, tabReloadNonce])
 
   useEffect(() => {
-    setCurrentTab(defaultTabForRole(user.role))
-  }, [user.user_id, user.role])
+    setCurrentTab(defaultTabForRole(user.role, user.email))
+  }, [user.user_id, user.role, user.email])
   const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('journey_a')
   const [journeyData, setJourneyData] = useState<CoveJourneyData>(SAMPLE_JOURNEYS.journey_a)
   const [isSafetyDrawerOpen, setIsSafetyDrawerOpen] = useState(false)
@@ -174,7 +192,10 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const ttsEnabledRef = useRef(ttsEnabled)
   const interimRef = useRef(interimTranscript)
   const patientCall = useWebRtcCall('patient')
+  const staffDeskCall = useWebRtcCall('staff')
   const [incomingStaffCall, setIncomingStaffCall] = useState<{ journeyId: string; staffName: string } | null>(null)
+  const [deskQueue, setDeskQueue] = useState<DeskQueueItem[]>([])
+  const [deskAlert, setDeskAlert] = useState<DeskQueueItem | null>(null)
 
   useEffect(() => {
     elevenLabsConfiguredRef.current = elevenLabsConfigured
@@ -221,13 +242,36 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     loadVoiceSetup()
   }, [loadVoiceSetup])
 
+  const loadDeskQueue = useCallback(() => {
+    if (isPatient || isStaticPagesHost()) return
+    api<{ queue: DeskQueueItem[] }>('/api/desk-queue')
+      .then((res) => {
+        if (Array.isArray(res?.queue)) setDeskQueue(res.queue)
+      })
+      .catch(() => {})
+  }, [isPatient])
+
+  useEffect(() => {
+    loadDeskQueue()
+  }, [loadDeskQueue])
+
   // Global Supervisor WebSocket for Front Desk Reception Console notifications
-  const onSupervisorWs = useCallback((data: unknown) => {
-    const msg = data as { type?: string; payload?: Record<string, unknown> }
-    if (msg.type === 'escalation_alert') {
-      setIsSafetyDrawerOpen(true)
-    }
-  }, [])
+  const onSupervisorWs = useCallback(
+    (data: unknown) => {
+      const msg = data as { type?: string; payload?: Record<string, unknown> }
+      if (msg.type === 'escalation_alert') {
+        setIsSafetyDrawerOpen(true)
+      } else if (msg.type === 'desk_takeover_queued' && msg.payload) {
+        const item = msg.payload as unknown as DeskQueueItem
+        setDeskAlert(item)
+        setDeskQueue((prev) => [item, ...prev.filter((q) => q.queue_id !== item.queue_id)])
+      } else if (msg.type === 'desk_queue_updated' && msg.payload) {
+        const item = msg.payload as unknown as DeskQueueItem
+        setDeskQueue((prev) => prev.map((q) => (q.queue_id === item.queue_id ? item : q)))
+      }
+    },
+    []
+  )
   useWebSocket('/ws/supervisor', onSupervisorWs, !isPatient && currentTab === 'operations')
 
   const stopAllSpeech = useCallback(() => {
@@ -1198,6 +1242,101 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               activeStageId={journeyData.activeStageId}
               onSelectStage={handleSelectStage}
             />
+
+            {/* Supervisor Desk Takeover Notification + Reception Desk Queue */}
+            {(deskAlert || deskQueue.some((q) => q.status !== 'COMPLETED')) && (
+              <div className="max-w-[1680px] w-full mx-auto px-5 sm:px-8 pt-3 space-y-2">
+                {deskAlert && (
+                  <div className="rounded-xl bg-amber-500/15 border border-amber-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
+                      <span className="font-semibold text-cove-noir">
+                        Supervisor Takeover Alert ({deskAlert.queue_id}): {deskAlert.patient_name} — {deskAlert.reason}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={async () => {
+                          await api(`/api/desk-queue/${deskAlert.queue_id}/action`, {
+                            method: 'POST',
+                            body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
+                          }).catch(() => {})
+                          handleSelectJourney('journey_a', deskAlert.journey_id)
+                          setDeskAlert(null)
+                        }}
+                        className="btn-cove-plum !rounded-full !py-1 !px-3 text-xs"
+                      >
+                        Open in Desk
+                      </button>
+                      <button
+                        onClick={() => setDeskAlert(null)}
+                        className="btn-cove-ghost !rounded-full !py-1 !px-2.5 text-xs"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {deskQueue.some((q) => q.status !== 'COMPLETED') && (
+                  <div className="rounded-xl bg-cove-ivory/90 border border-cove-mauve/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-mono uppercase tracking-wider text-cove-plum font-semibold">
+                        Reception Desk Queue ({deskQueue.filter((q) => q.status !== 'COMPLETED').length})
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {deskQueue
+                        .filter((q) => q.status !== 'COMPLETED')
+                        .slice(0, 5)
+                        .map((item) => (
+                          <div
+                            key={item.queue_id}
+                            className="flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-cove-mauve/25 text-xs"
+                          >
+                            <span className={item.urgency === 'CRITICAL' ? 'text-rose-600 font-bold' : 'text-amber-700 font-semibold'}>
+                              {item.urgency}
+                            </span>
+                            <span className="font-medium text-cove-noir">{item.patient_name}</span>
+                            <span className="font-mono text-[10px] text-cove-mauve">{item.status}</span>
+                            <button
+                              onClick={async () => {
+                                await api(`/api/desk-queue/${item.queue_id}/action`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
+                                }).catch(() => {})
+                                handleSelectJourney('journey_a', item.journey_id)
+                              }}
+                              className="text-cove-plum hover:underline font-semibold"
+                            >
+                              Take
+                            </button>
+                            <button
+                              onClick={() => staffDeskCall.startCall(item.journey_id, user.full_name)}
+                              disabled={staffDeskCall.callState !== 'idle'}
+                              className="text-emerald-700 hover:underline font-semibold disabled:opacity-40"
+                            >
+                              Call
+                            </button>
+                            <button
+                              onClick={async () => {
+                                await api(`/api/desk-queue/${item.queue_id}/action`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ action: 'complete', staff_name: user.full_name }),
+                                }).catch(() => {})
+                                loadDeskQueue()
+                              }}
+                              className="text-cove-mauve hover:text-cove-noir"
+                            >
+                              Done
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
 

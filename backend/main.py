@@ -592,6 +592,118 @@ async def update_escalation(escalation_id: str, req: EscalationActionReq) -> dic
     return {"ok": True, "escalation": updated}
 
 
+class DeskTakeoverReq(BaseModel):
+    staff_name: str = "Shift Supervisor"
+    notes: str = ""
+
+
+class DeskQueueActionReq(BaseModel):
+    action: str  # start | complete
+    staff_name: str = "Reception Desk"
+    notes: str = ""
+
+
+@app.get("/api/desk-queue")
+def list_desk_queue() -> dict[str, Any]:
+    with db_session() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM desk_handoff_queue ORDER BY CASE WHEN status = 'WAITING' THEN 0 WHEN status = 'IN_PROGRESS' THEN 1 ELSE 2 END, created_at DESC LIMIT 50"
+            ).fetchall()
+        ]
+    return {"queue": rows}
+
+
+@app.post("/api/escalations/{escalation_id}/takeover-desk")
+async def takeover_in_desk(escalation_id: str, req: DeskTakeoverReq) -> dict[str, Any]:
+    now = utc_now_iso()
+    with db_session() as conn:
+        esc_row = conn.execute("SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)).fetchone()
+        if not esc_row:
+            raise HTTPException(status_code=404, detail="Escalation not found")
+        esc = dict(esc_row)
+
+        patient_name = ""
+        if esc.get("patient_id"):
+            pat = conn.execute("SELECT full_name FROM patients WHERE patient_id = ?", (esc["patient_id"],)).fetchone()
+            if pat:
+                patient_name = pat["full_name"]
+        if not patient_name:
+            try:
+                ext = json.loads(esc.get("extracted_data_json") or "{}")
+                patient_name = ext.get("full_name") or ext.get("patient_name") or ""
+            except Exception:
+                patient_name = ""
+
+        conn.execute(
+            "UPDATE escalations SET status = 'CLAIMED', assigned_staff = ?, staff_notes = ?, updated_at = ? WHERE escalation_id = ?",
+            (req.staff_name, req.notes or "Handed over to Reception Desk", now, escalation_id),
+        )
+        updated_esc = dict(conn.execute("SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)).fetchone())
+
+        existing_q = conn.execute(
+            "SELECT * FROM desk_handoff_queue WHERE escalation_id = ? AND status IN ('WAITING', 'IN_PROGRESS')",
+            (escalation_id,),
+        ).fetchone()
+        if existing_q:
+            queue_item = dict(existing_q)
+        else:
+            queue_id = f"DSK-{uuid.uuid4().hex[:6].upper()}"
+            conn.execute(
+                "INSERT INTO desk_handoff_queue "
+                "(queue_id, escalation_id, journey_id, patient_id, patient_name, urgency, reason, assigned_by, assigned_to, status, notes, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 'WAITING', ?, ?, ?)",
+                (
+                    queue_id,
+                    escalation_id,
+                    esc["journey_id"],
+                    esc.get("patient_id"),
+                    patient_name or "Walk-in / Voice Caller",
+                    esc["urgency"],
+                    esc["reason"],
+                    req.staff_name,
+                    req.notes or "Take over in Reception Desk",
+                    now,
+                    now,
+                ),
+            )
+            queue_item = dict(conn.execute("SELECT * FROM desk_handoff_queue WHERE queue_id = ?", (queue_id,)).fetchone())
+
+    log_audit(
+        esc["journey_id"],
+        "ESCALATION_DESK_TAKEOVER",
+        req.staff_name,
+        "INFO",
+        {"escalation_id": escalation_id, "queue_id": queue_item["queue_id"]},
+    )
+    await ws_hub.broadcast_supervisor("escalation_updated", updated_esc)
+    await ws_hub.broadcast_supervisor("desk_takeover_queued", queue_item)
+    return {"ok": True, "escalation": updated_esc, "queue_item": queue_item}
+
+
+@app.post("/api/desk-queue/{queue_id}/action")
+async def update_desk_queue_item(queue_id: str, req: DeskQueueActionReq) -> dict[str, Any]:
+    new_status = "IN_PROGRESS" if req.action == "start" else "COMPLETED"
+    now = utc_now_iso()
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM desk_handoff_queue WHERE queue_id = ?", (queue_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Desk queue item not found")
+        conn.execute(
+            "UPDATE desk_handoff_queue SET status = ?, assigned_to = ?, notes = CASE WHEN ? != '' THEN ? ELSE notes END, updated_at = ? WHERE queue_id = ?",
+            (new_status, req.staff_name, req.notes, req.notes, now, queue_id),
+        )
+        updated = dict(conn.execute("SELECT * FROM desk_handoff_queue WHERE queue_id = ?", (queue_id,)).fetchone())
+        if new_status == "COMPLETED" and updated.get("escalation_id"):
+            conn.execute(
+                "UPDATE escalations SET status = 'RESOLVED', assigned_staff = ?, updated_at = ? WHERE escalation_id = ? AND status != 'RESOLVED'",
+                (req.staff_name, now, updated["escalation_id"]),
+            )
+    await ws_hub.broadcast_supervisor("desk_queue_updated", updated)
+    return {"ok": True, "queue_item": updated}
+
+
 @app.get("/api/audit-logs")
 def get_audit_logs(limit: int = 80) -> dict[str, Any]:
     with db_session() as conn:
@@ -1011,12 +1123,14 @@ def register_user(req: RegisterReq) -> dict[str, Any]:
     uid = f"USR-{uuid.uuid4().hex[:6].upper()}"
     hashed = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
+    role = "staff" if (email.endswith("@covesupervisor.in") or email.endswith("@covestaff.in")) else "patient"
+    dept = "Supervisor Operations" if email.endswith("@covesupervisor.in") else ("Reception Desk" if email.endswith("@covestaff.in") else "Patient Portal")
     try:
         with db_session() as conn:
             conn.execute(
                 "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
-                "VALUES (?, ?, ?, 'patient', 'Patient Portal', ?, ?, ?, ?)",
-                (uid, email, req.full_name.strip(), patient_id, digits, hashed, utc_now_iso()),
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (uid, email, req.full_name.strip(), role, dept, patient_id, digits, hashed, utc_now_iso()),
             )
             row = dict(conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone())
     except DB_INTEGRITY_ERRORS:
