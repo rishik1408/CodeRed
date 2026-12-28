@@ -236,6 +236,7 @@ CREATE TABLE IF NOT EXISTS users (
     department TEXT NOT NULL DEFAULT 'Front Desk',
     patient_id TEXT,
     phone TEXT,
+    dob TEXT DEFAULT '',
     hashed_password TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -455,6 +456,7 @@ POSTGRES_SCHEMA_STATEMENTS: list[str] = [
         department TEXT NOT NULL DEFAULT 'Front Desk',
         patient_id TEXT,
         phone TEXT,
+        dob TEXT DEFAULT '',
         hashed_password TEXT NOT NULL,
         created_at TEXT NOT NULL
     )
@@ -701,6 +703,8 @@ def init_db(db_path: Path | None = None, reset: bool = False) -> None:
             conn.execute("ALTER TABLE users ADD COLUMN patient_id TEXT")
         if "phone" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+        if "dob" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN dob TEXT DEFAULT ''")
 
         existing_doctors = conn.execute("SELECT COUNT(*) FROM doctors").fetchone()[0]
         if existing_doctors == 0:
@@ -947,8 +951,16 @@ def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any
     appts_raw = bundle.get("appointments") or []
 
     if force_replace:
+        preserved_patients = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT p.* FROM patients p JOIN users u ON u.patient_id = p.patient_id"
+            ).fetchall()
+        ]
         for tbl in ("appointments", "doctor_slots", "billing_and_reports", "department_queues", "doctors", "patients"):
             conn.execute(f"DELETE FROM {tbl}")
+    else:
+        preserved_patients = []
 
     doc_by_uuid = {d["id"]: d for d in doctors_raw if d.get("id")}
     pat_by_uuid = {p["id"]: p for p in patients_raw if p.get("id")}
@@ -968,6 +980,24 @@ def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any
     _ensure_upcoming_slots(conn)
 
     pat_rows = [medicore_client.map_patient_row(p, now) for p in patients_raw]
+    seen_pids = {row[0] for row in pat_rows}
+    for pp in preserved_patients:
+        if pp["patient_id"] not in seen_pids:
+            pat_rows.append((
+                pp["patient_id"],
+                pp["full_name"],
+                pp["phone"],
+                pp["dob"],
+                pp.get("gender") or "Unspecified",
+                pp.get("preferred_language") or "en",
+                pp.get("aadhaar_last4") or "",
+                pp.get("insurance_tpa") or "Self-Pay",
+                pp.get("emergency_contact_name") or "",
+                pp.get("emergency_contact_phone") or "",
+                pp.get("allergies") or "None reported",
+                pp.get("created_at") or now,
+            ))
+            seen_pids.add(pp["patient_id"])
     if pat_rows:
         conn.executemany(
             "INSERT INTO patients VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -1020,7 +1050,7 @@ def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any
         "source": source,
         "synced_at": now,
         "doctors": len(doc_rows),
-        "patients": len(pat_rows),
+        "patients": len(patients_raw),
         "appointments": len(appt_rows),
         "beds": len(bundle.get("beds") or []),
         "admissions": len(bundle.get("admissions") or []),

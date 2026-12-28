@@ -99,7 +99,7 @@ export default function PatientVoiceScreen() {
       <HexGridBackdrop variant="light" />
       <SafeAreaView className="flex-1" edges={['top']}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           className="flex-1"
         >
           {/* Header Bar */}
@@ -394,77 +394,83 @@ export default function PatientVoiceScreen() {
         onRequestClose={() => setDrawerOpen(false)}
       >
         <SafeAreaView className="flex-1 bg-alabaster">
-          <View className="px-5 py-3.5 bg-white border-b border-mauve/20 flex-row items-center justify-between">
-            <View>
-              <Text className="text-base font-bold text-noir">
-                Conversation Transcript
-              </Text>
-              <Text className="text-xs text-mauve">
-                Journey {journeyId || 'Initializing'} · Zero-Repeat Verified
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => setDrawerOpen(false)}
-              className="p-2 rounded-full bg-ivory"
-            >
-              <X size={18} color="#1A0F1F" />
-            </Pressable>
-          </View>
-
-          <ScrollView
-            ref={scrollRef}
-            onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-            className="flex-1 px-4"
-            contentContainerClassName="py-4 gap-3"
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            className="flex-1"
           >
-            {messages.map((m) => {
-              const isPatient = m.speaker === 'patient';
-              return (
-                <View
-                  key={m.id}
-                  className={`max-w-[85%] rounded-2xl px-4 py-3 ${
-                    isPatient
-                      ? 'self-end bg-noir'
-                      : 'self-start bg-white border border-mauve/20 shadow-sm'
-                  }`}
-                >
-                  <Text
-                    className={`text-[10px] font-bold uppercase tracking-wider mb-1 ${
-                      isPatient ? 'text-sand/80' : 'text-plum'
-                    }`}
-                  >
-                    {isPatient ? 'You' : 'Asha'}
-                    {m.latencyMs ? ` · ${Math.round(m.latencyMs)}ms` : ''}
-                  </Text>
-                  <Text
-                    className={`text-sm leading-5 ${
-                      isPatient ? 'text-alabaster' : 'text-noir'
-                    }`}
-                  >
-                    {m.text}
-                  </Text>
-                </View>
-              );
-            })}
-          </ScrollView>
+            <View className="px-5 py-3.5 bg-white border-b border-mauve/20 flex-row items-center justify-between">
+              <View>
+                <Text className="text-base font-bold text-noir">
+                  Conversation Transcript
+                </Text>
+                <Text className="text-xs text-mauve">
+                  Journey {journeyId || 'Initializing'} · Zero-Repeat Verified
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setDrawerOpen(false)}
+                className="p-2 rounded-full bg-ivory"
+              >
+                <X size={18} color="#1A0F1F" />
+              </Pressable>
+            </View>
 
-          <View className="px-4 py-3 bg-white border-t border-mauve/20 flex-row items-center gap-2">
-            <TextInput
-              value={inputText}
-              onChangeText={setInputText}
-              onSubmitEditing={handleSendText}
-              placeholder="Message Asha in English or Hinglish…"
-              placeholderTextColor="#8A7385"
-              returnKeyType="send"
-              className="flex-1 bg-alabaster border border-mauve/25 rounded-2xl px-3.5 py-2.5 text-sm text-noir"
-            />
-            <Pressable
-              onPress={handleSendText}
-              className="p-2.5 rounded-2xl bg-plum active:opacity-85"
+            <ScrollView
+              ref={scrollRef}
+              onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+              keyboardShouldPersistTaps="handled"
+              className="flex-1 px-4"
+              contentContainerClassName="py-4 gap-3"
             >
-              <Send size={18} color="#FFFFFF" />
-            </Pressable>
-          </View>
+              {messages.map((m) => {
+                const isPatient = m.speaker === 'patient';
+                return (
+                  <View
+                    key={m.id}
+                    className={`max-w-[85%] rounded-2xl px-4 py-3 ${
+                      isPatient
+                        ? 'self-end bg-noir'
+                        : 'self-start bg-white border border-mauve/20 shadow-sm'
+                    }`}
+                  >
+                    <Text
+                      className={`text-[10px] font-bold uppercase tracking-wider mb-1 ${
+                        isPatient ? 'text-sand/80' : 'text-plum'
+                      }`}
+                    >
+                      {isPatient ? 'You' : 'Asha'}
+                      {m.latencyMs ? ` · ${Math.round(m.latencyMs)}ms` : ''}
+                    </Text>
+                    <Text
+                      className={`text-sm leading-5 ${
+                        isPatient ? 'text-alabaster' : 'text-noir'
+                      }`}
+                    >
+                      {m.text}
+                    </Text>
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            <View className="px-4 py-3 bg-white border-t border-mauve/20 flex-row items-center gap-2">
+              <TextInput
+                value={inputText}
+                onChangeText={setInputText}
+                onSubmitEditing={handleSendText}
+                placeholder="Message Asha in English or Hinglish…"
+                placeholderTextColor="#8A7385"
+                returnKeyType="send"
+                className="flex-1 bg-alabaster border border-mauve/25 rounded-2xl px-3.5 py-2.5 text-sm text-noir"
+              />
+              <Pressable
+                onPress={handleSendText}
+                className="p-2.5 rounded-2xl bg-plum active:opacity-85"
+              >
+                <Send size={18} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
     </View>

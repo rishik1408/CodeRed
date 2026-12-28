@@ -28,6 +28,7 @@ import SignalOrb, { type SignalOrbState } from '../components/SignalOrb'
 import { DsTag } from '../components/ds'
 import type { CoveJourneyData, TurnDialogue } from '../data/coveJourneys'
 import type { SttMode } from '../hooks/useVoice'
+import type { LiveConnectionState } from '../hooks/useGeminiLive'
 import {
   api,
   isStaticPagesHost,
@@ -61,6 +62,9 @@ interface PatientPortalViewProps {
   selectedVoiceId: string
   onSelectVoice: (voiceId: string) => void
   elevenLabsConfigured: boolean
+  geminiLiveConfigured?: boolean
+  geminiLiveState?: LiveConnectionState
+  geminiLiveAiSpeaking?: boolean
   onOpenVoiceSettings: () => void
   whatsAppMessages: WhatsAppMessage[]
   verifiedStageIndex?: number
@@ -140,6 +144,9 @@ export default function PatientPortalView({
   selectedVoiceId,
   onSelectVoice,
   elevenLabsConfigured,
+  geminiLiveConfigured = false,
+  geminiLiveState = 'disconnected',
+  geminiLiveAiSpeaking = false,
   onOpenVoiceSettings,
   whatsAppMessages,
   verifiedStageIndex,
@@ -186,8 +193,10 @@ export default function PatientPortalView({
     }
   }, [journey.dialogue, interimTranscript])
 
-  const isSpeaking = journey.turnStatus === 'speaking'
-  const isThinking = journey.turnStatus === 'thinking'
+  const isLiveDuplex = geminiLiveConfigured && geminiLiveState === 'live'
+  const isLiveConnecting = geminiLiveConfigured && geminiLiveState === 'connecting'
+  const isSpeaking = geminiLiveAiSpeaking || journey.turnStatus === 'speaking'
+  const isThinking = isLiveConnecting || journey.turnStatus === 'thinking'
   const isEscalated = journey.escalation.isActive || journey.turnStatus === 'escalated'
   const firstName = user.full_name.split(' ')[0] || user.full_name
   const maskedPhone = user.phone ? `••••••${user.phone.slice(-4)}` : 'Profile Linked'
@@ -435,7 +444,13 @@ export default function PatientPortalView({
                   Profile Recognized: {firstName} ({maskedPhone})
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[10px]">
-                  {elevenLabsConfigured ? 'ElevenLabs Voice' : 'Browser Voice'}
+                  {geminiLiveConfigured
+                    ? isLiveDuplex
+                      ? 'Gemini Live · Full-Duplex'
+                      : 'Gemini Live · Speech-to-Speech'
+                    : elevenLabsConfigured
+                    ? 'ElevenLabs Voice'
+                    : 'Browser Voice'}
                 </span>
               </div>
 
@@ -480,15 +495,21 @@ export default function PatientPortalView({
               </div>
 
               <h1 className="font-display text-lg sm:text-xl font-bold text-white mt-1">
-                {isTranscribing
+                {isLiveConnecting
+                  ? 'Connecting Gemini Live Speech Session…'
+                  : isTranscribing
                   ? 'Understanding what you said…'
                   : isThinking
                   ? 'Asha is checking hospital records…'
                   : isSpeaking
-                  ? 'Asha is speaking…'
+                  ? isLiveDuplex
+                    ? 'Asha is speaking (interrupt anytime)…'
+                    : 'Asha is speaking…'
                   : isLiveMicActive
-                  ? 'Listening'
-                  : `Namaste ${firstName}! Tap the mic and just speak`}
+                  ? isLiveDuplex
+                    ? 'Live Full-Duplex Call · Speak naturally'
+                    : 'Listening'
+                  : `Namaste ${firstName}! Tap the orb to start Gemini Live voice`}
               </h1>
               <p className="text-[11px] text-cove-ivory/75 max-w-md mt-0.5">
                 Because you are logged in, Asha already knows your name, phone, and profile — just state what you need.
@@ -507,7 +528,7 @@ export default function PatientPortalView({
                     Mic Off
                   </button>
                 )}
-                {isLiveMicActive && sttMode === 'elevenlabs_recorder' && (
+                {isLiveMicActive && !geminiLiveConfigured && sttMode === 'elevenlabs_recorder' && (
                   <button
                     type="button"
                     onClick={onCommitRecordedTurn}
@@ -604,8 +625,9 @@ export default function PatientPortalView({
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && sendTypedTurn()}
+                enterKeyHint="send"
                 placeholder="Or type a message if you cannot use your mic right now…"
-                className="flex-1 bg-transparent text-[13px] text-cove-noir placeholder-cove-mauve/65 focus:outline-none"
+                className="flex-1 bg-transparent text-[16px] sm:text-[13px] text-cove-noir placeholder-cove-mauve/65 focus:outline-none"
               />
               <button
                 type="button"
@@ -753,8 +775,9 @@ export default function PatientPortalView({
                       value={waInput}
                       onChange={(e) => setWaInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && sendWhatsApp()}
+                      enterKeyHint="send"
                       placeholder="Reply on WhatsApp (synced with your voice call)…"
-                      className="flex-1 bg-white border border-cove-mauve/35 rounded-lg px-3 py-2 text-xs text-cove-noir focus:outline-none focus:border-[#00a884]"
+                      className="flex-1 bg-white border border-cove-mauve/35 rounded-lg px-3 py-2 text-[16px] sm:text-xs text-cove-noir focus:outline-none focus:border-[#00a884]"
                     />
                     <button
                       type="button"

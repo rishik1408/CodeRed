@@ -274,7 +274,11 @@ export interface VoiceOption {
 }
 
 export interface VoiceConfig {
-  provider: 'elevenlabs' | 'browser'
+  provider: 'gemini_live' | 'elevenlabs' | 'browser'
+  gemini_live_configured?: boolean
+  gemini_live_model?: string
+  gemini_live_voice?: string
+  gemini_live_voices?: VoiceOption[]
   elevenlabs_configured: boolean
   voice_id: string
   model_id: string

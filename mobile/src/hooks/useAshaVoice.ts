@@ -382,9 +382,8 @@ export function useAshaVoice() {
 
       setInitializing(false);
 
-      // Voice-first experience: auto-speak greeting in background so UI is interactive immediately
-      setIsCallActive(true);
-      isCallActiveRef.current = true;
+      // Play welcome greeting if voice replies are enabled, without hijacking the microphone
+      // into an auto-listen loop while the user might want to type.
       void speakReply(welcome, preferredLanguage);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to start session with Asha');
@@ -417,6 +416,19 @@ export function useAshaVoice() {
       const cleaned = text.trim();
       if (!cleaned) return;
       setErrorBanner(null);
+
+      // Typing stops any active voice playback/recording cleanly so mic loop never clashes with text
+      if (orbStatusRef.current === 'speaking') {
+        interruptedNextTurnRef.current = true;
+      }
+      await stopPlayback();
+      if (isRecordingRef.current) {
+        try {
+          await recorder.stop();
+        } catch {
+          // ignore
+        }
+      }
 
       let activeJid = journeyIdRef.current;
       if (!activeJid) {
@@ -464,7 +476,7 @@ export function useAshaVoice() {
               } catch (e) {
                 reject(e);
               }
-            }, 25000);
+            }, 4000);
 
             pendingRestResolveRef.current = (wsRes) => {
               clearTimeout(fallbackTimer);
@@ -519,7 +531,7 @@ export function useAshaVoice() {
         setErrorBanner(err instanceof Error ? err.message : 'Failed to send turn to Asha');
       }
     },
-    [connectVoiceSocket, preferredLanguage, speakReply, user?.patient_id]
+    [connectVoiceSocket, preferredLanguage, recorder, speakReply, stopPlayback, user?.patient_id]
   );
 
   const stopRecordingAndSend = useCallback(async () => {

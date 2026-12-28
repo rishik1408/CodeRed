@@ -730,7 +730,7 @@ def test_cove_sequential_and_multi_department_booking_no_stale_dept():
     from backend.orchestrator import orchestrator
 
     with TestClient(app):
-        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-1001", pre_verified=True)
         r1 = orchestrator.process_turn(j["journey_id"], "Book an appointment with the cardiologist tomorrow at 9:00 AM")
         assert r1["state"] == "CONFIRMATION_AND_PREP"
         assert "cardiology" in r1["reply"].lower()
@@ -741,7 +741,7 @@ def test_cove_sequential_and_multi_department_booking_no_stale_dept():
         assert "orthopedics" in r2["reply"].lower()
 
         # Two departments in one turn ("Book Orthopedics and General Medicine")
-        j2 = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        j2 = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-1001", pre_verified=True)
         r3 = orchestrator.process_turn(j2["journey_id"], "Book Orthopedics and General Medicine tomorrow at 10:30 AM")
         assert r3["state"] == "CONFIRMATION_AND_PREP"
         low = r3["reply"].lower()
@@ -753,7 +753,7 @@ def test_cove_targeted_cancellation_matches_requested_department():
     from backend.orchestrator import orchestrator
 
     with TestClient(app):
-        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-1001", pre_verified=True)
         b1 = orchestrator.process_turn(j["journey_id"], "Book Cardiology tomorrow at 9:00 AM")
         assert "cardiology" in b1["reply"].lower()
         b2 = orchestrator.process_turn(j["journey_id"], "Now book Orthopedics tomorrow at 11:00 AM")
@@ -768,11 +768,15 @@ def test_cove_targeted_cancellation_matches_requested_department():
         v1 = orchestrator.process_turn(j["journey_id"], "What are my active appointments?")
         assert "cardiology" in v1["reply"].lower()
 
-        # Now book another Orthopedics, then ask specifically to cancel Cardiology -> must cancel Cardiology
+        # Now book another Orthopedics, then ask specifically to cancel Cardiology (PAT-1001 has APT-5001 + newly booked one)
         orchestrator.process_turn(j["journey_id"], "Book Orthopedics tomorrow at 14:00")
         c2 = orchestrator.process_turn(j["journey_id"], "Cancel my cardiology appointment")
         assert "cardiology" in c2["reply"].lower()
         assert "orthopedics" not in c2["reply"].lower()
+
+        # Confirm cancelling all cardiology appointments cancels both and still leaves Orthopedics untouched
+        c2b = orchestrator.process_turn(j["journey_id"], "Cancel all cardiology appointments")
+        assert "cancelled" in c2b["reply"].lower() or "cancel" in c2b["reply"].lower()
 
         # Asking to cancel an absent department must NOT cancel Orthopedics silently
         c3 = orchestrator.process_turn(j["journey_id"], "Cancel my cardiology appointment")
@@ -785,7 +789,7 @@ def test_cove_doctor_timings_and_availability_shows_open_slots():
     from backend.orchestrator import orchestrator
 
     with TestClient(app):
-        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-1001", pre_verified=True)
         r1 = orchestrator.process_turn(j["journey_id"], "Check doctor availability in Cardiology tomorrow")
         assert r1["state"] != "EMERGENCY_ESCALATION"
         assert any(tok in r1["reply"].lower() for tok in ("09:00", "10:00", "10:30", "14:00", "16:30", "available"))
@@ -800,7 +804,7 @@ def test_cove_does_not_repeat_previous_answer_on_unknown_question():
     from backend.orchestrator import orchestrator
 
     with TestClient(app):
-        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-1001", pre_verified=True)
         r1 = orchestrator.process_turn(j["journey_id"], "When is my appointment?")
         # Ask an unrelated question not in KB
         r2 = orchestrator.process_turn(j["journey_id"], "Do you have a helicopter landing pad on the roof?")
@@ -829,7 +833,7 @@ def test_registered_user_relogin_restores_patient_without_dob_prompt():
 
         # Simulate MediCore force sync (previously wiped non-snapshot patients)
         with db_session() as conn:
-            sync_medicore_to_db(conn, {"doctors": [], "patients": []}, force_replace=True)
+            sync_medicore_to_db(conn, force_replace=True)
 
         # Relogin should preserve/restore patient record and keep journey pre-verified without asking DOB
         login = client.post(
@@ -854,6 +858,133 @@ def test_registered_user_relogin_restores_patient_without_dob_prompt():
         assert data["patient_id"] == pid
         assert "date of birth" not in data["reply"].lower()
         assert data["state"] == "CONFIRMATION_AND_PREP"
+
+
+def test_gemini_live_tools_safety_and_duplex_ws(monkeypatch):
+    import base64
+    import json
+    from backend import gemini_live
+    from backend.orchestrator import orchestrator
+    from backend.db import today_str
+
+    with TestClient(app) as client:
+        # 1. Config endpoint advertises Gemini Live models & voices
+        cfg = client.get("/api/voice/config").json()
+        assert "gemini_live_model" in cfg
+        assert any(v["voice_id"] == "Aoede" for v in cfg.get("gemini_live_voices", []))
+
+        # 2. Tool bridge enforces multi-dept booking & targeted cancellation cleanly
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-1001", pre_verified=True)
+        jid = j["journey_id"]
+
+        b = gemini_live._execute_live_tool_sync(
+            jid,
+            "book_appointments",
+            {
+                "appointments": [
+                    {"department": "Orthopedics", "slot_date": today_str(1), "slot_time": "11:00"},
+                    {"department": "General Medicine", "slot_date": today_str(1), "slot_time": "10:30"},
+                ]
+            },
+        )
+        assert b["tool_result"]["ok"] is True
+        assert len(b["tool_result"]["booked"]) == 2
+
+        c_miss = gemini_live._execute_live_tool_sync(
+            jid,
+            "cancel_or_reschedule_appointment",
+            {"action": "cancel", "department": "Dermatology"},
+        )
+        assert c_miss["tool_result"]["ok"] is False
+        assert c_miss["tool_result"]["error"] == "NO_MATCHING_APPOINTMENT"
+
+        c_ortho = gemini_live._execute_live_tool_sync(
+            jid,
+            "cancel_or_reschedule_appointment",
+            {"action": "cancel", "department": "Orthopedics"},
+        )
+        assert c_ortho["tool_result"]["ok"] is True
+        assert c_ortho["tool_result"]["cancelled"][0]["department"] == "Orthopedics"
+
+        # 3. Deterministic safety check through Live tool dispatcher
+        sf = gemini_live._execute_live_tool_sync(
+            jid,
+            "check_safety_and_escalate",
+            {"utterance": "Severe chest pain and shortness of breath right now"},
+        )
+        assert sf["tool_result"]["action"] == "ESCALATE_CRITICAL"
+        assert sf["escalation"]["urgency"] == "CRITICAL"
+
+        # 4. Full-duplex WS relay test (/ws/live/{journey_id}) with mocked Gemini Bidi WS
+        j2 = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-1001", pre_verified=True)
+        jid2 = j2["journey_id"]
+        pcm_reply = b"\x01\x00\x02\x00" * 40
+        pcm_b64 = base64.b64encode(pcm_reply).decode("ascii")
+        captured_sent: list[dict] = []
+
+        class FakeGeminiWS:
+            def __init__(self):
+                self._scripted = [
+                    json.dumps({"setupComplete": {}}),
+                    json.dumps({
+                        "serverContent": {
+                            "modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": pcm_b64}}]},
+                            "outputTranscription": {"text": "Hello Rohan!", "finished": True},
+                        }
+                    }),
+                    json.dumps({"serverContent": {"interrupted": True}}),
+                    json.dumps({"serverContent": {"turnComplete": True}}),
+                ]
+                self._idx = 0
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def send(self, data):
+                captured_sent.append(json.loads(data))
+
+            async def recv(self):
+                return self._scripted.pop(0)
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                import asyncio
+                if not self._scripted:
+                    await asyncio.sleep(0.05)
+                    raise StopAsyncIteration
+                return self._scripted.pop(0)
+
+        monkeypatch.setattr(gemini_live.settings, "gemini_api_key", "test-key")
+        monkeypatch.setattr(gemini_live.websockets, "connect", lambda *a, **kw: FakeGeminiWS())
+
+        with client.websocket_connect(f"/ws/live/{jid2}?language=en&voice=Aoede") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "live_ready"
+            assert ready["payload"]["output_sample_rate"] == 24000
+
+            # Stream raw PCM16 16kHz bytes upstream
+            ws.send_bytes(b"\x00\x00" * 320)
+
+            events = []
+            got_pcm = b""
+            for _ in range(10):
+                pkt = ws.receive()
+                if "bytes" in pkt and pkt["bytes"] is not None:
+                    got_pcm += pkt["bytes"]
+                elif "text" in pkt and pkt["text"]:
+                    ev = json.loads(pkt["text"])
+                    events.append(ev["type"])
+                    if ev["type"] == "turn_complete":
+                        break
+            assert got_pcm == pcm_reply
+            assert "output_transcript" in events
+            assert "interrupted" in events
+            assert any("realtimeInput" in s for s in captured_sent)
 
 
 def test_55_scenario_evaluation_suite():

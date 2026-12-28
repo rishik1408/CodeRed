@@ -7,11 +7,11 @@ import logging
 import os
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from backend.config import settings
 
@@ -50,8 +50,10 @@ class MediCoreClient:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._http = httpx.Client(timeout=6.0)
         self._token: str | None = None
         self._token_expires_at: float = 0.0
+        self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self.last_synced_at: str | None = None
         self.last_sync_source: str = "uninitialized"
         self.last_error: str | None = None
@@ -103,15 +105,11 @@ class MediCoreClient:
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(url, data=data_bytes, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                raw = resp.read().decode("utf-8").strip()
-                return json.loads(raw) if raw else None
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"MediCore Integration API {method} {path} failed ({exc.code}): {err_body}") from exc
+        resp = self._http.request(method, url, headers=headers, json=body)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"MediCore Integration API {method} {path} failed ({resp.status_code}): {resp.text[:300]}")
+        raw = resp.text.strip()
+        return json.loads(raw) if raw else None
 
     # ── Supabase Auth + REST fallback ───────────────────────────────────────────
 
@@ -122,18 +120,16 @@ class MediCoreClient:
                 return self._token
 
             url = f"{self.supabase_url}/auth/v1/token?grant_type=password"
-            payload = json.dumps({"email": self.email, "password": self.password}).encode("utf-8")
-            req = urllib.request.Request(
+            resp = self._http.post(
                 url,
-                data=payload,
-                method="POST",
                 headers={
                     "apikey": self.supabase_key,
                     "Content-Type": "application/json",
                 },
+                json={"email": self.email, "password": self.password},
             )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            resp.raise_for_status()
+            data = resp.json()
             self._token = data["access_token"]
             expires_in = int(data.get("expires_in") or 3600)
             self._token_expires_at = now + expires_in
@@ -157,40 +153,49 @@ class MediCoreClient:
         if prefer:
             headers["Prefer"] = prefer
 
-        data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(url, data=data_bytes, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                raw = resp.read().decode("utf-8").strip()
-                return json.loads(raw) if raw else None
-        except urllib.error.HTTPError as exc:
-            if exc.code == 401:
-                token = self._authenticate(force=True)
-                headers["Authorization"] = f"Bearer {token}"
-                req2 = urllib.request.Request(url, data=data_bytes, method=method, headers=headers)
-                with urllib.request.urlopen(req2, timeout=10) as resp:
-                    raw = resp.read().decode("utf-8").strip()
-                    return json.loads(raw) if raw else None
-            err_body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"MediCore Supabase {method} {path} failed ({exc.code}): {err_body}") from exc
+        resp = self._http.request(method, url, headers=headers, json=body)
+        if resp.status_code == 401:
+            token = self._authenticate(force=True)
+            headers["Authorization"] = f"Bearer {token}"
+            resp = self._http.request(method, url, headers=headers, json=body)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"MediCore Supabase {method} {path} failed ({resp.status_code}): {resp.text[:300]}")
+        raw = resp.text.strip()
+        return json.loads(raw) if raw else None
 
     # ── Read endpoints (Integration API first, Supabase fallback) ───────────────
 
-    def list_doctors(self) -> list[dict[str, Any]]:
+    def list_doctors(self, use_cache: bool = False) -> list[dict[str, Any]]:
+        if use_cache:
+            cached = self._cache.get("doctors")
+            if cached and time.time() - cached[0] < 120.0:
+                return cached[1]
         if self.integration_api_key:
             try:
-                return _unwrap_list(self._integration_request("GET", "doctors"), "doctors")
+                rows = _unwrap_list(self._integration_request("GET", "doctors"), "doctors")
+                self._cache["doctors"] = (time.time(), rows)
+                return rows
             except Exception as exc:
                 logger.debug("Integration API /doctors fallback to Supabase: %s", exc)
-        return self._supabase_request("GET", "doctors?select=*&order=doctor_number.asc") or []
+        rows = self._supabase_request("GET", "doctors?select=*&order=doctor_number.asc") or []
+        self._cache["doctors"] = (time.time(), rows)
+        return rows
 
-    def list_patients(self) -> list[dict[str, Any]]:
+    def list_patients(self, use_cache: bool = False) -> list[dict[str, Any]]:
+        if use_cache:
+            cached = self._cache.get("patients")
+            if cached and time.time() - cached[0] < 60.0:
+                return cached[1]
         if self.integration_api_key:
             try:
-                return _unwrap_list(self._integration_request("GET", "patients"), "patients")
+                rows = _unwrap_list(self._integration_request("GET", "patients"), "patients")
+                self._cache["patients"] = (time.time(), rows)
+                return rows
             except Exception as exc:
                 logger.debug("Integration API /patients fallback to Supabase: %s", exc)
-        return self._supabase_request("GET", "patients?select=*&order=patient_number.asc") or []
+        rows = self._supabase_request("GET", "patients?select=*&order=patient_number.asc") or []
+        self._cache["patients"] = (time.time(), rows)
+        return rows
 
     def list_appointments(self) -> list[dict[str, Any]]:
         if self.integration_api_key:

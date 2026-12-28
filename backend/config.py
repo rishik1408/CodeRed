@@ -47,9 +47,13 @@ class Settings(BaseModel):
     emergency_helpline: str = _HOSPITAL_PROFILE.get("emergency_helpline", "108 / 080-4112-0911")
     front_desk_ext: str = _HOSPITAL_PROFILE.get("front_desk_ext", "Ext. 100 (24x7 Triage & Front Desk)")
 
-    # 1. Gemini AI (Main Brain for NLU, Planning & Reasoning)
+    # 1. Gemini AI (Main Brain + Gemini Live Native Speech-to-Speech)
     gemini_api_key: str | None = (os.getenv("GEMINI_API_KEY") or "").strip() or None
     gemini_model: str = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    gemini_live_model: str = (
+        os.getenv("GEMINI_LIVE_MODEL") or "models/gemini-2.5-flash-native-audio-preview-12-2025"
+    ).strip()
+    gemini_live_voice: str = (os.getenv("GEMINI_LIVE_VOICE") or "Aoede").strip()
     enable_llm_nlu: bool = bool((os.getenv("GEMINI_API_KEY") or "").strip()) and os.getenv("AROGYA_ENABLE_LLM", "1").strip() != "0"
     rag_min_confidence: float = 0.25
 

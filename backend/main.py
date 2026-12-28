@@ -22,6 +22,12 @@ from pydantic import BaseModel
 
 from backend.config import BASE_DIR, LATENCY_BUDGET_MS, settings
 from backend.db import DB_INTEGRITY_ERRORS, db_backend_name, db_session, init_db, sync_medicore_to_db, today_str, utc_now_iso
+from backend.gemini_live import (
+    ALLOWED_LIVE_VOICES,
+    GEMINI_LIVE_VOICES,
+    live_is_configured,
+    relay_gemini_live_session,
+)
 from backend.knowledge import knowledge_base
 from backend.medicore_client import medicore_client
 from backend.orchestrator import orchestrator, parse_flexible_dob
@@ -108,6 +114,7 @@ class VoiceConfigReq(BaseModel):
     api_key: str | None = None
     voice_id: str | None = None
     model_id: str | None = None
+    live_voice: str | None = None
 
 
 class VoiceTtsReq(BaseModel):
@@ -134,6 +141,8 @@ def health() -> dict[str, Any]:
         "assistant": settings.assistant_name,
         "database": db_backend_name(),
         "gemini_configured": bool(settings.gemini_api_key and settings.enable_llm_nlu),
+        "gemini_live_configured": live_is_configured(),
+        "gemini_live_model": settings.gemini_live_model,
         "elevenlabs_configured": bool(settings.elevenlabs_api_key),
         "medicore_enabled": settings.medicore_enabled,
     }
@@ -198,6 +207,11 @@ async def create_journey(req: CreateJourneyReq, authorization: str | None = Head
                     patient_id = ud.get("patient_id") or patient_id
         except HTTPException:
             pass
+    elif patient_id:
+        with db_session() as conn:
+            urow = conn.execute("SELECT * FROM users WHERE patient_id = ?", (patient_id,)).fetchone()
+        if urow:
+            _ensure_user_patient_record(dict(urow))
 
     journey = orchestrator.create_journey(
         channel=req.channel,
@@ -819,10 +833,15 @@ def get_latest_evals() -> dict[str, Any]:
 
 @app.get("/api/voice/config")
 def get_voice_config() -> dict[str, Any]:
-    configured = bool((settings.elevenlabs_api_key or "").strip())
+    el_configured = bool((settings.elevenlabs_api_key or "").strip())
+    gl_configured = live_is_configured()
     return {
-        "provider": "elevenlabs" if configured else "browser",
-        "elevenlabs_configured": configured,
+        "provider": "gemini_live" if gl_configured else ("elevenlabs" if el_configured else "browser"),
+        "gemini_live_configured": gl_configured,
+        "gemini_live_model": settings.gemini_live_model,
+        "gemini_live_voice": settings.gemini_live_voice,
+        "gemini_live_voices": GEMINI_LIVE_VOICES,
+        "elevenlabs_configured": el_configured,
         "voice_id": settings.elevenlabs_voice_id,
         "model_id": settings.elevenlabs_model_id,
         "stt_model_id": settings.elevenlabs_stt_model_id,
@@ -838,6 +857,8 @@ def update_voice_config(req: VoiceConfigReq) -> dict[str, Any]:
         settings.elevenlabs_voice_id = req.voice_id.strip()
     if req.model_id is not None and req.model_id.strip():
         settings.elevenlabs_model_id = req.model_id.strip()
+    if req.live_voice is not None and req.live_voice.strip() in ALLOWED_LIVE_VOICES:
+        settings.gemini_live_voice = req.live_voice.strip()
 
     persist_voice_env(
         api_key=req.api_key,
@@ -851,6 +872,9 @@ def update_voice_config(req: VoiceConfigReq) -> dict[str, Any]:
 async def list_voices() -> dict[str, Any]:
     voices = await fetch_elevenlabs_voices()
     return {
+        "gemini_live_configured": live_is_configured(),
+        "gemini_live_voice": settings.gemini_live_voice,
+        "gemini_live_voices": GEMINI_LIVE_VOICES,
         "elevenlabs_configured": bool((settings.elevenlabs_api_key or "").strip()),
         "active_voice_id": settings.elevenlabs_voice_id,
         "voices": voices,
@@ -1032,6 +1056,23 @@ async def supervisor_ws(ws: WebSocket) -> None:
             await ws.receive_text()
     except WebSocketDisconnect:
         ws_hub.disconnect_supervisor(ws)
+
+
+@app.websocket("/ws/live/{journey_id}")
+async def gemini_live_ws(
+    ws: WebSocket,
+    journey_id: str,
+    language: str = "auto",
+    voice: str = "Aoede",
+) -> None:
+    await ws.accept()
+    await relay_gemini_live_session(
+        client_ws=ws,
+        journey_id=journey_id,
+        voice_name=voice,
+        language=language,
+        ws_hub=ws_hub,
+    )
 
 
 @app.websocket("/ws/voice/{journey_id}")

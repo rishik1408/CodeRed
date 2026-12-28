@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from typing import Any, Callable
@@ -15,6 +16,13 @@ from backend.medicore_client import medicore_client
 from backend.privacy import mask_dict_values, mask_patient_record, redact_text_for_logs
 
 logger = logging.getLogger(__name__)
+
+
+def _run_bg(fn: Callable[[], None]) -> None:
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        fn()
+        return
+    threading.Thread(target=fn, daemon=True).start()
 
 
 def _should_sync_medicore() -> bool:
@@ -254,23 +262,26 @@ def register_patient(
         )
         row = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (patient_id,)).fetchone()
         if _should_sync_medicore():
-            try:
-                allergy_list = (
-                    [a.strip() for a in allergies.split(",") if a.strip()]
-                    if allergies and allergies.strip().lower() not in {"none", "none reported", "nil", "n/a"}
-                    else []
-                )
-                medicore_client.create_patient({
-                    "patient_number": patient_id,
-                    "full_name": full_name.strip().title(),
-                    "date_of_birth": norm_dob,
-                    "gender": gender.lower() if gender.lower() in {"male", "female", "other"} else "other",
-                    "phone": digits,
-                    "known_allergies": allergy_list,
-                    "notes": f"Registered via Cove ({insurance_tpa})",
-                })
-            except Exception as exc:
-                logger.warning("MediCore create_patient sync skipped: %s", exc)
+            allergy_list = (
+                [a.strip() for a in allergies.split(",") if a.strip()]
+                if allergies and allergies.strip().lower() not in {"none", "none reported", "nil", "n/a"}
+                else []
+            )
+            mc_payload = {
+                "patient_number": patient_id,
+                "full_name": full_name.strip().title(),
+                "date_of_birth": norm_dob,
+                "gender": gender.lower() if gender.lower() in {"male", "female", "other"} else "other",
+                "phone": digits,
+                "known_allergies": allergy_list,
+                "notes": f"Registered via Cove ({insurance_tpa})",
+            }
+            def _bg_create_patient() -> None:
+                try:
+                    medicore_client.create_patient(mc_payload)
+                except Exception as exc:
+                    logger.warning("MediCore create_patient sync skipped: %s", exc)
+            _run_bg(_bg_create_patient)
         return {"ok": True, "created": True, "patient": mask_patient_record(dict(row))}
 
 
@@ -331,6 +342,9 @@ def book_appointment(
     notes: str = "",
 ) -> dict[str, Any]:
     with db_session() as conn:
+        pat = conn.execute("SELECT patient_id FROM patients WHERE patient_id = ?", (patient_id,)).fetchone()
+        if not pat:
+            return {"ok": False, "error": "PATIENT_NOT_FOUND"}
         doc = conn.execute("SELECT * FROM doctors WHERE doctor_id = ?", (doctor_id,)).fetchone()
         if not doc:
             return {"ok": False, "error": "DOCTOR_NOT_FOUND"}
@@ -352,29 +366,6 @@ def book_appointment(
             }
 
         appt_id = f"APT-{uuid.uuid4().hex[:6].upper()}"
-        if _should_sync_medicore():
-            try:
-                docs = medicore_client.list_doctors()
-                pats = medicore_client.list_patients()
-                doc_uuid = next((d["id"] for d in docs if d.get("doctor_number") == doctor_id or d.get("id") == doctor_id), None)
-                pat_uuid = next((p["id"] for p in pats if p.get("patient_number") == patient_id or p.get("id") == patient_id), None)
-                if doc_uuid and pat_uuid:
-                    mc_appt = medicore_client.create_appointment({
-                        "patient_id": pat_uuid,
-                        "doctor_id": doc_uuid,
-                        "appointment_date": slot_date,
-                        "start_time": f"{slot_time[:5]}:00",
-                        "end_time": _add_30_min(slot_time),
-                        "department": doc["department"],
-                        "reason": notes or visit_type,
-                        "status": "confirmed",
-                        "notes": f"Booked via Cove AI ({visit_type})",
-                    })
-                    if mc_appt.get("id"):
-                        appt_id = str(mc_appt["id"])
-            except Exception as exc:
-                logger.warning("MediCore create_appointment sync skipped: %s", exc)
-
         dept_prefix = doc["department"][:4].upper()
         token = f"{dept_prefix}-{str(abs(hash(appt_id)) % 89 + 10)}"
         now = utc_now_iso()
@@ -400,6 +391,29 @@ def book_appointment(
             "UPDATE doctor_slots SET status = 'BOOKED', appointment_id = ? WHERE slot_id = ?",
             (appt_id, slot["slot_id"]),
         )
+        if _should_sync_medicore():
+            mc_doc_dept = doc["department"]
+            def _bg_create_appt() -> None:
+                try:
+                    docs = medicore_client.list_doctors(use_cache=True)
+                    pats = medicore_client.list_patients(use_cache=True)
+                    doc_uuid = next((d["id"] for d in docs if d.get("doctor_number") == doctor_id or d.get("id") == doctor_id), None)
+                    pat_uuid = next((p["id"] for p in pats if p.get("patient_number") == patient_id or p.get("id") == patient_id), None)
+                    if doc_uuid and pat_uuid:
+                        medicore_client.create_appointment({
+                            "patient_id": pat_uuid,
+                            "doctor_id": doc_uuid,
+                            "appointment_date": slot_date,
+                            "start_time": f"{slot_time[:5]}:00",
+                            "end_time": _add_30_min(slot_time),
+                            "department": mc_doc_dept,
+                            "reason": notes or visit_type,
+                            "status": "confirmed",
+                            "notes": f"Booked via Cove AI ({visit_type}) [{appt_id}]",
+                        })
+                except Exception as exc:
+                    logger.warning("MediCore create_appointment sync skipped: %s", exc)
+            _run_bg(_bg_create_appt)
         return {
             "ok": True,
             "appointment": {
@@ -456,15 +470,14 @@ def reschedule_appointment(
             (new_date, new_time, utc_now_iso(), appointment_id),
         )
         if _should_sync_medicore() and "-" in appointment_id and not appointment_id.startswith("APT-"):
-            try:
-                medicore_client.update_appointment(appointment_id, {
+            _run_bg(
+                lambda: medicore_client.update_appointment(appointment_id, {
                     "appointment_date": new_date,
                     "start_time": f"{new_time[:5]}:00",
                     "end_time": _add_30_min(new_time),
                     "status": "confirmed",
                 })
-            except Exception as exc:
-                logger.warning("MediCore reschedule sync skipped: %s", exc)
+            )
         doc = conn.execute("SELECT name, room_no FROM doctors WHERE doctor_id = ?", (appt["doctor_id"],)).fetchone()
         return {
             "ok": True,
@@ -495,13 +508,12 @@ def cancel_appointment(appointment_id: str, reason: str = "Patient requested") -
             (reason, utc_now_iso(), appointment_id),
         )
         if _should_sync_medicore() and "-" in appointment_id and not appointment_id.startswith("APT-"):
-            try:
-                medicore_client.update_appointment(appointment_id, {
+            _run_bg(
+                lambda: medicore_client.update_appointment(appointment_id, {
                     "status": "cancelled",
                     "cancellation_reason": reason,
                 })
-            except Exception as exc:
-                logger.warning("MediCore cancel sync skipped: %s", exc)
+            )
         return {"ok": True, "appointment_id": appointment_id, "status": "CANCELLED"}
 
 

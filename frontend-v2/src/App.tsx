@@ -41,6 +41,7 @@ import {
   processLocalDemoTurn,
 } from './lib/localDemoEngine'
 import { useVoice } from './hooks/useVoice'
+import { useGeminiLive } from './hooks/useGeminiLive'
 import { useWebSocket } from './hooks/useWebSocket'
 import { useWebRtcCall } from './hooks/useWebRtcCall'
 import { PhoneCall, PhoneOff, Mic, MicOff } from 'lucide-react'
@@ -187,13 +188,18 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const [ttsEnabled, setTtsEnabled] = useState(true)
   const [isSendingTurn, setIsSendingTurn] = useState(false)
 
-  // ElevenLabs Voice State
+  // Voice State (Gemini Live native speech-to-speech + ElevenLabs fallback)
+  const [geminiLiveConfigured, setGeminiLiveConfigured] = useState(false)
+  const [geminiLiveVoice, setGeminiLiveVoice] = useState<string>('Aoede')
+  const [geminiLiveVoices, setGeminiLiveVoices] = useState<VoiceOption[]>([])
   const [voiceOptions, setVoiceOptions] = useState<VoiceOption[]>(FALLBACK_VOICE_PRESETS)
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>('EXAVITQu4vr4xnSDxMaL')
   const [elevenLabsConfigured, setElevenLabsConfigured] = useState(false)
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false)
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [voiceSaveStatus, setVoiceSaveStatus] = useState<string | null>(null)
+  const liveOutputBubbleIdRef = useRef<string | null>(null)
+  const liveInputCommittedRef = useRef<string>('')
 
   // WhatsApp Companion state
   const [isWhatsAppOpen, setIsWhatsAppOpen] = useState(false)
@@ -264,6 +270,9 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const loadVoiceSetup = useCallback(() => {
     api<VoiceConfig>('/api/voice/config')
       .then((cfg) => {
+        setGeminiLiveConfigured(Boolean(cfg.gemini_live_configured))
+        if (cfg.gemini_live_voice) setGeminiLiveVoice(cfg.gemini_live_voice)
+        if (cfg.gemini_live_voices?.length) setGeminiLiveVoices(cfg.gemini_live_voices)
         setElevenLabsConfigured(cfg.elevenlabs_configured)
         if (cfg.voice_id) setSelectedVoiceId(cfg.voice_id)
         if (cfg.presets?.length) setVoiceOptions(cfg.presets)
@@ -883,8 +892,192 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     },
   })
 
+  const geminiLive = useGeminiLive({
+    ttsEnabled,
+    onInputTranscript: (text) => {
+      setInterimTranscript(text)
+    },
+    onOutputTranscript: (text) => {
+      if (!text.trim()) return
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      setJourneyData((prev) => {
+        const curId = liveOutputBubbleIdRef.current
+        if (curId && prev.dialogue.some((d) => d.id === curId)) {
+          return {
+            ...prev,
+            turnStatus: 'speaking',
+            dialogue: prev.dialogue.map((d) => (d.id === curId ? { ...d, text, timestamp: now } : d)),
+          }
+        }
+        const newId = `gl-ai-${Date.now()}`
+        liveOutputBubbleIdRef.current = newId
+        return {
+          ...prev,
+          turnStatus: 'speaking',
+          dialogue: [
+            ...prev.dialogue,
+            {
+              id: newId,
+              speaker: 'cove',
+              speakerName: 'Asha · Gemini Live',
+              text,
+              timestamp: now,
+              sentiment: 'positive',
+            },
+          ],
+        }
+      })
+    },
+    onTurnComplete: (payload) => {
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      const inTxt = (payload.input_text || '').trim()
+      const outTxt = (payload.output_text || '').trim()
+      const latency = typeof payload.latency_ms === 'number' ? Math.round(payload.latency_ms) : undefined
+
+      setInterimTranscript('')
+      setJourneyData((prev) => {
+        let nextDialogue = [...prev.dialogue]
+        if (inTxt && inTxt !== liveInputCommittedRef.current) {
+          liveInputCommittedRef.current = inTxt
+          const outIdx = liveOutputBubbleIdRef.current
+            ? nextDialogue.findIndex((d) => d.id === liveOutputBubbleIdRef.current)
+            : -1
+          const callerTurn: TurnDialogue = {
+            id: `gl-user-${Date.now()}`,
+            speaker: 'caller',
+            speakerName: prev.callerName,
+            text: inTxt,
+            timestamp: now,
+          }
+          if (outIdx >= 0) {
+            nextDialogue.splice(outIdx, 0, callerTurn)
+          } else {
+            nextDialogue.push(callerTurn)
+          }
+        }
+        if (outTxt && liveOutputBubbleIdRef.current) {
+          nextDialogue = nextDialogue.map((d) =>
+            d.id === liveOutputBubbleIdRef.current ? { ...d, text: outTxt } : d
+          )
+        }
+        const jState = (payload.journey as { current_state?: string } | undefined)?.current_state
+        return {
+          ...prev,
+          activeStageId: jState ? mapBackendStateToCoveStage(jState) : prev.activeStageId,
+          turnStatus: 'listening',
+          measuredLatencyMs: latency ?? prev.measuredLatencyMs,
+          dialogue: nextDialogue,
+        }
+      })
+      liveOutputBubbleIdRef.current = null
+      liveInputCommittedRef.current = ''
+    },
+    onInterrupted: () => {
+      liveOutputBubbleIdRef.current = null
+      setJourneyData((prev) => ({
+        ...prev,
+        turnStatus: 'listening',
+        dialogue: [
+          ...prev.dialogue,
+          {
+            id: `barge-${Date.now()}`,
+            speaker: 'system',
+            speakerName: 'Gemini Live Duplex',
+            text: '⚡ Caller spoke over Asha — native audio interrupted cleanly.',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          },
+        ],
+      }))
+    },
+    onToolEvent: (tc) => {
+      const toolName = String(tc?.tool || tc?.tool_name || '')
+      const result = (tc?.result || {}) as Record<string, unknown>
+      if (toolName === 'send_patient_notification' && result?.body) {
+        setWhatsAppMessages((prev) => [
+          ...prev,
+          {
+            id: `wp-${Date.now()}`,
+            sender: 'hospital',
+            text: String(result.body),
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            type: 'notification',
+          },
+        ])
+      }
+      setJourneyData((prev) => ({
+        ...prev,
+        toolAudits: [
+          {
+            id: `ta-${Date.now()}`,
+            toolName: toolName || 'hospital_tool',
+            type: 'deterministic',
+            latencyMs: 35,
+            status: 'SUCCESS',
+            payloadSummary: JSON.stringify(result).slice(0, 140),
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          },
+          ...prev.toolAudits.slice(0, 15),
+        ],
+      }))
+    },
+    onEscalation: (esc) => {
+      setIsSafetyDrawerOpen(true)
+      setJourneyData((prev) => ({
+        ...prev,
+        activeStageId: 'HUMAN_TRIAGE_ESCALATION',
+        turnStatus: 'escalated',
+        escalation: {
+          ...prev.escalation,
+          isActive: true,
+          urgency: ((esc?.urgency as string) || 'URGENT') as 'CRITICAL' | 'URGENT' | 'STANDARD',
+          triggerPhrase: String(esc?.reason || 'Safety trigger detected'),
+          triggerCategory: 'Deterministic Safety Gate',
+        },
+      }))
+    },
+    onJourneyUpdate: (j) => {
+      const jState = (j as { current_state?: string } | undefined)?.current_state
+      if (jState) {
+        setJourneyData((prev) => ({
+          ...prev,
+          activeStageId: mapBackendStateToCoveStage(jState),
+        }))
+      }
+    },
+    onError: (err) => setSttCustomError(err),
+  })
+
   const toggleLiveMic = async () => {
     setSttCustomError(null)
+    geminiLive.clearLiveError()
+
+    if (geminiLiveConfigured && !isStaticPagesHost()) {
+      if (geminiLive.isLiveConnected) {
+        geminiLive.stopLiveSession()
+        setIsLiveMicActive(false)
+        setJourneyData((prev) => ({
+          ...prev,
+          turnStatus: prev.turnStatus === 'listening' || prev.turnStatus === 'speaking' ? 'idle' : prev.turnStatus,
+        }))
+      } else {
+        stopAllSpeech()
+        let activeJid = journeyData.id
+        if (!activeJid || activeJid.startsWith('JRN-2026')) {
+          activeJid = await startNewBackendJourney()
+        }
+        const ok = await geminiLive.startLiveSession({
+          journeyId: activeJid,
+          language: currentLanguage,
+          voiceName: geminiLiveVoice,
+        })
+        setIsLiveMicActive(ok)
+        if (ok) {
+          setJourneyData((prev) => ({ ...prev, turnStatus: 'listening' }))
+        }
+      }
+      return
+    }
+
     if (isLiveMicActive) {
       stopListening()
       setIsLiveMicActive(false)
@@ -941,6 +1134,12 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         turnStatus: 'thinking',
         dialogue: [...prev.dialogue, userTurn],
       }))
+    }
+
+    // If an active Gemini Live full-duplex session is open, route typed message straight into it
+    if (channel === 'voice' && geminiLive.isLiveConnected && geminiLive.sendLiveText(text)) {
+      liveInputCommittedRef.current = text.trim()
+      return
     }
 
     // Try WebSocket turn if open
@@ -1152,6 +1351,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         <PatientPortalView
           user={user}
           onLogout={() => {
+            geminiLive.stopLiveSession()
             stopAllSpeech()
             if (isLiveMicActive) {
               stopListening()
@@ -1160,21 +1360,33 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             onLogout()
           }}
           journey={journeyData}
-          isLiveMicActive={isLiveMicActive}
+          isLiveMicActive={geminiLive.isLiveConnected || isLiveMicActive}
           onToggleLiveMic={toggleLiveMic}
           onCommitRecordedTurn={commitRecordedTurn}
-          onBargeIn={handleBargeIn}
-          micEnergy={energy}
+          onBargeIn={() => {
+            if (geminiLive.isLiveConnected) {
+              geminiLive.interruptLive()
+            } else {
+              handleBargeIn()
+            }
+          }}
+          micEnergy={geminiLive.isLiveConnected ? geminiLive.micEnergy : energy}
           sttMode={sttMode}
           isTranscribing={isTranscribing}
           interimTranscript={interimTranscript}
-          micError={sttCustomError || micError}
+          micError={sttCustomError || geminiLive.liveError || micError}
           onClearMicError={() => {
             setSttCustomError(null)
+            geminiLive.clearLiveError()
             clearMicError()
           }}
+          geminiLiveConfigured={geminiLiveConfigured}
+          geminiLiveState={geminiLive.connectionState}
+          geminiLiveAiSpeaking={geminiLive.isAiSpeaking}
           onSendTextTurn={handleSendTextTurn}
           onResetCall={() => {
+            geminiLive.stopLiveSession()
+            setIsLiveMicActive(false)
             stopAllSpeech()
             startNewBackendJourney()
           }}
@@ -1185,9 +1397,24 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             if (ttsEnabled) stopAllSpeech()
             setTtsEnabled(!ttsEnabled)
           }}
-          voiceOptions={voiceOptions}
-          selectedVoiceId={selectedVoiceId}
+          voiceOptions={geminiLiveConfigured && geminiLiveVoices.length > 0 ? geminiLiveVoices : voiceOptions}
+          selectedVoiceId={geminiLiveConfigured ? geminiLiveVoice : selectedVoiceId}
           onSelectVoice={async (vid) => {
+            if (geminiLiveConfigured) {
+              setGeminiLiveVoice(vid)
+              await api('/api/voice/config', {
+                method: 'POST',
+                body: JSON.stringify({ live_voice: vid }),
+              }).catch(() => {})
+              if (geminiLive.isLiveConnected && journeyData.id) {
+                await geminiLive.startLiveSession({
+                  journeyId: journeyData.id,
+                  language: currentLanguage,
+                  voiceName: vid,
+                })
+              }
+              return
+            }
             setSelectedVoiceId(vid)
             await api('/api/voice/config', {
               method: 'POST',
@@ -1204,6 +1431,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           callError={patientCall.errorMsg}
           isCallMuted={patientCall.isMuted}
           onAnswerIncomingCall={(jid) => {
+            geminiLive.stopLiveSession()
             stopAllSpeech()
             if (isLiveMicActive) {
               stopListening()

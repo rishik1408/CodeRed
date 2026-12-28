@@ -12,7 +12,7 @@ from typing import Any
 
 from backend.config import settings
 from backend.db import db_session, today_str, utc_now_iso
-from backend.gemini_brain import plan_turn as gemini_plan_turn
+from backend.gemini_brain import craft_smart_reply, is_enabled as gemini_is_enabled, plan_turn as gemini_plan_turn
 from backend.knowledge import knowledge_base
 from backend.privacy import mask_dict_values, redact_text_for_logs
 from backend.safety import SafetyAssessment, evaluate_safety
@@ -137,6 +137,15 @@ DEPT_KEYWORDS: dict[str, tuple[str, str]] = {
     "अल्ट्रासाउंड": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "एमआरआई": ("Radiology & Diagnostics", "DOC-RADI-01"),
     "एक्स-रे": ("Radiology & Diagnostics", "DOC-RADI-01"),
+    "neurology": ("Neurology", "DOC-0202"),
+    "neurologist": ("Neurology", "DOC-0202"),
+    "pulmonology": ("Pulmonology", "DOC-0207"),
+    "pulmonologist": ("Pulmonology", "DOC-0207"),
+    "dermatology": ("Dermatology", "DOC-0208"),
+    "dermatologist": ("Dermatology", "DOC-0208"),
+    "skin": ("Dermatology", "DOC-0208"),
+    "emergency": ("Emergency", "DOC-0206"),
+    "internal medicine": ("Internal Medicine", "DOC-0205"),
 }
 
 # Merge doctor names and aliases from MediCore snapshot and synthetic dataset
@@ -463,14 +472,33 @@ def extract_entities(text: str, awaiting_field: str | None = None) -> dict[str, 
             joined = " ".join(filtered)
             entities["full_name"] = joined if any("\u0900" <= ch <= "\u097f" for ch in joined) else joined.title()
 
-    # Department & Doctor matching (supports English, Hinglish, and Devanagari)
+    # Department & Doctor matching (supports multiple departments in one utterance, EN/HI/Hinglish)
+    matched_depts: list[tuple[int, str, str]] = []
     for kw, (dept, doc_id) in DEPT_KEYWORDS.items():
         is_ascii = all(ord(c) < 128 for c in kw)
-        matched = bool(re.search(rf"\b{re.escape(kw)}\b", lower)) if is_ascii else (kw in text)
-        if matched:
-            entities["department"] = dept
-            entities["doctor_id"] = doc_id
-            break
+        if is_ascii:
+            m = re.search(rf"\b{re.escape(kw)}\b", lower)
+            if m:
+                matched_depts.append((m.start(), dept, doc_id))
+        else:
+            pos = text.find(kw)
+            if pos >= 0:
+                matched_depts.append((pos, dept, doc_id))
+    matched_depts.sort(key=lambda x: x[0])
+    unique_depts: list[tuple[str, str]] = []
+    seen_dept_names: set[str] = set()
+    for _, d_name, d_id in matched_depts:
+        key = d_name.lower()
+        if key not in seen_dept_names:
+            seen_dept_names.add(key)
+            unique_depts.append((d_name, d_id))
+    if unique_depts:
+        entities["departments"] = unique_depts
+        entities["department"] = unique_depts[0][0]
+        entities["doctor_id"] = unique_depts[0][1]
+
+    if re.search(r"\b(all|both|every|appointments|bookings|sabhi|saare|dono)\b", lower):
+        entities["cancel_all_matching"] = True
 
     # Date extraction (avoid overwriting DOB; supports EN, Hinglish, Devanagari, and weekdays)
     if re.search(r"\b(today|aaj)\b", lower) or "आज" in text:
@@ -571,10 +599,21 @@ def classify_intent(text: str, current_intent: str, awaiting_field: str | None) 
     ):
         return "reschedule_appointment", "administrative"
 
-    if re.search(r"\b(cancel|call\s*off)\b.*\b(appointment|booking|slot|visit)\b|\bcancel\s+it\b", lower) or any(
+    if re.search(r"\b(cancel|call\s*off)\b.*\b(appointment|appointments|booking|bookings|slot|slots|visit|visits)\b|\b(cancel|call\s*off)\s+(it|that|this|the\s+\w+|all|both|my)\b|\bcancel\b", lower) or any(
         w in text for w in ("रद्द", "कैंसिल")
     ):
         return "cancel_appointment", "administrative"
+
+    if re.search(
+        r"\b(free\s*slots?|open\s*slots?|available\s*slots?|slot\s*availability|check\s*(?:doc(?:tor)?|dr\.?)?\s*availability|"
+        r"doc(?:tor)?\s*(?:availability|timings?|schedule)|dr\.?\s+[a-z]+\s+timings?|when\s+is\s+(?:dr\.?|the\s+doctor)\s+(?:available|free)|"
+        r"available\s+timings?|khali\s*slots?|kab\s*(?:free|milenge|available))\b",
+        lower,
+    ) or (
+        re.search(r"\b(availability|available)\b", lower)
+        and not re.search(r"\b(book|schedule|reschedule|cancel)\b", lower)
+    ):
+        return "check_availability", "logistical"
 
     if re.search(r"\b(check[- ]?in|i\s*(have\s*)?arrived|at\s*the\s*hospital|queue|token|waiting\s*time|wait\s*time|kahan\s*pahuncha)\b", lower) or any(
         w in text for w in ("चेक इन", "चेक-इन", "पहुंच गया", "पहुंच गई", "कतार", "टोकन", "वेटिंग")
@@ -593,12 +632,12 @@ def classify_intent(text: str, current_intent: str, awaiting_field: str | None) 
 
     if (
         (
-            re.search(r"\b(when|what\s+time|what\s+date|check|show|view|list|remind(?:\s+me)?|remember|kab|batao|dikhao)\b", lower)
-            and re.search(r"\b(appointment|appointments|visit|visits|slot|booking)\b", lower)
+            re.search(r"\b(when|what\s+time|what\s+date|what\s+(?:are|is)\s+(?:my|the)|check|show|view|list|remind(?:\s+me)?|remember|kab|batao|dikhao)\b", lower)
+            and re.search(r"\b(appointment|appointments|visit|visits|slot|booking|bookings)\b", lower)
             and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available|new\s*patient)\b", lower)
         )
         or (
-            re.search(r"\b(upcoming|next|my)\s+(appointment|appointments|visit|visits)\b", lower)
+            re.search(r"\b(upcoming|next|my|active|booked|current|scheduled)\s+(?:active\s+|booked\s+|upcoming\s+|scheduled\s+)?(appointment|appointments|visit|visits|bookings)\b", lower)
             and not re.search(r"\b(book|schedule|reschedule|cancel|shift|badalna|postpone|prepone|availability|available)\b", lower)
         )
         or (
@@ -613,7 +652,7 @@ def classify_intent(text: str, current_intent: str, awaiting_field: str | None) 
     ):
         return "book_appointment", "administrative"
 
-    if re.search(r"\b(hours|timing|open|parking|wheelchair|ambulance|insurance|tpa|cashless|visitor|visiting|documents|what\s*doctors|which\s*doctors|fee|fees|cost|address|where|kab\s*khulta)\b", lower) or any(
+    if re.search(r"\b(hours|timing|timings|open|parking|wheelchair|ambulance|insurance|tpa|cashless|visitor|visiting|documents|what\s*doctors|which\s*doctors|fee|fees|cost|address|where|kab\s*khulta)\b", lower) or any(
         w in text for w in ("समय", "ओपीडी", "कब खुलता", "पार्किंग", "व्हीलचेयर", "एम्बुलेंस", "बीमा", "इंश्योरेंस", "कैशलेस", "फीस", "खर्च", "दस्तावेज", "पता", "डॉक्टर")
     ):
         return "hospital_faq", "logistical"
@@ -630,7 +669,15 @@ def classify_intent(text: str, current_intent: str, awaiting_field: str | None) 
     ) and len(lower.split()) <= 8:
         return "complete_call", "administrative"
 
-    if awaiting_field or current_intent in {"book_appointment", "reschedule_appointment", "check_billing_reports", "post_visit_followup", "view_appointments"}:
+    # Never repeat a previous turn's lookup/answer when the user asks a fresh question
+    is_new_question = bool(
+        "?" in text
+        or re.search(r"\b(what|who|where|when|why|how|which|is\s+there|are\s+there|do\s+you|does\s+the|can\s+i|could\s+you|tell\s+me|kya|kahan|kaun|kaise|kitna)\b", lower)
+    )
+    if is_new_question and awaiting_field not in {"dob", "phone", "full_name", "intake_reason"}:
+        return "hospital_faq", "logistical"
+
+    if awaiting_field and current_intent in {"book_appointment", "reschedule_appointment", "check_billing_reports", "post_visit_followup", "view_appointments", "cancel_appointment"}:
         return current_intent, "administrative"
 
     return "hospital_faq", "logistical"
@@ -693,6 +740,59 @@ def _create_handoff_summary(
     )
 
 
+def _resolve_dept_for_db(
+    dept: str | None,
+    doc_id: str | None,
+    active_docs: list[dict[str, Any]],
+) -> tuple[str | None, str | None]:
+    """Resolve a department or doctor reference against the active doctors table (handles General vs Internal Medicine)."""
+    if not active_docs:
+        return dept, doc_id
+    if doc_id:
+        for d in active_docs:
+            if d["doctor_id"] == doc_id:
+                return d["department"], d["doctor_id"]
+    if dept:
+        dl = dept.strip().lower()
+        if dl in DEPT_KEYWORDS:
+            kw_dept, kw_doc = DEPT_KEYWORDS[dl]
+            dl = kw_dept.lower()
+            for d in active_docs:
+                if d["doctor_id"] == kw_doc:
+                    return d["department"], d["doctor_id"]
+        for d in active_docs:
+            if d["department"].lower() == dl:
+                return d["department"], d["doctor_id"]
+        if dl in {"general medicine", "general physician", "internal medicine", "physician"}:
+            for d in active_docs:
+                if d["department"].lower() in {"internal medicine", "general medicine"}:
+                    return d["department"], d["doctor_id"]
+        for d in active_docs:
+            if dl in d["department"].lower() or d["department"].lower() in dl:
+                return d["department"], d["doctor_id"]
+    return dept, doc_id
+
+
+def _clear_booking_slots(slots: dict[str, Any]) -> None:
+    """Clear active booking-specific slots after booking completes so subsequent bookings start fresh."""
+    for key in (
+        "department",
+        "doctor_id",
+        "departments",
+        "pending_departments",
+        "slot_date",
+        "slot_time",
+        "offered_date",
+        "offered_slots",
+        "procedure_code",
+        "procedure_query",
+        "prefer_earliest",
+        "slot_choice_index",
+        "awaiting_field",
+    ):
+        slots.pop(key, None)
+
+
 class PatientJourneyOrchestrator:
     """Core orchestration engine coordinating safety, state machine, tools, and grounded RAG."""
 
@@ -708,7 +808,7 @@ class PatientJourneyOrchestrator:
         journey_id = f"JRN-{uuid.uuid4().hex[:8].upper()}"
         now = utc_now_iso()
         slots = seed_slots or {}
-        verified = 0
+        verified = 1 if (pre_verified and patient_id) else 0
         if patient_id:
             res = lookup_patient(patient_id=patient_id)
             if res.get("found") and res["patient"]:
@@ -973,12 +1073,205 @@ class PatientJourneyOrchestrator:
                 slots.setdefault("department", "General Medicine")
                 awaiting_field = None
 
-        extracted = extract_entities(user_text, awaiting_field=awaiting_field)
-        for k, v in extracted.items():
+        turn_extracted = extract_entities(user_text, awaiting_field=awaiting_field)
+        intent, intent_category = classify_intent(user_text, journey["intent"], awaiting_field)
+
+        # Load active doctors & recent conversation history once for NLU resolution and smart replies
+        with db_session() as conn:
+            _active_docs = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT doctor_id, name, department, qualification, languages, consultation_fee, room_no, available_days FROM doctors"
+                ).fetchall()
+            ]
+            _hist_rows = conn.execute(
+                "SELECT speaker, masked_text FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id DESC LIMIT 6",
+                (journey_id,),
+            ).fetchall()
+        _history = [{"speaker": r["speaker"], "text": r["masked_text"]} for r in reversed(_hist_rows)]
+
+        # Resolve matched departments in this turn against the live doctors table
+        if turn_extracted.get("departments"):
+            resolved_list: list[tuple[str, str]] = []
+            seen_res: set[str] = set()
+            for r_dept, r_doc in turn_extracted["departments"]:
+                rd, rdoc = _resolve_dept_for_db(r_dept, r_doc, _active_docs)
+                if rd and rd.lower() not in seen_res:
+                    seen_res.add(rd.lower())
+                    resolved_list.append((rd, rdoc or ""))
+            if resolved_list:
+                turn_extracted["departments"] = resolved_list
+                turn_extracted["department"] = resolved_list[0][0]
+                if resolved_list[0][1]:
+                    turn_extracted["doctor_id"] = resolved_list[0][1]
+
+        # Dynamic doctor/department match from active_docs even if not in static DEPT_KEYWORDS
+        if not turn_extracted.get("departments"):
+            lower_u_doc = user_text.lower()
+            dyn_matches: list[tuple[str, str]] = []
+            for d in _active_docs:
+                d_name = d["name"].lower()
+                d_full_no_dr = d_name.replace("dr. ", "").replace("dr.", "").strip()
+                d_last = d_full_no_dr.split()[-1] if d_full_no_dr else ""
+                d_dept = d["department"].lower()
+                if (
+                    re.search(rf"\b{re.escape(d_dept)}\b", lower_u_doc)
+                    or d_name in lower_u_doc
+                    or (d_full_no_dr and d_full_no_dr in lower_u_doc)
+                    or (len(d_last) >= 4 and re.search(rf"\b(?:dr\.?|doctor)\s+{re.escape(d_last)}\b", lower_u_doc))
+                ):
+                    dyn_matches.append((d["department"], d["doctor_id"]))
+            if dyn_matches:
+                turn_extracted["departments"] = dyn_matches
+                turn_extracted["department"] = dyn_matches[0][0]
+                turn_extracted["doctor_id"] = dyn_matches[0][1]
+
+        # Fast-path bypass: skip redundant planner LLM roundtrip when deterministic NLU already resolved intent cleanly
+        _lower_u_fast = user_text.lower()
+        _has_secondary_faq = bool(re.search(r"\b(parking|wheelchair|insurance|tpa|cashless|documents|hours|visitor|ambulance)\b", _lower_u_fast))
+        _skip_gemini = (
+            intent == "greeting"
+            or (awaiting_field == "dob" and bool(turn_extracted.get("dob")))
+            or (awaiting_field == "phone" and bool(turn_extracted.get("phone")))
+            or (awaiting_field == "full_name" and bool(turn_extracted.get("full_name")))
+            or (awaiting_field == "slot_time" and (bool(turn_extracted.get("slot_time")) or bool(turn_extracted.get("prefer_earliest"))))
+            or (
+                intent == "book_appointment"
+                and not _has_secondary_faq
+                and bool(turn_extracted.get("department"))
+                and (bool(turn_extracted.get("slot_date")) or bool(turn_extracted.get("slot_time")))
+            )
+            or (
+                intent in {"cancel_appointment", "reschedule_appointment"}
+                and (
+                    bool(turn_extracted.get("department"))
+                    or bool(turn_extracted.get("appointment_id"))
+                    or bool(turn_extracted.get("cancel_all_matching"))
+                )
+            )
+            or intent in {"view_appointments", "check_billing_reports", "check_in_queue"}
+            or (
+                intent == "check_availability"
+                and (
+                    bool(turn_extracted.get("department"))
+                    or bool(re.search(r"\b(free\s*slots?|open\s*slots?|available\s*slots?|availability)\b", _lower_u_fast))
+                )
+            )
+        )
+        _g_plan: dict[str, Any] | None = None
+        if not _skip_gemini and gemini_is_enabled():
+            _g_plan = gemini_plan_turn(
+                user_text=user_text,
+                language=lang,
+                current_state=current_state.value,
+                slots=slots,
+                doctors=_active_docs,
+                today_date=today_str(0),
+                history=_history,
+                active_appointments=slots.get("existing_appointments") or [],
+            )
+        if _g_plan:
+            _g_intent = _g_plan.get("intent")
+            if _g_intent == "prep_instructions":
+                _g_intent = "preparation_info"
+            _g_slots = _g_plan.get("extracted_slots") or {}
+            # Apply Gemini-extracted slots ONLY when the current turn didn't already extract them
+            for _sk, _sv in _g_slots.items():
+                if _sv in (None, "", []):
+                    continue
+                if _sk in {"department", "doctor_id", "slot_date", "slot_time", "procedure_query", "appointment_id", "cancel_all_matching"}:
+                    if _sk not in turn_extracted:
+                        turn_extracted[_sk] = _sv
+                else:
+                    turn_extracted.setdefault(_sk, _sv)
+            if _g_plan.get("departments") and len(_g_plan["departments"]) > len(turn_extracted.get("departments") or []):
+                g_resolved: list[tuple[str, str]] = []
+                g_seen: set[str] = set()
+                for gd in _g_plan["departments"]:
+                    rd, rdoc = _resolve_dept_for_db(str(gd), None, _active_docs)
+                    if rd and rd.lower() not in g_seen:
+                        g_seen.add(rd.lower())
+                        g_resolved.append((rd, rdoc or ""))
+                if g_resolved:
+                    turn_extracted["departments"] = g_resolved
+                    turn_extracted["department"] = g_resolved[0][0]
+                    if g_resolved[0][1]:
+                        turn_extracted["doctor_id"] = g_resolved[0][1]
+            # Re-resolve Gemini department/doctor against DB
+            if turn_extracted.get("department") or turn_extracted.get("doctor_id"):
+                rd, rdoc = _resolve_dept_for_db(turn_extracted.get("department"), turn_extracted.get("doctor_id"), _active_docs)
+                if rd:
+                    turn_extracted["department"] = rd
+                if rdoc:
+                    turn_extracted["doctor_id"] = rdoc
+            intake["gemini_plan"] = {
+                "intent": _g_intent,
+                "secondary_faq": bool(_g_plan.get("secondary_faq")),
+                "reasoning": _g_plan.get("reasoning") or "",
+            }
+            if _g_intent == "unknown" and not awaiting_field:
+                intent = "unknown"
+                intent_category = "logistical"
+            elif _g_intent and _g_intent != "unknown" and (not awaiting_field or _g_intent in {"cancel_appointment", "check_availability", "check_billing_reports", "view_appointments", "hospital_faq", "preparation_info"}):
+                # Prefer deterministic check_availability / cancel / book when regex was explicit
+                if not (intent in {"check_availability", "cancel_appointment", "book_appointment"} and _g_intent == "hospital_faq"):
+                    intent = _g_intent
+                    intent_category = (
+                        "clinical_ops"
+                        if intent in {"book_appointment", "reschedule_appointment", "cancel_appointment", "check_in_queue"}
+                        else "logistical"
+                    )
+
+        # If starting a brand-new booking after a previous booking, clear stale booking slots!
+        if intent == "book_appointment" and (
+            slots.get("booked_appointment_id")
+            or current_state in {JourneyState.CONFIRMATION_AND_PREP, JourneyState.COMPLETED}
+            or (
+                turn_extracted.get("department")
+                and slots.get("department")
+                and turn_extracted["department"].lower() != str(slots.get("department")).lower()
+            )
+        ):
+            for stale_key in (
+                "booked_appointment_id",
+                "slot_date",
+                "slot_time",
+                "offered_date",
+                "offered_slots",
+                "pending_departments",
+                "departments",
+                "procedure_code",
+                "procedure_query",
+                "prefer_earliest",
+                "slot_choice_index",
+                "awaiting_field",
+            ):
+                slots.pop(stale_key, None)
+            if turn_extracted.get("department"):
+                slots.pop("department", None)
+                slots.pop("doctor_id", None)
+
+        # If user pivoted to a different stateful workflow, clear stale awaiting_field
+        # Keep awaiting_field intact across read-only FAQ/prep interruptions so multi-turn booking resumes smoothly
+        if intent in {"check_availability", "cancel_appointment", "unknown", "view_appointments", "check_billing_reports"}:
+            slots.pop("awaiting_field", None)
+            awaiting_field = None
+
+        for k, v in turn_extracted.items():
             slots[k] = v
 
+        if turn_extracted.get("departments") and len(turn_extracted["departments"]) > 1:
+            slots["pending_departments"] = [
+                {"department": d, "doctor_id": did}
+                for d, did in turn_extracted["departments"]
+            ]
+        elif turn_extracted.get("department") and intent == "book_appointment" and awaiting_field != "slot_time":
+            slots["pending_departments"] = [
+                {"department": turn_extracted["department"], "doctor_id": turn_extracted.get("doctor_id")}
+            ]
+
         # If user replied with a slot_time after being offered slots, fill offered_date if no date was repeated
-        if awaiting_field == "slot_time" and slots.get("slot_time") and not slots.get("slot_date"):
+        if awaiting_field == "slot_time" and (slots.get("slot_time") or slots.get("prefer_earliest")) and not slots.get("slot_date"):
             slots["slot_date"] = slots.get("offered_date") or today_str(1)
 
         # Handle intake note response when awaiting pre-visit intake reason
@@ -986,38 +1279,6 @@ class PatientJourneyOrchestrator:
             intake["chief_reason"] = redact_text_for_logs(user_text.strip())
             slots["intake_completed"] = True
             slots.pop("awaiting_field", None)
-
-        intent, intent_category = classify_intent(user_text, journey["intent"], awaiting_field)
-
-        # 2b. Gemini Main Brain (intent, slot extraction & required-info planning)
-        with db_session() as conn:
-            _active_docs = [dict(r) for r in conn.execute("SELECT doctor_id, name, department, available_days FROM doctors").fetchall()]
-        _g_plan = gemini_plan_turn(
-            user_text=user_text,
-            language=lang,
-            current_state=current_state.value,
-            slots=slots,
-            doctors=_active_docs,
-            today_date=today_str(0),
-        )
-        if _g_plan:
-            _g_slots = _g_plan.get("extracted_slots") or {}
-            for _sk, _sv in _g_slots.items():
-                if _sv not in (None, "", []):
-                    slots.setdefault(_sk, _sv)
-                    if _sk in {"department", "doctor_id", "slot_date", "slot_time", "procedure_query", "appointment_id"}:
-                        slots[_sk] = _sv
-            intake["gemini_plan"] = {
-                "intent": _g_plan.get("intent"),
-                "required_missing": _g_plan.get("required_missing") or [],
-                "reasoning": _g_plan.get("reasoning") or "",
-            }
-            _g_intent = _g_plan.get("intent")
-            if _g_intent == "prep_instructions":
-                _g_intent = "preparation_info"
-            if _g_intent and _g_intent != "unknown" and not awaiting_field:
-                intent = _g_intent
-                intent_category = "clinical_ops" if intent in {"book_appointment", "reschedule_appointment", "cancel_appointment", "check_in_queue"} else "admin_info"
 
         # Save intent on journey (preserve active workflow intent during side FAQ/prep topic switches)
         if current_state == JourneyState.CALL_STARTED:
@@ -1033,6 +1294,122 @@ class PatientJourneyOrchestrator:
                     "UPDATE journeys SET intent = ?, intent_category = ? WHERE journey_id = ?",
                     (intent, intent_category, journey_id),
                 )
+
+        # 2c. Explicit Unknown / Out-of-Scope Question (never repeat previous turn!)
+        if intent == "unknown":
+            with db_session() as conn:
+                conn.execute("UPDATE journeys SET confusion_count = confusion_count + 1 WHERE journey_id = ?", (journey_id,))
+            draft = (
+                "Maaf kijiye, is sawaal ki verified jaankari mere paas nahi hai — main galat guess nahi karna chahti. Main appointments, doctor availability, lab reports, ya hospital timings mein madad kar sakti hoon, ya aapko front-desk staff se connect kar sakti hoon."
+                if hindi
+                else
+                "I don't have verified information on that and I don't want to guess. I can help you check doctor availability, book or cancel appointments, check lab reports, or connect you with our front-desk staff."
+            )
+            reply = craft_smart_reply(user_text, lang, intent, {"grounded": False}, draft, _history)
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, [], None,
+            )
+
+        # 2d. Doctor Timings & Live Slot Availability (Faults #3 & #6)
+        if intent == "check_availability":
+            req_depts = turn_extracted.get("departments") or []
+            if not req_depts and turn_extracted.get("department"):
+                req_depts = [(turn_extracted["department"], turn_extracted.get("doctor_id") or "")]
+            elif not req_depts and slots.get("department") and re.search(r"\b(again|free\s*slots?|open\s*slots?|more|tomorrow|kal|today|aaj|he|she|they)\b", user_text.lower()):
+                req_depts = [(slots["department"], slots.get("doctor_id") or "")]
+
+            target_date = turn_extracted.get("slot_date") or today_str(0)
+            if req_depts:
+                blocks: list[str] = []
+                collected_offered: list[dict[str, Any]] = []
+                for d_name, d_id in req_depts[:3]:
+                    rd, rdoc = _resolve_dept_for_db(d_name, d_id, _active_docs)
+                    docs_res = execute_tool(
+                        journey_id,
+                        "get_departments_and_doctors",
+                        {"department": rd},
+                        get_departments_and_doctors,
+                    )
+                    tool_events.append({"tool": "get_departments_and_doctors", "result": docs_res})
+                    avail = execute_tool(
+                        journey_id,
+                        "check_doctor_availability",
+                        {"department": rd, "doctor_id": rdoc, "slot_date": target_date},
+                        check_doctor_availability,
+                    )
+                    tool_events.append({"tool": "check_doctor_availability", "result": avail})
+                    open_slots = avail.get("slots", [])
+                    collected_offered.extend(open_slots[:4])
+                    doc_info = (docs_res.get("doctors") or [{}])[0]
+                    doc_label = doc_info.get("name") or rd or "Doctor"
+                    days_str = doc_info.get("available_days") or "Mon-Sat"
+                    fee_str = f"₹{doc_info['consultation_fee']}" if doc_info.get("consultation_fee") else ""
+                    room_str = doc_info.get("room_no") or ""
+                    if open_slots:
+                        first_day = open_slots[0]["slot_date"]
+                        times_list = [s["slot_time"] for s in open_slots if s["slot_date"] == first_day][:6]
+                        extra_days = sorted({s["slot_date"] for s in open_slots if s["slot_date"] != first_day})[:1]
+                        extra_note = ""
+                        if extra_days:
+                            ed = extra_days[0]
+                            ed_times = [s["slot_time"] for s in open_slots if s["slot_date"] == ed][:4]
+                            extra_note = f"; {ed}: {', '.join(ed_times)}"
+                        meta = " · ".join(x for x in (rd, days_str, room_str, fee_str) if x)
+                        blocks.append(
+                            f"{doc_label} ({meta}) — free slots on {first_day}: {', '.join(times_list)}{extra_note}"
+                        )
+                    else:
+                        blocks.append(f"{doc_label} ({rd}, {days_str}) — no open slots found in that window.")
+
+                if collected_offered:
+                    slots["offered_slots"] = collected_offered[:4]
+                    slots["offered_date"] = collected_offered[0]["slot_date"]
+                    slots["department"] = collected_offered[0]["department"]
+                    slots["doctor_id"] = collected_offered[0]["doctor_id"]
+
+                joined = " | ".join(blocks)
+                draft = (
+                    f"{joined}. Kya main inmein se koi slot aapke liye book karoon?"
+                    if hindi
+                    else
+                    f"Here are the live doctor timings and free slots: {joined}. Would you like me to book one of these slots?"
+                )
+            else:
+                avail_all = execute_tool(
+                    journey_id,
+                    "check_doctor_availability",
+                    {"slot_date": target_date},
+                    check_doctor_availability,
+                )
+                tool_events.append({"tool": "check_doctor_availability", "result": avail_all})
+                by_dept: dict[str, list[dict[str, Any]]] = {}
+                for s in avail_all.get("slots", []):
+                    by_dept.setdefault(s["department"], []).append(s)
+                dept_lines = []
+                for d_name, d_slots in list(by_dept.items())[:5]:
+                    doc_n = d_slots[0]["doctor_name"]
+                    times = ", ".join(x["slot_time"] for x in d_slots[:3])
+                    dept_lines.append(f"{d_name} ({doc_n}): {d_slots[0]['slot_date']} at {times}")
+                if avail_all.get("slots"):
+                    slots["offered_slots"] = avail_all["slots"][:4]
+                    slots["offered_date"] = avail_all["slots"][0]["slot_date"]
+                summary_str = "; ".join(dept_lines) if dept_lines else "All OPD slots are currently full for that window."
+                draft = (
+                    f"Available doctor slots: {summary_str}. Batayein aap kis department ya time par book karna chahte hain?"
+                    if hindi
+                    else
+                    f"Here are our next open doctor slots: {summary_str}. Which department and time would you like to book?"
+                )
+            reply = craft_smart_reply(
+                user_text, lang, intent,
+                {"availability_summary": draft, "slots_count": len(slots.get("offered_slots") or [])},
+                draft, _history,
+            )
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
 
         # 3. Topic-Switch / Grounded Knowledge Handling (can happen mid-booking without losing slots!)
         if intent == "hospital_faq" or intent == "preparation_info":
@@ -1076,20 +1453,52 @@ class PatientJourneyOrchestrator:
                     if current_state in {JourneyState.INTENT_CLASSIFIED, JourneyState.APPOINTMENT_ORCHESTRATION}:
                         current_state = transition_state(journey_id, current_state.value, JourneyState.CONFIRMATION_AND_PREP, "Shared prep instructions")
                 reply = f"{answer} [Source: {top_hit.kb_id}]{resume_hint}"
+                reply = craft_smart_reply(
+                    user_text, lang, intent,
+                    {"kb_id": top_hit.kb_id, "kb_title": top_hit.title, "kb_fact": answer},
+                    reply, _history,
+                )
                 return self._finalize_turn(
                     journey_id, active_channel, lang, reply, current_state, safety,
                     safety_ms, t_start, slots, intake, tool_events, citations, None,
                 )
             else:
-                # Ungrounded question -> never hallucinate!
+                # Check if user asked about a live doctor/department in DB (e.g., MediCore doctors)
+                if turn_extracted.get("departments") and any(
+                    k in user_text.lower() for k in ("doctor", "doc", "dr", "fee", "fees", "room", "department", "specialist", "who", "timings", "hours")
+                ):
+                    rd, rdoc = _resolve_dept_for_db(turn_extracted["department"], turn_extracted.get("doctor_id"), _active_docs)
+                    doc_matches = [d for d in _active_docs if d["department"] == rd or d["doctor_id"] == rdoc]
+                    if doc_matches:
+                        d0 = doc_matches[0]
+                        avail = execute_tool(
+                            journey_id,
+                            "check_doctor_availability",
+                            {"doctor_id": d0["doctor_id"], "slot_date": today_str(0)},
+                            check_doctor_availability,
+                        )
+                        tool_events.append({"tool": "check_doctor_availability", "result": avail})
+                        slot_str = ", ".join(f"{s['slot_date']} {s['slot_time']}" for s in avail.get("slots", [])[:4])
+                        draft = (
+                            f"{d0['name']} ({d0['department']}, Room {d0['room_no']}, Fee ₹{d0['consultation_fee']}, {d0['available_days']}). "
+                            + (f"Next open slots: {slot_str}." if slot_str else "")
+                        )
+                        reply = craft_smart_reply(user_text, lang, "check_availability", {"doctor": d0, "next_slots": slot_str}, draft, _history)
+                        return self._finalize_turn(
+                            journey_id, active_channel, lang, reply, current_state, safety,
+                            safety_ms, t_start, slots, intake, tool_events, [], None,
+                        )
+
+                # Ungrounded question -> never hallucinate and never repeat previous turn!
                 with db_session() as conn:
                     conn.execute("UPDATE journeys SET confusion_count = confusion_count + 1 WHERE journey_id = ?", (journey_id,))
-                reply = (
+                draft = (
                     "Maaf kijiye, mere approved hospital knowledge base mein iski verified jaankari nahi hai — main galat guess nahi karna chahti. Kya main aapke liye front-desk staff se confirm karaun ya appointment mein help karoon?"
                     if hindi
                     else
                     "I don't have verified information on that in our approved hospital knowledge base, and I don't want to guess. Would you like me to connect you with front-desk staff to confirm, or help with an appointment or hospital service?"
                 )
+                reply = craft_smart_reply(user_text, lang, "unknown", {"grounded": False}, draft, _history)
                 return self._finalize_turn(
                     journey_id, active_channel, lang, reply, current_state, safety,
                     safety_ms, t_start, slots, intake, tool_events, [], None,
@@ -1385,7 +1794,20 @@ class PatientJourneyOrchestrator:
                     safety_ms, t_start, slots, intake, tool_events, citations, None,
                 )
 
-            existing = slots.get("existing_appointments") or []
+            # Always refresh appointments from DB so newly booked or cancelled visits are accurate
+            fresh_lookup = execute_tool(
+                journey_id,
+                "lookup_patient",
+                {"patient_id": patient_id},
+                lookup_patient,
+            )
+            tool_events.append({"tool": "lookup_patient", "result": fresh_lookup})
+            existing = (
+                fresh_lookup.get("appointments", [])
+                if fresh_lookup.get("found")
+                else (slots.get("existing_appointments") or [])
+            )
+            slots["existing_appointments"] = existing
             active_appts = [a for a in existing if a["status"] in {"BOOKED", "RESCHEDULED", "NO_SHOW"}]
             if not active_appts:
                 if intent == "post_visit_followup":
@@ -1418,26 +1840,106 @@ class PatientJourneyOrchestrator:
                     safety_ms, t_start, slots, intake, tool_events, citations, None,
                 )
 
-            target_appt = active_appts[0]
-            if intent == "cancel_appointment":
-                c_res = execute_tool(
-                    journey_id,
-                    "cancel_appointment",
-                    {"appointment_id": target_appt["appointment_id"], "reason": "Caller requested cancellation"},
-                    cancel_appointment,
+            # Strictly match target appointment(s) from THIS turn's extracted clues (never stale department)
+            req_appt_id = turn_extracted.get("appointment_id")
+            req_depts_raw = turn_extracted.get("departments") or (
+                [(turn_extracted["department"], turn_extracted.get("doctor_id") or "")]
+                if turn_extracted.get("department")
+                else []
+            )
+            req_dept_names = {d.lower() for d, _ in req_depts_raw if d}
+            req_doc_ids = {did for _, did in req_depts_raw if did}
+            req_date = turn_extracted.get("slot_date")
+            req_time = turn_extracted.get("slot_time")
+
+            candidates = list(active_appts)
+            if req_appt_id:
+                candidates = [a for a in candidates if a["appointment_id"] == req_appt_id]
+            elif req_dept_names or req_doc_ids:
+                candidates = [
+                    a for a in candidates
+                    if a["department"].lower() in req_dept_names or a["doctor_id"] in req_doc_ids
+                ]
+            if req_date and candidates:
+                date_filtered = [a for a in candidates if a["slot_date"] == req_date]
+                if date_filtered:
+                    candidates = date_filtered
+            if req_time and candidates:
+                time_filtered = [a for a in candidates if a["slot_time"] == req_time]
+                if time_filtered:
+                    candidates = time_filtered
+
+            if not candidates and (req_dept_names or req_appt_id):
+                requested_label = req_appt_id or ", ".join(d for d, _ in req_depts_raw)
+                active_desc = "; ".join(
+                    f"{a['department']} with {a.get('doctor_name', a['doctor_id'])} on {a['slot_date']} at {a['slot_time']} ({a['appointment_id']})"
+                    for a in active_appts[:4]
                 )
-                tool_events.append({"tool": "cancel_appointment", "result": c_res})
-                current_state = transition_state(journey_id, current_state.value, JourneyState.COMPLETED, "Appointment cancelled")
                 reply = (
-                    f"Aapki {target_appt['department']} appointment ({target_appt['appointment_id']}) cancel kar di gayi hai."
+                    f"Aapke profile par {requested_label} ki koi active appointment nahi mili. Aapki active appointments hain: {active_desc}."
                     if hindi
                     else
-                    f"Your {target_appt['department']} appointment ({target_appt['appointment_id']}) has been cancelled. Let me know if you'd like to rebook later."
+                    f"You don't have an active {requested_label} appointment to modify. Your active appointments are: {active_desc}."
                 )
                 return self._finalize_turn(
                     journey_id, active_channel, lang, reply, current_state, safety,
                     safety_ms, t_start, slots, intake, tool_events, citations, None,
                 )
+
+            if intent == "cancel_appointment":
+                cancel_all = bool(turn_extracted.get("cancel_all_matching"))
+                if len(candidates) > 1 and not cancel_all:
+                    opts = "; ".join(
+                        f"{a['department']} ({a.get('doctor_name', a['doctor_id'])}) on {a['slot_date']} at {a['slot_time']} [{a['appointment_id']}]"
+                        for a in candidates[:5]
+                    )
+                    reply = (
+                        f"Aapke paas ek se zyada active appointments hain: {opts}. Kripya batayein kaunsi appointment cancel karni hai (ya 'all' bol dein)?"
+                        if hindi
+                        else
+                        f"You have multiple matching appointments: {opts}. Which one would you like to cancel, or say 'cancel all'?"
+                    )
+                    return self._finalize_turn(
+                        journey_id, active_channel, lang, reply, current_state, safety,
+                        safety_ms, t_start, slots, intake, tool_events, citations, None,
+                    )
+
+                to_cancel = candidates if cancel_all else [candidates[0]]
+                cancelled_summaries: list[str] = []
+                for appt_item in to_cancel:
+                    c_res = execute_tool(
+                        journey_id,
+                        "cancel_appointment",
+                        {"appointment_id": appt_item["appointment_id"], "reason": "Caller requested cancellation"},
+                        cancel_appointment,
+                    )
+                    tool_events.append({"tool": "cancel_appointment", "result": c_res})
+                    if c_res.get("ok"):
+                        cancelled_summaries.append(
+                            f"{appt_item['department']} on {appt_item['slot_date']} at {appt_item['slot_time']} ({appt_item['appointment_id']})"
+                        )
+                # Refresh cached appointments & clear stale booking slots
+                cancelled_ids = {a["appointment_id"] for a in to_cancel}
+                slots["existing_appointments"] = [
+                    {**a, "status": "CANCELLED"} if a["appointment_id"] in cancelled_ids else a
+                    for a in existing
+                ]
+                _clear_booking_slots(slots)
+                current_state = transition_state(journey_id, current_state.value, JourneyState.COMPLETED, "Appointment cancelled")
+                summary_text = "; ".join(cancelled_summaries)
+                draft = (
+                    f"Aapki {summary_text} appointment cancel kar di gayi hai."
+                    if hindi
+                    else
+                    f"Your {summary_text} {'have' if len(cancelled_summaries) > 1 else 'has'} been cancelled. Let me know if you'd like to rebook later."
+                )
+                reply = draft
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            target_appt = candidates[0]
 
             # Reschedule or No-show recovery
             current_state = transition_state(journey_id, current_state.value, JourneyState.APPOINTMENT_ORCHESTRATION, "Rescheduling verified appointment")
@@ -1644,12 +2146,152 @@ class PatientJourneyOrchestrator:
             )
 
         if not slots.get("department"):
-            # Fallback to General Medicine if intake reason was generic
-            slots["department"] = "General Medicine"
-            slots["doctor_id"] = "DOC-GMED-01"
+            rd_def, rdoc_def = _resolve_dept_for_db("General Medicine", "DOC-GMED-01", _active_docs)
+            slots["department"] = rd_def or "General Medicine"
+            slots["doctor_id"] = rdoc_def or "DOC-GMED-01"
+
+        # Multi-department booking support (e.g. "book ortho and general medicine at once")
+        pending_depts = slots.get("pending_departments") or [
+            {"department": slots["department"], "doctor_id": slots.get("doctor_id")}
+        ]
+        # Resolve all pending departments against live active_docs
+        resolved_pending: list[dict[str, Any]] = []
+        seen_pend: set[str] = set()
+        for pd in pending_depts:
+            rd, rdoc = _resolve_dept_for_db(pd.get("department"), pd.get("doctor_id"), _active_docs)
+            if rd and rd.lower() not in seen_pend:
+                seen_pend.add(rd.lower())
+                resolved_pending.append({"department": rd, "doctor_id": rdoc})
+        if resolved_pending:
+            pending_depts = resolved_pending
+            slots["pending_departments"] = pending_depts
+            slots["department"] = pending_depts[0]["department"]
+            if pending_depts[0].get("doctor_id"):
+                slots["doctor_id"] = pending_depts[0]["doctor_id"]
 
         # Appointment Orchestration: check availability & book
         current_state = transition_state(journey_id, current_state.value, JourneyState.APPOINTMENT_ORCHESTRATION, "Orchestrating doctor slot")
+
+        # Handle multi-department booking when >1 departments requested
+        if len(pending_depts) > 1:
+            at_once = bool(re.search(r"\b(at\s+once|together|same\s+time|immediately|both)\b", user_text.lower()))
+            if not slots.get("slot_date") and not slots.get("slot_time") and not slots.get("prefer_earliest") and not at_once:
+                avail_lines: list[str] = []
+                offered_all: list[dict[str, Any]] = []
+                for pd in pending_depts[:4]:
+                    av = execute_tool(
+                        journey_id,
+                        "check_doctor_availability",
+                        {"department": pd["department"], "doctor_id": pd.get("doctor_id"), "slot_date": today_str(1)},
+                        check_doctor_availability,
+                    )
+                    tool_events.append({"tool": "check_doctor_availability", "result": av})
+                    s_list = av.get("slots", [])
+                    if s_list:
+                        offered_all.append(s_list[0])
+                        times = ", ".join(x["slot_time"] for x in s_list[:3])
+                        avail_lines.append(f"{pd['department']} ({s_list[0]['doctor_name']}): {s_list[0]['slot_date']} at {times}")
+                    else:
+                        avail_lines.append(f"{pd['department']}: no open slots")
+                slots["awaiting_field"] = "slot_time"
+                if offered_all:
+                    slots["offered_date"] = offered_all[0]["slot_date"]
+                    slots["offered_slots"] = offered_all
+                reply = (
+                    f"Dono departments ke liye available slots hain — {'; '.join(avail_lines)}. Kis date aur time par dono book karoon (ya 'earliest' bol dein)?"
+                    if hindi
+                    else
+                    f"Here are the next open slots for both departments: {'; '.join(avail_lines)}. Which date and time would you like for them, or say 'earliest'?"
+                )
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
+            req_date = slots.get("slot_date") or today_str(1)
+            req_time = slots.get("slot_time")
+            booked_list: list[dict[str, Any]] = []
+            failed_list: list[str] = []
+            for pd in pending_depts[:4]:
+                doc_id_item = pd.get("doctor_id")
+                if not doc_id_item:
+                    docs = execute_tool(journey_id, "get_departments_and_doctors", {"department": pd["department"]}, get_departments_and_doctors)
+                    tool_events.append({"tool": "get_departments_and_doctors", "result": docs})
+                    if docs.get("doctors"):
+                        doc_id_item = docs["doctors"][0]["doctor_id"]
+                if not doc_id_item:
+                    failed_list.append(pd["department"])
+                    continue
+                av = execute_tool(
+                    journey_id,
+                    "check_doctor_availability",
+                    {"doctor_id": doc_id_item, "slot_date": req_date},
+                    check_doctor_availability,
+                )
+                tool_events.append({"tool": "check_doctor_availability", "result": av})
+                open_s = av.get("slots", [])
+                if not open_s:
+                    failed_list.append(pd["department"])
+                    continue
+                chosen_slot = None
+                if req_time:
+                    same_day_times = [s["slot_time"] for s in open_s if s["slot_date"] == req_date]
+                    snapped = _snap_slot_time(req_time, same_day_times)
+                    if snapped:
+                        chosen_slot = next((s for s in open_s if s["slot_date"] == req_date and s["slot_time"] == snapped), None)
+                if chosen_slot is None:
+                    chosen_slot = open_s[0]
+                b_res = execute_tool(
+                    journey_id,
+                    "book_appointment",
+                    {
+                        "patient_id": patient_id,
+                        "doctor_id": doc_id_item,
+                        "slot_date": chosen_slot["slot_date"],
+                        "slot_time": chosen_slot["slot_time"],
+                        "procedure_code": slots.get("procedure_code", ""),
+                        "notes": intake.get("chief_reason", "Multi-department booking via Asha"),
+                    },
+                    book_appointment,
+                )
+                tool_events.append({"tool": "book_appointment", "result": b_res})
+                if b_res.get("ok"):
+                    booked_list.append(b_res["appointment"])
+                else:
+                    failed_list.append(pd["department"])
+
+            if booked_list:
+                current_state = transition_state(journey_id, current_state.value, JourneyState.CONFIRMATION_AND_PREP, "Multiple appointments booked & prep sent")
+                summaries = [
+                    f"{a['appointment_id']} — {a['doctor_name']} ({a['department']}) on {a['slot_date']} at {a['slot_time']} (Token {a['token_number']}, {a['room_no']})"
+                    for a in booked_list
+                ]
+                notif_body = f"ArogyaCare Multi-Visit Confirmation: {'; '.join(summaries)}. Please bring a photo ID and arrive 15 minutes early."
+                n_res = execute_tool(
+                    journey_id,
+                    "send_patient_notification",
+                    {"patient_id": patient_id, "channel": "whatsapp", "message_type": "BOOKING_CONFIRMATION", "body": notif_body, "journey_id": journey_id},
+                    send_patient_notification,
+                )
+                tool_events.append({"tool": "send_patient_notification", "result": n_res})
+                slots["last_booked_appointment_id"] = booked_list[-1]["appointment_id"]
+                fresh_after = lookup_patient(patient_id=patient_id)
+                if fresh_after.get("found"):
+                    slots["existing_appointments"] = fresh_after.get("appointments", [])
+                _clear_booking_slots(slots)
+                fail_note = f" (Note: no open slots found for {', '.join(failed_list)}.)" if failed_list else ""
+                draft = (
+                    f"Aapki sabhi appointments confirm ho gayi hain: {'; '.join(summaries)}. WhatsApp par confirmation bhej diya gaya hai.{fail_note}"
+                    if hindi
+                    else
+                    f"All requested appointments are confirmed! {'; '.join(summaries)}. I've sent your confirmation via WhatsApp.{fail_note}"
+                )
+                reply = draft
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
+
         if slots.get("department"):
             with db_session() as conn:
                 valid_doc = (
@@ -1724,17 +2366,32 @@ class PatientJourneyOrchestrator:
         if not slots.get("doctor_id"):
             docs = execute_tool(journey_id, "get_departments_and_doctors", {"department": slots["department"]}, get_departments_and_doctors)
             tool_events.append({"tool": "get_departments_and_doctors", "result": docs})
+            if not docs.get("ok"):
+                reply = self._tool_failure_reply(hindi, "doctor directory service")
+                return self._finalize_turn(
+                    journey_id, active_channel, lang, reply, current_state, safety,
+                    safety_ms, t_start, slots, intake, tool_events, citations, None,
+                )
             if docs.get("doctors"):
                 slots["doctor_id"] = docs["doctors"][0]["doctor_id"]
 
         avail = execute_tool(
             journey_id,
             "check_doctor_availability",
-            {"doctor_id": slots["doctor_id"], "slot_date": slots["slot_date"]},
+            {"department": slots.get("department"), "doctor_id": slots.get("doctor_id"), "slot_date": slots["slot_date"]},
             check_doctor_availability,
         )
         tool_events.append({"tool": "check_doctor_availability", "result": avail})
         if not avail.get("ok"):
+            reply = self._tool_failure_reply(hindi, "doctor scheduling service")
+            return self._finalize_turn(
+                journey_id, active_channel, lang, reply, current_state, safety,
+                safety_ms, t_start, slots, intake, tool_events, citations, None,
+            )
+
+        if not slots.get("doctor_id") and avail.get("slots"):
+            slots["doctor_id"] = avail["slots"][0]["doctor_id"]
+        if not slots.get("doctor_id"):
             reply = self._tool_failure_reply(hindi, "doctor scheduling service")
             return self._finalize_turn(
                 journey_id, active_channel, lang, reply, current_state, safety,
@@ -1778,8 +2435,10 @@ class PatientJourneyOrchestrator:
             )
 
         appt = book_res["appointment"]
-        slots["booked_appointment_id"] = appt["appointment_id"]
-        slots.pop("awaiting_field", None)
+        slots["last_booked_appointment_id"] = appt["appointment_id"]
+        fresh_after = lookup_patient(patient_id=patient_id)
+        if fresh_after.get("found"):
+            slots["existing_appointments"] = fresh_after.get("appointments", [])
         current_state = transition_state(journey_id, current_state.value, JourneyState.CONFIRMATION_AND_PREP, "Appointment booked & prep sent")
 
         prep_text = ""
@@ -1802,6 +2461,15 @@ class PatientJourneyOrchestrator:
                 else " Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
             )
 
+        # Compound secondary FAQ in same turn (e.g. "book ortho tomorrow 10:30 and where is parking?")
+        secondary_faq_note = ""
+        if re.search(r"\b(parking|wheelchair|insurance|tpa|cashless|documents|hours|visitor|ambulance)\b", user_text.lower()):
+            faq_hit = knowledge_base.search(user_text, top_k=1)
+            if faq_hit.grounded and faq_hit.hits:
+                h0 = faq_hit.hits[0]
+                secondary_faq_note = f" Also: {h0.content_hi if hindi else h0.content_en} [Source: {h0.kb_id}]"
+                citations.append({"kb_id": h0.kb_id, "title": h0.title, "score": h0.score})
+
         notif_body = (
             f"ArogyaCare Confirmation: {appt['appointment_id']} with {appt['doctor_name']} ({appt['department']}) "
             f"on {appt['slot_date']} at {appt['slot_time']}. Token: {appt['token_number']}, Room: {appt['room_no']}, Fee: ₹{appt['consultation_fee']}.{prep_text}"
@@ -1814,12 +2482,16 @@ class PatientJourneyOrchestrator:
         )
         tool_events.append({"tool": "send_patient_notification", "result": n_res})
 
-        reply = (
-            f"Aapki appointment confirm ho gayi hai! Booking ID {appt['appointment_id']} — {appt['doctor_name']} ({appt['department']}), {appt['slot_date']} ko {appt['slot_time']} par, {appt['room_no']}, Token {appt['token_number']}. WhatsApp par confirmation bhej diya gaya hai.{prep_text}"
+        # Clear active booking slots so next booking (e.g. another department) starts cleanly
+        _clear_booking_slots(slots)
+
+        draft = (
+            f"Aapki appointment confirm ho gayi hai! Booking ID {appt['appointment_id']} — {appt['doctor_name']} ({appt['department']}), {appt['slot_date']} ko {appt['slot_time']} par, {appt['room_no']}, Token {appt['token_number']}. WhatsApp par confirmation bhej diya gaya hai.{prep_text}{secondary_faq_note}"
             if hindi
             else
-            f"Your appointment is confirmed! Booking {appt['appointment_id']} with {appt['doctor_name']} ({appt['department']}) on {appt['slot_date']} at {appt['slot_time']} in {appt['room_no']} (Token {appt['token_number']}). I've sent your confirmation and prep checklist via WhatsApp.{prep_text}"
+            f"Your appointment is confirmed! Booking {appt['appointment_id']} with {appt['doctor_name']} ({appt['department']}) on {appt['slot_date']} at {appt['slot_time']} in {appt['room_no']} (Token {appt['token_number']}). I've sent your confirmation and prep checklist via WhatsApp.{prep_text}{secondary_faq_note}"
         )
+        reply = draft
         return self._finalize_turn(
             journey_id, active_channel, lang, reply, current_state, safety,
             safety_ms, t_start, slots, intake, tool_events, citations, None,
