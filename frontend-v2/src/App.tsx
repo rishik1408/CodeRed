@@ -42,6 +42,8 @@ import {
 } from './lib/localDemoEngine'
 import { useVoice } from './hooks/useVoice'
 import { useWebSocket } from './hooks/useWebSocket'
+import { useWebRtcCall } from './hooks/useWebRtcCall'
+import { PhoneCall, PhoneOff, Mic, MicOff } from 'lucide-react'
 
 export default function App() {
   const { user, loading, logout } = useAuth()
@@ -171,6 +173,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const selectedVoiceIdRef = useRef(selectedVoiceId)
   const ttsEnabledRef = useRef(ttsEnabled)
   const interimRef = useRef(interimTranscript)
+  const patientCall = useWebRtcCall('patient')
+  const [incomingStaffCall, setIncomingStaffCall] = useState<{ journeyId: string; staffName: string } | null>(null)
 
   useEffect(() => {
     elevenLabsConfiguredRef.current = elevenLabsConfigured
@@ -386,6 +390,14 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           } else if (msg.type === 'turn_complete') {
             const res = msg.payload as TurnResponse
             handleProcessBackendTurnResponse(res, !elevenLabsConfiguredRef.current)
+          } else if (msg.type === 'rtc_incoming_call') {
+            setIncomingStaffCall({
+              journeyId: msg.payload?.journey_id || journeyId,
+              staffName: msg.payload?.staff_name || 'Front-Desk Staff',
+            })
+          } else if (msg.type === 'rtc_call_ended') {
+            setIncomingStaffCall(null)
+            patientCall.endCall()
           } else if (msg.type === 'tool_event') {
             const tc = msg.payload
             if (tc?.tool_name === 'send_patient_notification' || tc?.tool === 'send_patient_notification' || tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification') {
@@ -1086,6 +1098,68 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           onSimulateReload={handleSimulateReload}
           isTabLoading={isTabLoading}
         />
+
+        {/* Incoming or Active 2-Way Live Voice Call from Hospital Staff */}
+        {(incomingStaffCall || patientCall.callState !== 'idle') && (
+          <div className="max-w-5xl mx-auto w-full px-4 pt-3">
+            <div className="rounded-2xl bg-cove-noir text-cove-ivory border border-cove-plum/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+              <div className="flex items-center gap-3 text-sm">
+                <span className={`w-3 h-3 rounded-full ${patientCall.callState === 'connected' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400 animate-ping'}`} />
+                <div>
+                  <p className="font-semibold">
+                    {patientCall.callState === 'connected'
+                      ? `Live 2-Way Voice Call with ${incomingStaffCall?.staffName || 'Hospital Staff'}`
+                      : patientCall.callState === 'connecting'
+                      ? 'Connecting live audio…'
+                      : `Incoming live call from ${incomingStaffCall?.staffName || 'Hospital Staff'}`}
+                  </p>
+                  {patientCall.errorMsg && <p className="text-xs text-rose-300">{patientCall.errorMsg}</p>}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {patientCall.callState === 'idle' && incomingStaffCall && (
+                  <>
+                    <button
+                      onClick={() => {
+                        stopAllSpeech()
+                        patientCall.answerCall(incomingStaffCall.journeyId)
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium flex items-center gap-1.5"
+                    >
+                      <PhoneCall size={13} /> Answer Call
+                    </button>
+                    <button
+                      onClick={() => setIncomingStaffCall(null)}
+                      className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1.5"
+                    >
+                      <PhoneOff size={13} /> Decline
+                    </button>
+                  </>
+                )}
+                {patientCall.callState !== 'idle' && (
+                  <>
+                    <button
+                      onClick={patientCall.toggleMute}
+                      className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1.5"
+                    >
+                      {patientCall.isMuted ? <MicOff size={13} /> : <Mic size={13} />}
+                      {patientCall.isMuted ? 'Unmute' : 'Mute'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setIncomingStaffCall(null)
+                        patientCall.endCall()
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium flex items-center gap-1.5"
+                    >
+                      <PhoneOff size={13} /> End Call
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 2. Sleek Active Voice Call Monitor Bar (Front Desk Reception Console only) */}
         {user.role === 'staff' && currentTab === 'operations' && (

@@ -581,6 +581,38 @@ def test_medicore_hospital_endpoints_and_sync():
         assert wh.json()["ok"] is True
 
 
+def test_webrtc_signaling_relay():
+    with TestClient(app) as client:
+        ice = client.get("/api/rtc/ice-servers")
+        assert ice.status_code == 200
+        assert len(ice.json()["iceServers"]) >= 1
+
+        j_id = client.post("/api/journeys", json={"channel": "voice", "language": "en"}).json()["journey_id"]
+        with client.websocket_connect(f"/ws/voice/{j_id}") as voice_ws:
+            with client.websocket_connect(f"/ws/rtc/{j_id}?role=staff") as staff_ws:
+                staff_ws.send_json({"type": "call_request", "payload": {"staff_name": "Nurse Priya"}})
+                ring_msg = voice_ws.receive_json()
+                assert ring_msg["type"] == "rtc_incoming_call"
+                assert ring_msg["payload"]["staff_name"] == "Nurse Priya"
+
+                with client.websocket_connect(f"/ws/rtc/{j_id}?role=patient") as pat_ws:
+                    joined = staff_ws.receive_json()
+                    assert joined["type"] == "peer_joined"
+                    assert joined["role"] == "patient"
+
+                    staff_ws.send_json({"type": "offer", "payload": {"sdp": {"type": "offer", "sdp": "v=0"}}})
+                    offer = pat_ws.receive_json()
+                    assert offer["type"] == "offer"
+
+                    pat_ws.send_json({"type": "answer", "payload": {"sdp": {"type": "answer", "sdp": "v=0"}}})
+                    ans = staff_ws.receive_json()
+                    assert ans["type"] == "answer"
+
+                    staff_ws.send_json({"type": "hangup", "payload": {}})
+                    hang = pat_ws.receive_json()
+                    assert hang["type"] == "hangup"
+
+
 def test_register_patient_formats_medicore_allergies_as_list(monkeypatch):
     from backend import tools as tools_mod
 
