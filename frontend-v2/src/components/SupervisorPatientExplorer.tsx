@@ -374,7 +374,7 @@ export default function SupervisorPatientExplorer({
             <Users size={18} />
           </div>
           <div>
-            <h3 className="font-serif font-semibold text-base text-cove-noir">
+            <h3 className="font-display font-semibold text-base text-cove-noir">
               All Patients &amp; Live AI Journey Monitor
             </h3>
             <p className="text-xs text-cove-mauve">
@@ -460,7 +460,7 @@ export default function SupervisorPatientExplorer({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-serif font-semibold text-sm text-cove-noir truncate">
+                          <p className="font-display font-semibold text-sm text-cove-noir truncate">
                             {p.full_name}
                           </p>
                           <p className="text-[11px] font-mono text-cove-mauve">
@@ -541,7 +541,7 @@ export default function SupervisorPatientExplorer({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-serif font-semibold text-xs text-cove-noir truncate">
+                            <span className="font-display font-semibold text-xs text-cove-noir truncate">
                               {callerName}
                             </span>
                             <span className="font-mono text-[10px] text-cove-plum">{j.journey_id}</span>
@@ -585,7 +585,7 @@ export default function SupervisorPatientExplorer({
                     </div>
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="font-serif font-bold text-lg text-cove-noir">
+                        <h4 className="font-display font-bold text-lg text-cove-noir">
                           {patientDetail
                             ? patientDetail.patient.full_name
                             : String((activeJourney?.slots as Record<string, unknown>)?.full_name || 'Unidentified Caller')}
@@ -924,7 +924,7 @@ export default function SupervisorPatientExplorer({
                               className="p-3 rounded-xl bg-white border border-cove-mauve/20 flex flex-wrap items-center justify-between gap-2 text-xs"
                             >
                               <div>
-                                <p className="font-serif font-semibold text-cove-noir">
+                                <p className="font-display font-semibold text-cove-noir">
                                   {a.doctor_name} &bull; {a.department}
                                 </p>
                                 <p className="font-mono text-[11px] text-cove-mauve">
@@ -971,7 +971,7 @@ export default function SupervisorPatientExplorer({
                               className="p-3 rounded-xl bg-white border border-cove-mauve/20 space-y-1 text-xs"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-serif font-semibold text-cove-noir">{r.title}</span>
+                                <span className="font-display font-semibold text-cove-noir">{r.title}</span>
                                 <div className="flex items-center gap-2 font-mono text-[10px]">
                                   {r.amount_inr > 0 && <span className="text-cove-noir font-semibold">₹{r.amount_inr}</span>}
                                   <span className="badge-cove-neutral">{r.status}</span>

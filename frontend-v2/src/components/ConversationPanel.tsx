@@ -123,7 +123,7 @@ export default function ConversationPanel({
             />
             <div className="flex items-center gap-2">
               <MessageSquare size={16} className="text-cove-plum" />
-              <h2 className="font-serif font-semibold text-base text-cove-noir">Live Conversation</h2>
+              <h2 className="font-display font-semibold text-base text-cove-noir">Live Conversation</h2>
             </div>
           </div>
 
@@ -220,7 +220,7 @@ export default function ConversationPanel({
                 }`}
               >
                 <div>
-                  <p className="font-serif font-semibold text-cove-noir text-[11px] line-clamp-1">
+                  <p className="font-display font-semibold text-cove-noir text-[11px] line-clamp-1">
                     {sc.title}
                   </p>
                   <p className="text-[10px] text-cove-mauve line-clamp-1 mt-0.5">

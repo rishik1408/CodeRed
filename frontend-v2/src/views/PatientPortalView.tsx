@@ -374,7 +374,7 @@ export default function PatientPortalView({
                 })()}
               </div>
 
-              <h1 className="font-serif text-lg sm:text-xl font-bold text-white mt-1">
+              <h1 className="font-display text-lg sm:text-xl font-bold text-white mt-1">
                 {isTranscribing
                   ? 'Understanding what you said…'
                   : isThinking

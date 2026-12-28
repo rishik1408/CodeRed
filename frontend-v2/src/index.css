@@ -13,12 +13,11 @@
   }
 
   html, body {
-    font-family: 'Bricolage Grotesque', system-ui, -apple-system, sans-serif;
     @apply bg-cove-ivory text-cove-noir font-sans antialiased min-h-screen selection:bg-cove-sand selection:text-cove-noir;
   }
 
   h1, h2, h3, h4 {
-    letter-spacing: -0.02em;
+    @apply font-display tracking-[-0.02em];
   }
 
   ::-webkit-scrollbar {
@@ -86,7 +85,7 @@
 
   /* Section sub-labels */
   .cove-kicker {
-    @apply text-[10px] uppercase tracking-[0.14em] font-sans font-semibold text-cove-mauve;
+    @apply text-[10.5px] uppercase tracking-[0.14em] font-mono font-medium text-cove-mauve;
   }
 }
 

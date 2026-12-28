@@ -334,7 +334,7 @@ export default function SupervisorAnalyticsView({
                 ? 'Hospital Operations & Governance'
                 : 'Front Desk OPD & Queue Overview'}
             </p>
-            <h2 className="font-serif font-semibold text-base text-cove-noir mt-0.5">
+            <h2 className="font-display font-semibold text-base text-cove-noir mt-0.5">
               {userRole === 'nurse'
                 ? activeTab === 'safety'
                   ? 'Safety Gate Protocols & Clinical Audit'
@@ -362,19 +362,19 @@ export default function SupervisorAnalyticsView({
             <>
               <div className="bg-cove-alert/10 border border-cove-alert/30 rounded-xl p-3.5">
                 <span className="cove-kicker text-cove-alert">Critical ER Alerts</span>
-                <p className="text-2xl font-serif font-bold text-cove-alert mt-1">{criticalCount}</p>
+                <p className="text-2xl font-display font-bold text-cove-alert mt-1">{criticalCount}</p>
               </div>
               <div className="bg-cove-warning/10 border border-cove-warning/30 rounded-xl p-3.5">
                 <span className="cove-kicker text-cove-warning">Urgent Triage</span>
-                <p className="text-2xl font-serif font-bold text-cove-warning mt-1">{urgentCount}</p>
+                <p className="text-2xl font-display font-bold text-cove-warning mt-1">{urgentCount}</p>
               </div>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">Open Escalations</span>
-                <p className="text-2xl font-serif font-bold text-cove-noir mt-1">{openEscalations.length}</p>
+                <p className="text-2xl font-display font-bold text-cove-noir mt-1">{openEscalations.length}</p>
               </div>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">On-Duty Clinicians</span>
-                <p className="text-2xl font-serif font-bold text-cove-success mt-1">{hospital?.doctors?.length ?? 7}</p>
+                <p className="text-2xl font-display font-bold text-cove-success mt-1">{hospital?.doctors?.length ?? 7}</p>
               </div>
             </>
           )}
@@ -383,19 +383,19 @@ export default function SupervisorAnalyticsView({
             <>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">Active Calls</span>
-                <p className="text-2xl font-serif font-bold text-cove-noir mt-1">{analytics?.total_journeys ?? journeys.length}</p>
+                <p className="text-2xl font-display font-bold text-cove-noir mt-1">{analytics?.total_journeys ?? journeys.length}</p>
               </div>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">Doctors Available</span>
-                <p className="text-2xl font-serif font-bold text-cove-success mt-1">{hospital?.doctors?.length ?? 7}</p>
+                <p className="text-2xl font-display font-bold text-cove-success mt-1">{hospital?.doctors?.length ?? 7}</p>
               </div>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">No-Show Watchlist</span>
-                <p className="text-2xl font-serif font-bold text-cove-warning mt-1">{displayNoShow.length}</p>
+                <p className="text-2xl font-display font-bold text-cove-warning mt-1">{displayNoShow.length}</p>
               </div>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">Open Escalations</span>
-                <p className={`text-2xl font-serif font-bold mt-1 ${criticalCount > 0 ? 'text-cove-alert' : 'text-cove-noir'}`}>
+                <p className={`text-2xl font-display font-bold mt-1 ${criticalCount > 0 ? 'text-cove-alert' : 'text-cove-noir'}`}>
                   {openEscalations.length}
                 </p>
               </div>
@@ -406,21 +406,21 @@ export default function SupervisorAnalyticsView({
             <>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">Total Journeys</span>
-                <p className="text-2xl font-serif font-bold text-cove-noir mt-1">{analytics?.total_journeys ?? journeys.length}</p>
+                <p className="text-2xl font-display font-bold text-cove-noir mt-1">{analytics?.total_journeys ?? journeys.length}</p>
               </div>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">Completion Rate</span>
-                <p className="text-2xl font-serif font-bold text-cove-success mt-1">{analytics?.journey_completion_rate ?? 100}%</p>
+                <p className="text-2xl font-display font-bold text-cove-success mt-1">{analytics?.journey_completion_rate ?? 100}%</p>
               </div>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">Mean / P95 Latency</span>
-                <p className="text-2xl font-serif font-bold text-cove-plum mt-1">
+                <p className="text-2xl font-display font-bold text-cove-plum mt-1">
                   {Math.round(analytics?.mean_orchestration_ms ?? 14)} / {Math.round(analytics?.p95_orchestration_ms ?? 25)}ms
                 </p>
               </div>
               <div className="bg-cove-ivory/75 border border-cove-mauve/20 rounded-xl p-3.5">
                 <span className="cove-kicker">Eval Suite</span>
-                <p className="text-2xl font-serif font-bold text-cove-success mt-1">
+                <p className="text-2xl font-display font-bold text-cove-success mt-1">
                   {evalLatest?.available && evalLatest.results
                     ? `${evalLatest.results.passed}/${evalLatest.results.total}`
                     : '55/55'}
@@ -440,7 +440,7 @@ export default function SupervisorAnalyticsView({
             <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/15">
               <div className="flex items-center gap-2">
                 <AlertTriangle size={17} className="text-cove-alert" />
-                <h3 className="font-serif font-semibold text-base text-cove-noir">Clinical Escalation Handoffs</h3>
+                <h3 className="font-display font-semibold text-base text-cove-noir">Clinical Escalation Handoffs</h3>
               </div>
               <span className="badge-cove-urgent text-xs">{openEscalations.length} Open</span>
             </div>
@@ -510,7 +510,7 @@ export default function SupervisorAnalyticsView({
                             </span>
                             <span className="font-mono text-xs text-cove-mauve">{esc.escalation_id}</span>
                           </div>
-                          <p className="font-serif font-semibold text-cove-noir text-sm mt-1.5">
+                          <p className="font-display font-semibold text-cove-noir text-sm mt-1.5">
                             {esc.reason || esc.trigger_reason || 'Clinical Escalation'}
                           </p>
                         </div>
@@ -579,13 +579,13 @@ export default function SupervisorAnalyticsView({
             <div className="cove-card p-5 space-y-3">
               <div className="flex items-center gap-2 pb-2.5 border-b border-cove-mauve/15">
                 <Stethoscope size={16} className="text-cove-plum" />
-                <h3 className="font-serif font-semibold text-sm text-cove-noir">On-Duty Specialists for Handoff</h3>
+                <h3 className="font-display font-semibold text-sm text-cove-noir">On-Duty Specialists for Handoff</h3>
               </div>
               <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">
                 {(hospital?.doctors || []).map((doc) => (
                   <div key={doc.doctor_id} className="p-3 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15 flex items-center justify-between text-xs">
                     <div>
-                      <p className="font-serif font-semibold text-cove-noir text-sm">{doc.name}</p>
+                      <p className="font-display font-semibold text-cove-noir text-sm">{doc.name}</p>
                       <p className="text-cove-mauve">{doc.department} &bull; {doc.room_no || doc.opd_room || 'OPD'}</p>
                     </div>
                     <span className="badge-cove-success text-[10px]">On Shift</span>
@@ -597,7 +597,7 @@ export default function SupervisorAnalyticsView({
             <div className="cove-card p-5 space-y-3">
               <div className="flex items-center gap-2 pb-2.5 border-b border-cove-mauve/15">
                 <Activity size={16} className="text-cove-plum" />
-                <h3 className="font-serif font-semibold text-sm text-cove-noir">Recent Patient Calls (Read-Only)</h3>
+                <h3 className="font-display font-semibold text-sm text-cove-noir">Recent Patient Calls (Read-Only)</h3>
               </div>
               <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
                 {journeys.slice(0, 8).map((j) => (
@@ -626,7 +626,7 @@ export default function SupervisorAnalyticsView({
           <div className="lg:col-span-5 cove-card p-5 space-y-3">
             <div className="flex items-center gap-2 pb-2.5 border-b border-cove-mauve/15">
               <ShieldCheck size={17} className="text-cove-success" />
-              <h3 className="font-serif font-semibold text-base text-cove-noir">Deterministic Clinical Safety Gate</h3>
+              <h3 className="font-display font-semibold text-base text-cove-noir">Deterministic Clinical Safety Gate</h3>
             </div>
             <div className="space-y-2.5">
               {SAFETY_PROTOCOLS.map((p) => (
@@ -642,7 +642,7 @@ export default function SupervisorAnalyticsView({
             <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
               <div className="flex items-center gap-2">
                 <ShieldAlert size={17} className="text-cove-alert" />
-                <h3 className="font-serif font-semibold text-base text-cove-noir">Clinical Safety &amp; Escalation Audit</h3>
+                <h3 className="font-display font-semibold text-base text-cove-noir">Clinical Safety &amp; Escalation Audit</h3>
               </div>
               <span className="text-xs font-mono text-cove-mauve">{safetyAuditLogs.length} Events</span>
             </div>
@@ -689,7 +689,7 @@ export default function SupervisorAnalyticsView({
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-cove-mauve/15">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 size={17} className="text-cove-success" />
-                  <h3 className="font-serif font-semibold text-base text-cove-noir">
+                  <h3 className="font-display font-semibold text-base text-cove-noir">
                     Automated Safety &amp; Orchestration Evaluation ({evalLatest.results.passed}/{evalLatest.results.total} Passed)
                   </h3>
                 </div>
@@ -703,7 +703,7 @@ export default function SupervisorAnalyticsView({
                 {Object.entries(evalLatest.results.by_category || {}).map(([cat, st]) => (
                   <div key={cat} className="p-3 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15 text-xs">
                     <p className="font-mono text-[10px] text-cove-mauve uppercase truncate">{cat.replace(/_/g, ' ')}</p>
-                    <p className="font-serif font-bold text-cove-noir text-base mt-0.5">
+                    <p className="font-display font-bold text-cove-noir text-base mt-0.5">
                       {st.passed} / {st.total}
                     </p>
                   </div>
@@ -719,7 +719,7 @@ export default function SupervisorAnalyticsView({
                 <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
                   <div className="flex items-center gap-2">
                     <Activity size={16} className="text-cove-plum" />
-                    <h3 className="font-serif font-semibold text-base text-cove-noir">Active &amp; Recent Patient Calls</h3>
+                    <h3 className="font-display font-semibold text-base text-cove-noir">Active &amp; Recent Patient Calls</h3>
                   </div>
                   <span className="text-xs font-mono text-cove-mauve">{journeys.length} Calls</span>
                 </div>
@@ -736,7 +736,7 @@ export default function SupervisorAnalyticsView({
                       >
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-serif font-semibold text-cove-noir text-sm">{name}</span>
+                            <span className="font-display font-semibold text-cove-noir text-sm">{name}</span>
                             <span className="font-mono text-[11px] text-cove-mauve">{j.journey_id}</span>
                             {isEsc && <span className="badge-cove-urgent text-[10px]">Escalated</span>}
                           </div>
@@ -762,7 +762,7 @@ export default function SupervisorAnalyticsView({
 
               <div className="cove-card p-5 space-y-3">
                 <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
-                  <h3 className="font-serif font-semibold text-base text-cove-noir">OPD Department Queues</h3>
+                  <h3 className="font-display font-semibold text-base text-cove-noir">OPD Department Queues</h3>
                   <span className="text-xs font-mono text-cove-mauve">Live Wait Times</span>
                 </div>
                 <div className="space-y-2">
@@ -771,7 +771,7 @@ export default function SupervisorAnalyticsView({
                     return (
                       <div key={b.department} className="p-3 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 flex items-center justify-between text-xs">
                         <div>
-                          <p className="font-serif font-semibold text-cove-noir text-sm">{b.department}</p>
+                          <p className="font-display font-semibold text-cove-noir text-sm">{b.department}</p>
                           <p className="text-[11px] text-cove-mauve font-mono">
                             Token: {b.current_token || 'OPD-01'} &bull; Waiting: {b.waiting_count ?? 4} patients
                           </p>
@@ -795,7 +795,7 @@ export default function SupervisorAnalyticsView({
                 <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
                   <div className="flex items-center gap-2">
                     <Calendar size={16} className="text-cove-plum" />
-                    <h3 className="font-serif font-semibold text-base text-cove-noir">No-Show Recovery Watchlist</h3>
+                    <h3 className="font-display font-semibold text-base text-cove-noir">No-Show Recovery Watchlist</h3>
                   </div>
                   <button onClick={() => handleTriggerOutreach()} className="btn-cove-sand !rounded-full !py-1 !px-3 text-xs">
                     Trigger Outreach
@@ -827,7 +827,7 @@ export default function SupervisorAnalyticsView({
                 <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
                   <div className="flex items-center gap-2">
                     <Stethoscope size={16} className="text-cove-plum" />
-                    <h3 className="font-serif font-semibold text-base text-cove-noir">OPD Doctor Roster</h3>
+                    <h3 className="font-display font-semibold text-base text-cove-noir">OPD Doctor Roster</h3>
                   </div>
                   <span className="text-xs font-mono text-cove-mauve">{hospital?.doctors?.length || 0} Doctors</span>
                 </div>
@@ -835,7 +835,7 @@ export default function SupervisorAnalyticsView({
                   {(hospital?.doctors || []).map((doc) => (
                     <div key={doc.doctor_id} className="p-3 rounded-xl bg-cove-ivory/70 border border-cove-mauve/15 flex items-center justify-between text-xs">
                       <div>
-                        <p className="font-serif font-semibold text-cove-noir text-sm">{doc.name}</p>
+                        <p className="font-display font-semibold text-cove-noir text-sm">{doc.name}</p>
                         <p className="text-[11px] text-cove-mauve">
                           {doc.department} &bull; {doc.room_no || doc.opd_room} &bull; ₹{doc.consultation_fee ?? 700}
                         </p>
@@ -858,7 +858,7 @@ export default function SupervisorAnalyticsView({
             <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/15">
               <div>
                 <p className="cove-kicker">Admin Chaos Resilience Testing</p>
-                <h3 className="font-serif font-semibold text-base text-cove-noir mt-0.5">
+                <h3 className="font-display font-semibold text-base text-cove-noir mt-0.5">
                   Hospital API Fault Injection Matrix
                 </h3>
               </div>
@@ -896,7 +896,7 @@ export default function SupervisorAnalyticsView({
               <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
                 <div className="flex items-center gap-2">
                   <FileText size={16} className="text-cove-plum" />
-                  <h3 className="font-serif font-semibold text-base text-cove-noir">Immutable Compliance Audit Trail</h3>
+                  <h3 className="font-display font-semibold text-base text-cove-noir">Immutable Compliance Audit Trail</h3>
                 </div>
                 <span className="text-xs font-mono text-cove-mauve">{auditLogs.length} Records</span>
               </div>
@@ -924,7 +924,7 @@ export default function SupervisorAnalyticsView({
             <div className="lg:col-span-5 space-y-5">
               <div className="cove-card p-5 space-y-3">
                 <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
-                  <h3 className="font-serif font-semibold text-base text-cove-noir">Patient Registry (Masked)</h3>
+                  <h3 className="font-display font-semibold text-base text-cove-noir">Patient Registry (Masked)</h3>
                   <span className="text-xs font-mono text-cove-mauve">{hospital?.patients?.length || 0}</span>
                 </div>
                 <div className="space-y-2 max-h-[190px] overflow-y-auto pr-1">
@@ -944,7 +944,7 @@ export default function SupervisorAnalyticsView({
 
               <div className="cove-card p-5 space-y-3">
                 <div className="flex items-center justify-between pb-2.5 border-b border-cove-mauve/15">
-                  <h3 className="font-serif font-semibold text-base text-cove-noir">Outbound Notifications</h3>
+                  <h3 className="font-display font-semibold text-base text-cove-noir">Outbound Notifications</h3>
                   <span className="text-xs font-mono text-cove-mauve">{hospital?.notifications?.length || 0}</span>
                 </div>
                 <div className="space-y-2 max-h-[190px] overflow-y-auto pr-1">
@@ -970,7 +970,7 @@ export default function SupervisorAnalyticsView({
           <div className="cove-card w-full max-w-2xl p-6 space-y-4 shadow-cove-deep max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
               <div>
-                <h3 className="font-serif font-semibold text-base text-cove-noir">
+                <h3 className="font-display font-semibold text-base text-cove-noir">
                   Call Transcript &amp; Context ({inspectedCall.journey.journey_id})
                 </h3>
                 <p className="text-xs text-cove-mauve">
@@ -1016,7 +1016,7 @@ export default function SupervisorAnalyticsView({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-cove-noir/70 backdrop-blur-sm p-4">
           <div className="cove-card w-full max-w-md p-6 space-y-4 shadow-cove-deep">
             <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
-              <h3 className="font-serif font-semibold text-cove-noir text-base capitalize">
+              <h3 className="font-display font-semibold text-cove-noir text-base capitalize">
                 {actionModal.action} Escalation ({actionModal.escId})
               </h3>
               <button onClick={() => setActionModal(null)} className="text-cove-mauve hover:text-cove-noir text-xs">

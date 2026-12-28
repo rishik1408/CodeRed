@@ -63,7 +63,7 @@ export default function ClinicalSafetyDrawer({
                   SUB-1S SAFETY GATE TRIGGERED ({escalation.detectionLatencyMs}ms)
                 </span>
               </div>
-              <h2 className="text-lg font-serif font-semibold mt-0.5">
+              <h2 className="text-lg font-display font-semibold mt-0.5">
                 Clinical Safety Interrupt &bull; Urgent Staff Handoff
               </h2>
             </div>

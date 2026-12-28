@@ -27,7 +27,7 @@ export default function ExtractedContextPanel({ journey }: ExtractedContextPanel
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <UserCheck size={18} className="text-cove-plum" />
-            <h3 className="font-serif font-semibold text-base text-cove-noir">Patient Record</h3>
+            <h3 className="font-display font-semibold text-base text-cove-noir">Patient Record</h3>
           </div>
 
           <div className="flex items-center gap-2">
@@ -45,7 +45,7 @@ export default function ExtractedContextPanel({ journey }: ExtractedContextPanel
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="p-3 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15">
             <span className="text-[11px] font-mono text-cove-mauve block mb-0.5">Name</span>
-            <span className="font-serif font-semibold text-cove-noir text-sm">{patient.fullName}</span>
+            <span className="font-display font-semibold text-cove-noir text-sm">{patient.fullName}</span>
           </div>
 
           <div className="p-3 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15">
@@ -72,7 +72,7 @@ export default function ExtractedContextPanel({ journey }: ExtractedContextPanel
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <CalendarCheck size={18} className="text-cove-plum" />
-            <h3 className="font-serif font-semibold text-base text-cove-noir">Appointment &amp; Queue</h3>
+            <h3 className="font-display font-semibold text-base text-cove-noir">Appointment &amp; Queue</h3>
           </div>
 
           <span
@@ -94,7 +94,7 @@ export default function ExtractedContextPanel({ journey }: ExtractedContextPanel
               <Stethoscope size={13} className="text-cove-plum" />
               <span>Specialist</span>
             </div>
-            <p className="font-serif font-semibold text-cove-noir text-sm">{appointment.doctorName}</p>
+            <p className="font-display font-semibold text-cove-noir text-sm">{appointment.doctorName}</p>
             <p className="text-xs text-cove-mauve">{appointment.department}</p>
           </div>
 
@@ -114,7 +114,7 @@ export default function ExtractedContextPanel({ journey }: ExtractedContextPanel
               <Clock size={13} className="text-cove-plum" />
               <span>Time</span>
             </div>
-            <p className="font-serif font-semibold text-cove-noir text-sm">{appointment.dateTime}</p>
+            <p className="font-display font-semibold text-cove-noir text-sm">{appointment.dateTime}</p>
             <p className="text-xs text-cove-success font-medium">Synced with EHR</p>
           </div>
         </div>
@@ -132,7 +132,7 @@ export default function ExtractedContextPanel({ journey }: ExtractedContextPanel
         <div className="cove-card p-5 space-y-3">
           <div className="flex items-center gap-2.5">
             <BookOpen size={18} className="text-cove-plum" />
-            <h3 className="font-serif font-semibold text-base text-cove-noir">Hospital Policies &amp; Guidance</h3>
+            <h3 className="font-display font-semibold text-base text-cove-noir">Hospital Policies &amp; Guidance</h3>
           </div>
 
           <div className="space-y-2.5">
@@ -142,7 +142,7 @@ export default function ExtractedContextPanel({ journey }: ExtractedContextPanel
                 className="p-3.5 rounded-xl bg-cove-ivory/75 border border-cove-mauve/15 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-serif font-semibold text-cove-plum text-[13px]">
+                  <span className="font-display font-semibold text-cove-plum text-[13px]">
                     {item.sourceDocument}
                   </span>
                   <span className="badge-cove-success text-[11px]">
@@ -167,7 +167,7 @@ export default function ExtractedContextPanel({ journey }: ExtractedContextPanel
         >
           <div className="flex items-center gap-2">
             <Terminal size={14} className="text-cove-plum" />
-            <span className="font-serif font-semibold text-xs text-cove-noir">
+            <span className="font-display font-semibold text-xs text-cove-noir">
               System Activity
             </span>
             <span className="text-[11px] font-mono text-cove-mauve">

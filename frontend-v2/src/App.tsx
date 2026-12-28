@@ -893,7 +893,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       <div className="bg-white border border-cove-mauve/30 rounded-2xl shadow-cove-deep max-w-md w-full p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-cove-mauve/20 pb-3">
           <div>
-            <h3 className="font-serif font-semibold text-base text-cove-noir">ElevenLabs Voice Settings</h3>
+            <h3 className="font-display font-semibold text-base text-cove-noir">ElevenLabs Voice Settings</h3>
             <p className="text-[11px] text-cove-mauve">Select Asha&apos;s voice or test speech playback</p>
           </div>
           <button
