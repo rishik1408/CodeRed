@@ -21,7 +21,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   LogOut,
+  Mic,
+  MicOff,
+  PhoneCall,
   PhoneForwarded,
+  PhoneOff,
   Radio,
   UserCheck,
 } from 'lucide-react-native';
@@ -32,6 +36,7 @@ import { CoveLogo } from '@/components/CoveLogo';
 import { LoadingSkeleton } from '@/components/LoadingSkeleton';
 import { WakingUpBanner } from '@/components/WakingUpBanner';
 import { useSupervisorSocket } from '@/hooks/useSupervisorSocket';
+import { useWebRtcCall } from '@/hooks/useWebRtcCall';
 import { useAuthStore } from '@/store/useAuthStore';
 
 export default function SupervisorCommandScreen() {
@@ -40,6 +45,7 @@ export default function SupervisorCommandScreen() {
   const queryClient = useQueryClient();
 
   const { isLive, lastEventLabel } = useSupervisorSocket(true);
+  const staffCall = useWebRtcCall('staff');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [outreachNotice, setOutreachNotice] = useState<string | null>(null);
 
@@ -203,6 +209,49 @@ export default function SupervisorCommandScreen() {
 
       <WakingUpBanner />
 
+      {staffCall.callState !== 'idle' && (
+        <View className="mx-4 mt-2 rounded-2xl bg-noir border border-sand/50 p-3 flex-row items-center justify-between gap-2">
+          <View className="flex-1">
+            <Text className="text-xs font-bold text-alabaster">
+              {staffCall.callState === 'connected'
+                ? `Live 2-Way Call (${staffCall.activeJourneyId})`
+                : staffCall.callState === 'calling'
+                ? `Ringing Patient (${staffCall.activeJourneyId})…`
+                : staffCall.callState === 'connecting'
+                ? `Connecting WebRTC (${staffCall.activeJourneyId})…`
+                : staffCall.errorMsg || 'Call Error'}
+            </Text>
+            {staffCall.errorMsg && staffCall.callState !== 'error' && (
+              <Text className="text-[11px] text-sand/85 mt-0.5">{staffCall.errorMsg}</Text>
+            )}
+          </View>
+          <View className="flex-row items-center gap-1.5">
+            {staffCall.supportsNativeWebRtc && (
+              <Pressable
+                onPress={staffCall.toggleMute}
+                className="px-2.5 py-1.5 rounded-xl bg-white/15 flex-row items-center gap-1"
+              >
+                {staffCall.isMuted ? (
+                  <MicOff size={13} color="#FAF8F5" />
+                ) : (
+                  <Mic size={13} color="#FAF8F5" />
+                )}
+                <Text className="text-[11px] font-semibold text-alabaster">
+                  {staffCall.isMuted ? 'Unmute' : 'Mute'}
+                </Text>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={staffCall.endCall}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 flex-row items-center gap-1"
+            >
+              <PhoneOff size={13} color="#FFFFFF" />
+              <Text className="text-[11px] font-bold text-white">End</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
       {analyticsQuery.isLoading ? (
         <LoadingSkeleton rows={4} />
       ) : (
@@ -323,7 +372,20 @@ export default function SupervisorCommandScreen() {
                     ) : null}
 
                     {!isResolved && (
-                      <View className="mt-3 flex-row gap-2">
+                      <View className="mt-3 flex-row flex-wrap gap-2">
+                        <Pressable
+                          onPress={() => {
+                            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                            void staffCall.startCall(
+                              esc.journey_id,
+                              user?.full_name || 'Front-Desk Staff'
+                            );
+                          }}
+                          className="px-3.5 bg-plum rounded-xl py-2.5 flex-row items-center justify-center gap-1.5 active:opacity-85"
+                        >
+                          <PhoneCall size={14} color="#FFFFFF" />
+                          <Text className="text-xs font-bold text-white">Join Call</Text>
+                        </Pressable>
                         {!isClaimed && (
                           <Pressable
                             disabled={busyId === esc.escalation_id}

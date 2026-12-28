@@ -245,3 +245,40 @@ export interface VoiceConfig {
   model_id: string;
   stt_model_id: string;
 }
+
+export interface IncomingRtcCall {
+  incoming: {
+    journey_id: string;
+    patient_id?: string | null;
+    staff_name?: string;
+    status?: string;
+    started_at?: string;
+  } | null;
+}
+
+export interface SupervisorPatientItem {
+  patient: PatientProfile;
+  latest_journey: Journey | null;
+  journey_count: number;
+  appointment_count: number;
+  report_count: number;
+  open_escalation_count: number;
+}
+
+export interface SupervisorPatientsResponse {
+  patients: SupervisorPatientItem[];
+  unlinked_journeys: Journey[];
+}
+
+export interface SupervisorPatientDetailResponse {
+  patient: PatientProfile;
+  appointments: Appointment[];
+  reports_and_billing: BillingReportRecord[];
+  notifications: NotificationItem[];
+  journeys: Journey[];
+  selected_journey: Journey | null;
+  turns: ConversationTurn[];
+  tool_calls: ToolCallRecord[];
+  escalations: Escalation[];
+  patient_escalations: Escalation[];
+}

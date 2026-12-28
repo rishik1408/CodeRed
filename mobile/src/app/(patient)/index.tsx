@@ -13,6 +13,9 @@ import * as Haptics from 'expo-haptics';
 import {
   ChevronUp,
   MessageSquare,
+  Mic,
+  MicOff,
+  PhoneCall,
   PhoneOff,
   RotateCcw,
   Send,
@@ -30,6 +33,7 @@ import { HeroVoiceOrb } from '@/components/HeroVoiceOrb';
 import { HexGridBackdrop } from '@/components/HexGridBackdrop';
 import { WakingUpBanner } from '@/components/WakingUpBanner';
 import { useAshaVoice } from '@/hooks/useAshaVoice';
+import { useWebRtcCall } from '@/hooks/useWebRtcCall';
 import { useAuthStore, type LanguagePref } from '@/store/useAuthStore';
 
 const QUICK_PROMPTS = [
@@ -58,6 +62,8 @@ export default function PatientVoiceScreen() {
     wsConnected,
     messages,
     activeEscalation,
+    incomingStaffCall,
+    dismissIncomingCall,
     errorBanner,
     clearError,
     handleOrbPress,
@@ -66,6 +72,8 @@ export default function PatientVoiceScreen() {
     sendTextTurn,
     startFreshJourney,
   } = useAshaVoice();
+
+  const patientCall = useWebRtcCall('patient');
 
   const [inputText, setInputText] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -151,6 +159,97 @@ export default function PatientVoiceScreen() {
           </View>
 
           <WakingUpBanner />
+
+          {/* Incoming or Active 2-Way Live Voice Call from Hospital Staff */}
+          {(incomingStaffCall || patientCall.callState !== 'idle') && (
+            <View className="mx-4 mt-2 rounded-2xl bg-noir border-2 border-sand/60 p-3.5 shadow-md">
+              <View className="flex-row items-center gap-2.5">
+                <View
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    patientCall.callState === 'connected'
+                      ? 'bg-emerald-400'
+                      : patientCall.callState === 'error'
+                      ? 'bg-rose-400'
+                      : 'bg-amber-400'
+                  }`}
+                />
+                <View className="flex-1">
+                  <Text className="text-sm font-bold text-alabaster">
+                    {patientCall.callState === 'connected'
+                      ? `Live 2-Way Call with ${incomingStaffCall?.staffName || 'Hospital Staff'}`
+                      : patientCall.callState === 'connecting'
+                      ? 'Connecting live audio…'
+                      : patientCall.callState === 'error'
+                      ? patientCall.errorMsg || 'Call connection failed'
+                      : `Incoming live call from ${incomingStaffCall?.staffName || 'Hospital Staff'}`}
+                  </Text>
+                  {patientCall.callState === 'idle' && incomingStaffCall && (
+                    <Text className="text-[11px] text-sand/90 mt-0.5">
+                      A hospital triage nurse / front-desk supervisor is calling you now — tap Answer Call to speak live.
+                    </Text>
+                  )}
+                </View>
+              </View>
+
+              <View className="flex-row items-center gap-2 mt-3">
+                {patientCall.callState === 'idle' && incomingStaffCall && (
+                  <>
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                        void endVoiceCall();
+                        void patientCall.answerCall(incomingStaffCall.journeyId);
+                      }}
+                      className="flex-1 py-2 rounded-xl bg-emerald-600 flex-row items-center justify-center gap-1.5"
+                    >
+                      <PhoneCall size={14} color="#FFFFFF" />
+                      <Text className="text-xs font-bold text-white">Answer Call</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        dismissIncomingCall();
+                      }}
+                      className="px-4 py-2 rounded-xl bg-white/15 flex-row items-center justify-center gap-1.5"
+                    >
+                      <PhoneOff size={14} color="#FAF8F5" />
+                      <Text className="text-xs font-semibold text-alabaster">Decline</Text>
+                    </Pressable>
+                  </>
+                )}
+
+                {patientCall.callState !== 'idle' && (
+                  <>
+                    {patientCall.supportsNativeWebRtc && (
+                      <Pressable
+                        onPress={patientCall.toggleMute}
+                        className="flex-1 py-2 rounded-xl bg-white/15 flex-row items-center justify-center gap-1.5"
+                      >
+                        {patientCall.isMuted ? (
+                          <MicOff size={14} color="#FAF8F5" />
+                        ) : (
+                          <Mic size={14} color="#FAF8F5" />
+                        )}
+                        <Text className="text-xs font-semibold text-alabaster">
+                          {patientCall.isMuted ? 'Unmute' : 'Mute'}
+                        </Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      onPress={() => {
+                        dismissIncomingCall();
+                        patientCall.endCall();
+                      }}
+                      className="flex-1 py-2 rounded-xl bg-rose-600 flex-row items-center justify-center gap-1.5"
+                    >
+                      <PhoneOff size={14} color="#FFFFFF" />
+                      <Text className="text-xs font-bold text-white">End Call</Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
+            </View>
+          )}
 
           {/* Emergency Safety Banner */}
           {activeEscalation && <EmergencyBanner escalation={activeEscalation} />}

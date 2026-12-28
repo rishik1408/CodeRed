@@ -122,14 +122,24 @@ interface DeskQueueItem {
 function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
   const isPatient = user.role === 'patient'
   const isAdmin = user.role === 'admin'
+  const isSupervisor =
+    (user.email || '').trim().toLowerCase().endsWith('@covesupervisor.in') ||
+    user.department === 'Supervisor Operations'
   const [currentTab, setCurrentTab] = useState<ConsoleTab>(defaultTabForRole(user.role, user.email))
   const [isTabLoading, setIsTabLoading] = useState(false)
   const [tabReloadNonce, setTabReloadNonce] = useState(0)
 
-  const handleTabChange = useCallback((nextTab: ConsoleTab) => {
-    setCurrentTab(nextTab)
-    setIsTabLoading(true)
-  }, [])
+  const handleTabChange = useCallback(
+    (nextTab: ConsoleTab) => {
+      if (user.role === 'staff' && !isSupervisor && nextTab === 'supervisor') {
+        setCurrentTab('operations')
+        return
+      }
+      setCurrentTab(nextTab)
+      setIsTabLoading(true)
+    },
+    [isSupervisor, user.role]
+  )
 
   const handleSimulateReload = useCallback(() => {
     setTabReloadNonce((n) => n + 1)
@@ -704,6 +714,41 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     }
   }, [isPatient, user.user_id])
 
+  // Poll for active incoming staff WebRTC calls (fallback if patient refreshed or joined after supervisor clicked Call)
+  useEffect(() => {
+    if (!isPatient || isStaticPagesHost() || patientCall.callState !== 'idle') return
+    let active = true
+    const checkIncoming = async () => {
+      try {
+        const params = new URLSearchParams()
+        if (user.patient_id) params.set('patient_id', user.patient_id)
+        if (journeyData.id && !journeyData.id.startsWith('JRN-2026')) {
+          params.set('journey_id', journeyData.id)
+        }
+        const res = await api<{ incoming?: { journey_id: string; staff_name?: string } | null }>(
+          `/api/rtc/incoming?${params.toString()}`
+        )
+        if (!active) return
+        if (res?.incoming?.journey_id) {
+          setIncomingStaffCall({
+            journeyId: res.incoming.journey_id,
+            staffName: res.incoming.staff_name || 'Hospital Staff',
+          })
+        } else {
+          setIncomingStaffCall((prev) => (prev ? null : prev))
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }
+    checkIncoming()
+    const id = setInterval(checkIncoming, 3000)
+    return () => {
+      active = false
+      clearInterval(id)
+    }
+  }, [isPatient, user.patient_id, journeyData.id, patientCall.callState])
+
   // Switch between sample journeys or live call
   const handleSelectJourney = (key: string, liveJourneyId?: string) => {
     setSelectedJourneyKey(key)
@@ -1259,6 +1304,24 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           verifiedStageIndex={verifiedStageIndex}
           onSelectStage={handleSelectStage}
           assistantName={assistantName}
+          incomingStaffCall={incomingStaffCall}
+          callState={patientCall.callState}
+          callError={patientCall.errorMsg}
+          isCallMuted={patientCall.isMuted}
+          onAnswerIncomingCall={(jid) => {
+            stopAllSpeech()
+            if (isLiveMicActive) {
+              stopListening()
+              setIsLiveMicActive(false)
+            }
+            patientCall.answerCall(jid)
+          }}
+          onDeclineIncomingCall={() => setIncomingStaffCall(null)}
+          onToggleCallMute={patientCall.toggleMute}
+          onEndLiveCall={() => {
+            setIncomingStaffCall(null)
+            patientCall.endCall()
+          }}
         />
         {voiceSettingsModal}
       </>
@@ -1408,99 +1471,176 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             />
 
             {/* Supervisor Desk Takeover Notification + Reception Desk Queue */}
-            {(deskAlert || deskQueue.some((q) => q.status !== 'COMPLETED')) && (
-              <div className="w-full px-5 sm:px-8 pt-3 space-y-2">
-                {deskAlert && (
-                  <div className="rounded-xl bg-amber-500/15 border border-amber-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-                      <span className="font-semibold text-cove-noir">
-                        Supervisor Takeover Alert ({deskAlert.queue_id}): {deskAlert.patient_name} — {deskAlert.reason}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={async () => {
-                          await api(`/api/desk-queue/${deskAlert.queue_id}/action`, {
-                            method: 'POST',
-                            body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
-                          }).catch(() => {})
-                          handleSelectJourney('journey_a', deskAlert.journey_id)
-                          setDeskAlert(null)
-                        }}
-                        className="btn-cove-plum !rounded-full !py-1 !px-3 text-xs"
-                      >
-                        Open in Desk
-                      </button>
-                      <button
-                        onClick={() => setDeskAlert(null)}
-                        className="btn-cove-ghost !rounded-full !py-1 !px-2.5 text-xs"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  </div>
-                )}
+            {(deskAlert || deskQueue.some((q) => q.status !== 'COMPLETED') || staffDeskCall.callState !== 'idle') && (() => {
+              const inProgressItem = deskQueue.find((q) => q.status === 'IN_PROGRESS')
+              const waitingItems = deskQueue.filter((q) => q.status === 'WAITING')
+              const isFrontDeskOnCall =
+                staffDeskCall.callState !== 'idle' || Boolean(inProgressItem) || isLiveMicActive
 
-                {deskQueue.some((q) => q.status !== 'COMPLETED') && (
-                  <div className="rounded-xl bg-cove-ivory/90 border border-cove-mauve/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-mono uppercase tracking-wider text-cove-plum font-semibold">
-                        Reception Desk Queue ({deskQueue.filter((q) => q.status !== 'COMPLETED').length})
-                      </span>
+              return (
+                <div className="w-full px-5 sm:px-8 pt-3 space-y-2">
+                  {staffDeskCall.callState !== 'idle' && (
+                    <div className="rounded-xl bg-cove-noir text-cove-ivory border border-cove-plum/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <span className={`w-2.5 h-2.5 rounded-full ${staffDeskCall.callState === 'connected' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400 animate-ping'}`} />
+                        <span className="font-semibold">
+                          {staffDeskCall.callState === 'connected'
+                            ? `Live 2-Way Desk Call (${staffDeskCall.activeJourneyId})`
+                            : `Connecting Desk Call (${staffDeskCall.activeJourneyId})…`}
+                          {waitingItems.length > 0 && ` • ${waitingItems.length} next in queue`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={staffDeskCall.toggleMute}
+                          className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1"
+                        >
+                          {staffDeskCall.isMuted ? <MicOff size={12} /> : <Mic size={12} />}
+                          {staffDeskCall.isMuted ? 'Unmute' : 'Mute'}
+                        </button>
+                        <button
+                          onClick={staffDeskCall.endCall}
+                          className="px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs flex items-center gap-1"
+                        >
+                          <PhoneOff size={12} /> End Call
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {deskQueue
-                        .filter((q) => q.status !== 'COMPLETED')
-                        .slice(0, 5)
-                        .map((item) => (
-                          <div
-                            key={item.queue_id}
-                            className="flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-cove-mauve/25 text-xs"
-                          >
-                            <span className={item.urgency === 'CRITICAL' ? 'text-rose-600 font-bold' : 'text-amber-700 font-semibold'}>
-                              {item.urgency}
-                            </span>
-                            <span className="font-medium text-cove-noir">{item.patient_name}</span>
-                            <span className="font-mono text-[10px] text-cove-mauve">{item.status}</span>
-                            <button
-                              onClick={async () => {
-                                await api(`/api/desk-queue/${item.queue_id}/action`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
-                                }).catch(() => {})
-                                handleSelectJourney('journey_a', item.journey_id)
-                              }}
-                              className="text-cove-plum hover:underline font-semibold"
-                            >
-                              Take
-                            </button>
-                            <button
-                              onClick={() => staffDeskCall.startCall(item.journey_id, user.full_name)}
-                              disabled={staffDeskCall.callState !== 'idle'}
-                              className="text-emerald-700 hover:underline font-semibold disabled:opacity-40"
-                            >
-                              Call
-                            </button>
-                            <button
-                              onClick={async () => {
-                                await api(`/api/desk-queue/${item.queue_id}/action`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ action: 'complete', staff_name: user.full_name }),
-                                }).catch(() => {})
-                                loadDeskQueue()
-                              }}
-                              className="text-cove-mauve hover:text-cove-noir"
-                            >
-                              Done
-                            </button>
-                          </div>
-                        ))}
+                  )}
+
+                  {deskAlert && (
+                    <div className="rounded-xl bg-amber-500/15 border border-amber-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
+                        <span className="font-semibold text-cove-noir">
+                          {isFrontDeskOnCall
+                            ? `Front Desk On Call — ${deskAlert.patient_name} (${deskAlert.queue_id}) added to queue`
+                            : `Supervisor Takeover Alert (${deskAlert.queue_id}): ${deskAlert.patient_name} — ${deskAlert.reason}`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          disabled={isFrontDeskOnCall}
+                          title={isFrontDeskOnCall ? 'Finish current call before taking the next call in queue' : 'Open in Reception Console'}
+                          onClick={async () => {
+                            await api(`/api/desk-queue/${deskAlert.queue_id}/action`, {
+                              method: 'POST',
+                              body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
+                            }).catch(() => {})
+                            handleSelectJourney('journey_a', deskAlert.journey_id)
+                            setDeskAlert(null)
+                            loadDeskQueue()
+                          }}
+                          className="btn-cove-plum !rounded-full !py-1 !px-3 text-xs disabled:opacity-45"
+                        >
+                          {isFrontDeskOnCall ? 'Queued (On Call)' : 'Open in Desk'}
+                        </button>
+                        <button
+                          onClick={() => setDeskAlert(null)}
+                          className="btn-cove-ghost !rounded-full !py-1 !px-2.5 text-xs"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
+
+                  {(inProgressItem || waitingItems.length > 0) && (
+                    <div className="rounded-xl bg-cove-ivory/90 border border-cove-mauve/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-mono uppercase tracking-wider text-cove-plum font-semibold">
+                          Reception Desk Queue ({waitingItems.length} waiting{inProgressItem ? ' • 1 active' : ''})
+                        </span>
+                        {isFrontDeskOnCall && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 font-mono text-[10px]">
+                            On Call — Next calls queued
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {[...(inProgressItem ? [inProgressItem] : []), ...waitingItems]
+                          .slice(0, 6)
+                          .map((item) => {
+                            const waitPos = waitingItems.findIndex((w) => w.queue_id === item.queue_id) + 1
+                            const isWaiting = item.status === 'WAITING'
+                            const blockedByActiveCall = isWaiting && isFrontDeskOnCall
+                            return (
+                              <div
+                                key={item.queue_id}
+                                className={`flex items-center gap-2 px-3 py-1 rounded-full border text-xs ${
+                                  item.status === 'IN_PROGRESS'
+                                    ? 'bg-emerald-50 border-emerald-400/50'
+                                    : 'bg-white border-cove-mauve/25'
+                                }`}
+                              >
+                                {isWaiting && (
+                                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-cove-plum/10 text-cove-plum font-bold">
+                                    #{waitPos}
+                                  </span>
+                                )}
+                                <span className={item.urgency === 'CRITICAL' ? 'text-rose-600 font-bold' : 'text-amber-700 font-semibold'}>
+                                  {item.urgency}
+                                </span>
+                                <span className="font-medium text-cove-noir">{item.patient_name}</span>
+                                <span className="font-mono text-[10px] text-cove-mauve">{item.status}</span>
+                                {isWaiting && (
+                                  <>
+                                    <button
+                                      disabled={blockedByActiveCall}
+                                      title={blockedByActiveCall ? 'Finish current call first' : 'Take this queued call'}
+                                      onClick={async () => {
+                                        await api(`/api/desk-queue/${item.queue_id}/action`, {
+                                          method: 'POST',
+                                          body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
+                                        }).catch(() => {})
+                                        handleSelectJourney('journey_a', item.journey_id)
+                                        loadDeskQueue()
+                                      }}
+                                      className="text-cove-plum hover:underline font-semibold disabled:opacity-40 disabled:no-underline"
+                                    >
+                                      Take
+                                    </button>
+                                    <button
+                                      disabled={blockedByActiveCall}
+                                      title={blockedByActiveCall ? 'Finish current call first' : 'Start 2-way voice call'}
+                                      onClick={async () => {
+                                        await api(`/api/desk-queue/${item.queue_id}/action`, {
+                                          method: 'POST',
+                                          body: JSON.stringify({ action: 'start', staff_name: user.full_name }),
+                                        }).catch(() => {})
+                                        staffDeskCall.startCall(item.journey_id, user.full_name)
+                                        loadDeskQueue()
+                                      }}
+                                      className="text-emerald-700 hover:underline font-semibold disabled:opacity-40 disabled:no-underline"
+                                    >
+                                      Call
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  onClick={async () => {
+                                    if (item.status === 'IN_PROGRESS' && staffDeskCall.callState !== 'idle') {
+                                      staffDeskCall.endCall()
+                                    }
+                                    await api(`/api/desk-queue/${item.queue_id}/action`, {
+                                      method: 'POST',
+                                      body: JSON.stringify({ action: 'complete', staff_name: user.full_name }),
+                                    }).catch(() => {})
+                                    loadDeskQueue()
+                                  }}
+                                  className="text-cove-mauve hover:text-cove-noir font-medium"
+                                >
+                                  Done
+                                </button>
+                              </div>
+                            )
+                          })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
           </>
         )}
 

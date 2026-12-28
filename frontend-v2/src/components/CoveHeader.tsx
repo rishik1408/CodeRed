@@ -54,14 +54,21 @@ export default function CoveHeader({
 }: CoveHeaderProps) {
   const { user, logout } = useAuth()
   const role = user?.role ?? 'staff'
-  const roleMeta = ROLE_TAG[role] ?? ROLE_TAG.staff
+  const isSupervisor =
+    (user?.email || '').trim().toLowerCase().endsWith('@covesupervisor.in') ||
+    user?.department === 'Supervisor Operations'
+  const roleMeta = isSupervisor
+    ? { label: 'Supervisor', variant: 'primary' as const }
+    : (ROLE_TAG[role] ?? ROLE_TAG.staff)
 
   const roleTabs: SmoothTabItem[] =
     role === 'staff'
-      ? [
-          { id: 'operations', label: 'Reception Console', icon: <Activity size={15} /> },
-          { id: 'supervisor', label: 'Supervisor Portal', icon: <BarChart3 size={15} /> },
-        ]
+      ? isSupervisor
+        ? [
+            { id: 'operations', label: 'Reception Console', icon: <Activity size={15} /> },
+            { id: 'supervisor', label: 'Supervisor Portal', icon: <BarChart3 size={15} /> },
+          ]
+        : [{ id: 'operations', label: 'Reception Console', icon: <Activity size={15} /> }]
       : role === 'nurse'
       ? [
           {

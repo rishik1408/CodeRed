@@ -11,9 +11,12 @@ import type {
   DemoScenario,
   Escalation,
   HospitalOverviewResponse,
+  IncomingRtcCall,
   Journey,
   JourneyDetailResponse,
   PatientSummaryResponse,
+  SupervisorPatientDetailResponse,
+  SupervisorPatientsResponse,
   TurnResponse,
   VoiceConfig,
 } from '@/types/api';
@@ -249,6 +252,36 @@ export const coveApi = {
     }),
 
   demoScenarios: () => request<{ scenarios: DemoScenario[] }>('/api/demo/scenarios'),
+
+  // Supervisor Patient Explorer & Takeover
+  supervisorPatients: () => request<SupervisorPatientsResponse>('/api/patients'),
+
+  supervisorPatientDetail: (patientId: string, journeyId?: string) =>
+    request<SupervisorPatientDetailResponse>(
+      `/api/patients/${encodeURIComponent(patientId)}${
+        journeyId ? `?journey_id=${encodeURIComponent(journeyId)}` : ''
+      }`
+    ),
+
+  takeoverEscalation: (
+    escalationId: string,
+    payload: { staff_name?: string; notes?: string }
+  ) =>
+    request<{ ok: boolean }>(`/api/escalations/${escalationId}/takeover`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // WebRTC Signaling & Incoming Call Polling
+  iceServers: () =>
+    request<{ iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> }>(
+      '/api/rtc/ice-servers'
+    ),
+
+  incomingRtcCall: (patientId: string) =>
+    request<IncomingRtcCall>(
+      `/api/rtc/incoming?patient_id=${encodeURIComponent(patientId)}`
+    ),
 };
 
 export function getVoiceWsUrl(journeyId: string): string {
@@ -257,4 +290,8 @@ export function getVoiceWsUrl(journeyId: string): string {
 
 export function getSupervisorWsUrl(): string {
   return `${WS_BASE_URL}/ws/supervisor`;
+}
+
+export function getRtcWsUrl(journeyId: string, role: 'staff' | 'patient'): string {
+  return `${WS_BASE_URL}/ws/rtc/${encodeURIComponent(journeyId)}?role=${role}`;
 }
