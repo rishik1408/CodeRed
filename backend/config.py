@@ -47,6 +47,11 @@ class Settings(BaseModel):
     elevenlabs_voice_id: str = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
     elevenlabs_model_id: str = os.getenv("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")
     elevenlabs_stt_model_id: str = os.getenv("ELEVENLABS_STT_MODEL_ID", "scribe_v1")
+    voice_provider: str = os.getenv("VOICE_PROVIDER", "auto")
+    sarvam_api_key: str | None = os.getenv("SARVAM_API_KEY") or None
+    sarvam_speaker: str = os.getenv("SARVAM_SPEAKER", "anushka")
+    sarvam_tts_model_id: str = os.getenv("SARVAM_TTS_MODEL_ID", "bulbul:v3")
+    sarvam_stt_model_id: str = os.getenv("SARVAM_STT_MODEL_ID", "saaras:v3")
     telegram_bot_token: str | None = os.getenv("TELEGRAM_BOT_TOKEN") or None
     telegram_webhook_url: str | None = (
         (os.getenv("TELEGRAM_WEBHOOK_URL") or "").strip().rstrip("/")

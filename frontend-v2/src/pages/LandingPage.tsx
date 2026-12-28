@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import {
   Activity,
   ArrowUpRight,
@@ -251,6 +252,22 @@ export const LandingPage: React.FC = () => {
   const [authMode, setAuthMode] = useState<'patient' | 'staff'>('staff')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [selectedDesk, setSelectedDesk] = useState('triage')
+  const [showHeaderAuth, setShowHeaderAuth] = useState(false)
+  const heroLoginRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const el = heroLoginRef.current
+    if (!el) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        // Show sticky header login buttons only after scrolling past the hero's main login buttons
+        setShowHeaderAuth(!entry.isIntersecting && entry.boundingClientRect.top < 80)
+      },
+      { threshold: 0, rootMargin: '-64px 0px 0px 0px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   const openAuth = (mode: 'patient' | 'staff') => {
     setAuthMode(mode)
@@ -307,28 +324,42 @@ export const LandingPage: React.FC = () => {
             <CoveLogo theme="light" size="sm" showTagline={false} />
           </a>
 
-          {/* Right Nav + Main CTA */}
-          <div className="flex items-center gap-6">
+          {/* Right Nav + Scroll-Revealed Login Actions */}
+          <div className="flex items-center gap-5 min-w-[220px] justify-end">
             <div className="hidden md:flex items-center gap-7 text-[13px] font-normal text-cove-noir/75">
               <a href="#lab-notes" className="hover:text-cove-noir transition-colors">
                 Lab notes
               </a>
-              <button
-                type="button"
-                onClick={() => openAuth('patient')}
-                className="hover:text-cove-noir transition-colors"
-              >
-                Patient portal
-              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => openAuth('staff')}
-              className="bg-[#3A223B] hover:bg-cove-plum text-cove-ivory border border-[#3A223B] px-4 py-2 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
-            >
-              Sign in
-            </button>
+            <AnimatePresence>
+              {showHeaderAuth && (
+                <motion.div
+                  key="header-auth-actions"
+                  initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                  transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex items-center gap-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openAuth('patient')}
+                    className="hidden md:inline-flex text-[13px] font-normal text-cove-noir/80 hover:text-cove-noir transition-colors"
+                  >
+                    Patient portal
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openAuth('staff')}
+                    className="bg-[#3A223B] hover:bg-cove-plum text-cove-ivory border border-[#3A223B] px-4 py-2 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs whitespace-nowrap"
+                  >
+                    Staff / Supervisor Login
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
 
@@ -360,7 +391,7 @@ export const LandingPage: React.FC = () => {
                 onClick={() => openAuth('staff')}
                 className="flex-1 py-2 rounded-[6px] bg-cove-plum text-cove-ivory border border-cove-plum text-xs font-medium"
               >
-                Staff sign in
+                Staff / Supervisor Login
               </button>
             </div>
           </div>
@@ -473,13 +504,13 @@ export const LandingPage: React.FC = () => {
             Cove answers every call to your hospital on the first ring, books and reschedules appointments, and hands patients to your staff with the full context.
           </p>
 
-          <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5 pointer-events-auto">
+          <div ref={heroLoginRef} className="mt-9 flex flex-wrap items-center justify-center gap-3.5 pointer-events-auto">
             <button
               type="button"
               onClick={() => openAuth('staff')}
               className="bg-[#3A223B] hover:bg-cove-plum text-cove-ivory border border-[#3A223B] px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
             >
-              Sign in
+              Staff / Supervisor Login
             </button>
             <button
               type="button"
@@ -730,7 +761,7 @@ export const LandingPage: React.FC = () => {
                   onClick={() => openAuth('staff')}
                   className="bg-cove-noir hover:bg-cove-noir-subtle text-cove-ivory border border-cove-sand/40 px-5 py-2.5 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
                 >
-                  Sign in
+                  Staff / Supervisor Login
                 </button>
                 <button
                   type="button"
@@ -952,7 +983,7 @@ export const LandingPage: React.FC = () => {
               onClick={() => openAuth('staff')}
               className="bg-[#3A223B] hover:bg-cove-plum text-cove-ivory border border-[#3A223B] px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
             >
-              Sign in
+              Staff / Supervisor Login
             </button>
             <button
               type="button"

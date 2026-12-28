@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useId } from 'react'
 
 interface CoveLogoProps {
   theme?: 'dark' | 'light'
@@ -13,11 +13,13 @@ export default function CoveLogo({
   showTagline = true,
   showEthos = false,
 }: CoveLogoProps) {
+  const uid = useId().replace(/:/g, '')
+
   // Dimensions
   const iconSizes = {
-    sm: { w: 32, h: 26 },
-    md: { w: 46, h: 38 },
-    lg: { w: 64, h: 52 },
+    sm: { w: 34, h: 27 },
+    md: { w: 46, h: 37 },
+    lg: { w: 64, h: 51 },
   }
 
   const { w, h } = iconSizes[size]
@@ -26,9 +28,7 @@ export default function CoveLogo({
   const isDark = theme === 'dark'
   const textColor = isDark ? 'text-cove-ivory' : 'text-cove-noir'
   const taglineColor = isDark ? 'text-cove-sand' : 'text-cove-plum'
-  const crestColor = isDark ? '#FAF4EC' : '#1B0B1E'
-  const waveColor = isDark ? '#E6C8B2' : '#4C324B'
-  const starColor = isDark ? '#FAF4EC' : '#1B0B1E'
+  const starColor = isDark ? '#FAF4EC' : '#3A223B'
 
   return (
     <div className="flex items-center gap-3 select-none">
@@ -36,25 +36,36 @@ export default function CoveLogo({
       <svg
         width={w}
         height={h}
-        viewBox="0 0 100 80"
+        viewBox="0 0 120 96"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         className="flex-shrink-0"
       >
+        <defs>
+          <linearGradient id={`coveArc-${uid}`} x1="12" y1="78" x2="105" y2="18" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor={isDark ? '#FAF4EC' : '#1B0B1E'} />
+            <stop offset="58%" stopColor={isDark ? '#E6C8B2' : '#4C324B'} />
+            <stop offset="100%" stopColor={isDark ? '#FAF4EC' : '#8A6C86'} />
+          </linearGradient>
+          <linearGradient id={`coveWave-${uid}`} x1="14" y1="78" x2="112" y2="70" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor={isDark ? '#E6C8B2' : '#1B0B1E'} />
+            <stop offset="55%" stopColor={isDark ? '#FAF4EC' : '#4C324B'} />
+            <stop offset="100%" stopColor={isDark ? '#E6C8B2' : '#8A6C86'} />
+          </linearGradient>
+        </defs>
         {/* Upper Shelter Arc Crest */}
         <path
-          d="M 12 68 C 10 32 36 8 82 18 C 66 18 36 28 26 62 Z"
-          fill={crestColor}
+          d="M12 78C10 42 36 14 68 14C92 14 108 30 112 52C102 36 88 28 70 28C44 28 24 46 18 72L12 78Z"
+          fill={`url(#coveArc-${uid})`}
         />
         {/* Lower Gentle Wave / Petal */}
         <path
-          d="M 16 70 C 38 46 64 62 88 64 C 74 74 46 76 16 70 Z"
-          fill={waveColor}
-          opacity={isDark ? 0.95 : 0.85}
+          d="M12 78C26 56 44 48 64 56C82 64 96 72 114 66C106 82 88 86 70 80C50 74 34 62 14 78H12Z"
+          fill={`url(#coveWave-${uid})`}
         />
         {/* Four-Point Sparkle / Guidance Star */}
         <path
-          d="M 72 26 Q 72 35 63 35 Q 72 35 72 44 Q 72 35 81 35 Q 72 35 72 26 Z"
+          d="M90 36L93 45L102 48L93 51L90 60L87 51L78 48L87 45L90 36Z"
           fill={starColor}
         />
       </svg>

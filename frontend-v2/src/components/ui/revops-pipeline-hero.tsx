@@ -363,8 +363,6 @@ export function RevopsPipelineHero({
     onNodeSelect?.(nextId ? node : null);
   };
 
-  const activeAutoId = allNodes[pulseIndex % Math.max(1, allNodes.length)]?.id ?? null;
-
   const isPathHighlighted = (spec: PathSpec): boolean => {
     if (hoveredStage === "connect") return spec.side === "left";
     if (hoveredStage === "sync") return spec.side === "right";
@@ -373,24 +371,13 @@ export function RevopsPipelineHero({
       .map((idx) => list[idx]?.id)
       .filter((id): id is string => Boolean(id));
     if (focusedNodeId) return mappedIds.includes(focusedNodeId);
-    if (animatePulses) {
-      return Boolean(activeAutoId && mappedIds.includes(activeAutoId));
-    }
-    if (spec.side === "left") {
-      return mappedIds.some((id) => activePreset.activeSourceIds.includes(id));
-    }
-    return mappedIds.some((id) => activePreset.activeDestinationIds.includes(id));
+    return false;
   };
 
   const isNodeActive = (node: PipelineNode): boolean => {
     if (hoveredStage === "connect" && node.role === "source") return true;
     if (hoveredStage === "sync" && node.role === "destination") return true;
-    if (focusedNodeId === node.id) return true;
-    if (animatePulses && !focusedNodeId) {
-      return node.id === activeAutoId;
-    }
-    if (node.role === "source") return activePreset.activeSourceIds.includes(node.id);
-    return activePreset.activeDestinationIds.includes(node.id);
+    return focusedNodeId === node.id;
   };
 
   const isExternalHref = (href: string) => href.startsWith("http");

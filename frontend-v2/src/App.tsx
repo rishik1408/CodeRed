@@ -1057,10 +1057,11 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         <ShapeGrid
           shape="hexagon"
           direction="diagonal"
-          lineColor="rgba(138, 108, 134, 0.22)"
+          lineColor="rgba(138, 108, 134, 0.1)"
           hoverColor="#4C324B"
           hoverFillColor="#E6C8B2"
-          fillOpacity={0.22}
+          fillOpacity={0.1}
+          opacity={0.55}
           cellSize={46}
           lineWidth={1}
           speed={0.2}
