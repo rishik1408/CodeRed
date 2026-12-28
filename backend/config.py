@@ -1,4 +1,4 @@
-"""Configuration, latency budgets, and optional LLM / ElevenLabs voice settings."""
+"""Centralized configuration, API keys, latency budgets, and service settings."""
 
 from __future__ import annotations
 
@@ -30,20 +30,31 @@ LATENCY_BUDGET_MS = {
 }
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 class Settings(BaseModel):
+    # Hospital Identity
     hospital_name: str = os.getenv(
         "HOSPITAL_NAME",
-        "MediCore Hospital"
-        if os.getenv("MEDICORE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
-        else _HOSPITAL_PROFILE.get("name", "ArogyaCare Multispecialty Hospital"),
+        "MediCore Hospital" if _env_bool("MEDICORE_ENABLED", True) else _HOSPITAL_PROFILE.get("name", "ArogyaCare Multispecialty Hospital"),
     )
     assistant_name: str = _HOSPITAL_PROFILE.get("assistant_name", "Asha")
     emergency_helpline: str = _HOSPITAL_PROFILE.get("emergency_helpline", "108 / 080-4112-0911")
     front_desk_ext: str = _HOSPITAL_PROFILE.get("front_desk_ext", "Ext. 100 (24x7 Triage & Front Desk)")
-    gemini_api_key: str | None = os.getenv("GEMINI_API_KEY")
-    enable_llm_nlu: bool = bool(os.getenv("GEMINI_API_KEY")) and os.getenv("AROGYA_ENABLE_LLM", "0") == "1"
+
+    # 1. Gemini AI (Main Brain for NLU, Planning & Reasoning)
+    gemini_api_key: str | None = (os.getenv("GEMINI_API_KEY") or "").strip() or None
+    gemini_model: str = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    enable_llm_nlu: bool = bool((os.getenv("GEMINI_API_KEY") or "").strip()) and os.getenv("AROGYA_ENABLE_LLM", "1").strip() != "0"
     rag_min_confidence: float = 0.25
-    elevenlabs_api_key: str | None = os.getenv("ELEVENLABS_API_KEY") or None
+
+    # 2. ElevenLabs Voice AI (TTS + Scribe STT)
+    elevenlabs_api_key: str | None = (os.getenv("ELEVENLABS_API_KEY") or "").strip() or None
     elevenlabs_voice_id: str = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
     elevenlabs_model_id: str = os.getenv("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")
     elevenlabs_stt_model_id: str = os.getenv("ELEVENLABS_STT_MODEL_ID", "scribe_v1")
@@ -52,7 +63,19 @@ class Settings(BaseModel):
     sarvam_speaker: str = os.getenv("SARVAM_SPEAKER", "anushka")
     sarvam_tts_model_id: str = os.getenv("SARVAM_TTS_MODEL_ID", "bulbul:v3")
     sarvam_stt_model_id: str = os.getenv("SARVAM_STT_MODEL_ID", "saaras:v3")
-    telegram_bot_token: str | None = os.getenv("TELEGRAM_BOT_TOKEN") or None
+
+    # 3. MediCore Hospital System Integration
+    medicore_enabled: bool = _env_bool("MEDICORE_ENABLED", True)
+    medicore_web_url: str = (os.getenv("MEDICORE_WEB_URL") or "https://medicore-five-woad.vercel.app").strip().rstrip("/")
+    medicore_integration_api_key: str | None = (os.getenv("MEDICORE_INTEGRATION_API_KEY") or "").strip() or None
+    medicore_supabase_url: str = (os.getenv("MEDICORE_SUPABASE_URL") or "https://gckvmwwtuvobqnfsehor.supabase.co").strip().rstrip("/")
+    medicore_supabase_key: str = (os.getenv("MEDICORE_SUPABASE_KEY") or "sb_publishable_ELwMLXa0cMBIjVTnfaTbUg_r1Em8wPI").strip()
+    medicore_email: str = (os.getenv("MEDICORE_EMAIL") or "medicore.demo@example.com").strip()
+    medicore_password: str = os.getenv("MEDICORE_PASSWORD") or "MediCoreDemo@2026!"
+    cove_webhook_secret: str | None = (os.getenv("COVE_WEBHOOK_SECRET") or "").strip() or None
+
+    # 4. Telegram Bot
+    telegram_bot_token: str | None = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip() or None
     telegram_webhook_url: str | None = (
         (os.getenv("TELEGRAM_WEBHOOK_URL") or "").strip().rstrip("/")
         or (

@@ -141,6 +141,9 @@ def health() -> dict[str, Any]:
         "hospital": settings.hospital_name,
         "assistant": settings.assistant_name,
         "database": db_backend_name(),
+        "gemini_configured": bool(settings.gemini_api_key and settings.enable_llm_nlu),
+        "elevenlabs_configured": bool(settings.elevenlabs_api_key),
+        "medicore_enabled": settings.medicore_enabled,
     }
 
 
@@ -556,7 +559,7 @@ async def medicore_webhook(
     req: MediCoreWebhookReq,
     x_webhook_secret: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    expected_secret = (os.getenv("COVE_WEBHOOK_SECRET") or "").strip()
+    expected_secret = (os.getenv("COVE_WEBHOOK_SECRET") or settings.cove_webhook_secret or "").strip()
     if expected_secret and x_webhook_secret != expected_secret:
         raise HTTPException(status_code=401, detail="Invalid webhook secret")
     with db_session() as conn:

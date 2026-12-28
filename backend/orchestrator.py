@@ -12,6 +12,7 @@ from typing import Any
 
 from backend.config import settings
 from backend.db import db_session, today_str, utc_now_iso
+from backend.gemini_brain import plan_turn as gemini_plan_turn
 from backend.knowledge import knowledge_base
 from backend.privacy import mask_dict_values, redact_text_for_logs
 from backend.safety import SafetyAssessment, evaluate_safety
@@ -977,6 +978,36 @@ class PatientJourneyOrchestrator:
             slots.pop("awaiting_field", None)
 
         intent, intent_category = classify_intent(user_text, journey["intent"], awaiting_field)
+
+        # 2b. Gemini Main Brain (intent, slot extraction & required-info planning)
+        with db_session() as conn:
+            _active_docs = [dict(r) for r in conn.execute("SELECT doctor_id, name, department, available_days FROM doctors").fetchall()]
+        _g_plan = gemini_plan_turn(
+            user_text=user_text,
+            language=lang,
+            current_state=current_state.value,
+            slots=slots,
+            doctors=_active_docs,
+            today_date=today_str(0),
+        )
+        if _g_plan:
+            _g_slots = _g_plan.get("extracted_slots") or {}
+            for _sk, _sv in _g_slots.items():
+                if _sv not in (None, "", []):
+                    slots.setdefault(_sk, _sv)
+                    if _sk in {"department", "doctor_id", "slot_date", "slot_time", "procedure_query", "appointment_id"}:
+                        slots[_sk] = _sv
+            intake["gemini_plan"] = {
+                "intent": _g_plan.get("intent"),
+                "required_missing": _g_plan.get("required_missing") or [],
+                "reasoning": _g_plan.get("reasoning") or "",
+            }
+            _g_intent = _g_plan.get("intent")
+            if _g_intent == "prep_instructions":
+                _g_intent = "preparation_info"
+            if _g_intent and _g_intent != "unknown" and not awaiting_field:
+                intent = _g_intent
+                intent_category = "clinical_ops" if intent in {"book_appointment", "reschedule_appointment", "cancel_appointment", "check_in_queue"} else "admin_info"
 
         # Save intent on journey (preserve active workflow intent during side FAQ/prep topic switches)
         if current_state == JourneyState.CALL_STARTED:

@@ -627,6 +627,30 @@ def test_medicore_hospital_endpoints_and_sync():
         assert wh.json()["ok"] is True
 
 
+def test_register_patient_formats_medicore_allergies_as_list(monkeypatch):
+    from backend import tools as tools_mod
+
+    captured: list[dict] = []
+    monkeypatch.setattr(tools_mod, "_should_sync_medicore", lambda: True)
+    monkeypatch.setattr(tools_mod.medicore_client, "create_patient", lambda payload: captured.append(payload) or payload)
+
+    tools_mod.register_patient(
+        full_name="Test Patient One",
+        phone="9811122233",
+        dob="1995-03-10",
+        allergies="None reported",
+    )
+    tools_mod.register_patient(
+        full_name="Test Patient Two",
+        phone="9811122244",
+        dob="1992-07-20",
+        allergies="Penicillin, Latex",
+    )
+    assert len(captured) == 2
+    assert captured[0]["known_allergies"] == []
+    assert captured[1]["known_allergies"] == ["Penicillin", "Latex"]
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50
