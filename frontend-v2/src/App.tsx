@@ -218,6 +218,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [voiceSaveStatus, setVoiceSaveStatus] = useState<string | null>(null)
   const liveOutputBubbleIdRef = useRef<string | null>(null)
+  const liveOutputLastFlushRef = useRef(0)
   const liveInputCommittedRef = useRef<string>('')
 
   // WhatsApp Companion state
@@ -736,6 +737,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     if (!isPatient || isStaticPagesHost() || patientCall.callState !== 'idle') return
     let active = true
     const checkIncoming = async () => {
+      if (document.hidden) return
       try {
         const params = new URLSearchParams()
         if (user.patient_id) params.set('patient_id', user.patient_id)
@@ -759,7 +761,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       }
     }
     checkIncoming()
-    const id = setInterval(checkIncoming, 3000)
+    const id = setInterval(checkIncoming, 8000)
     return () => {
       active = false
       clearInterval(id)
@@ -940,6 +942,11 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     },
     onOutputTranscript: (text) => {
       if (!text.trim()) return
+      const nowMs = Date.now()
+      if (liveOutputBubbleIdRef.current && nowMs - liveOutputLastFlushRef.current < 120) {
+        return
+      }
+      liveOutputLastFlushRef.current = nowMs
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       setJourneyData((prev) => {
         const curId = liveOutputBubbleIdRef.current
@@ -1603,7 +1610,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           opacity={0.55}
           cellSize={46}
           lineWidth={1}
-          speed={0.2}
+          speed={0}
+          dpr={1}
           glow={0}
           twinkle={0}
           fade={0.95}

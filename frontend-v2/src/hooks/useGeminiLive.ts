@@ -636,13 +636,18 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
         captureNodeRef.current = captureNode
 
         const activeWs = wsRef.current
+        let lastEmittedRms = -1
         captureNode.port.onmessage = (ev) => {
           const data = ev.data as { buffer?: ArrayBuffer; rms?: number; silence?: boolean } | undefined
           if (!data) return
           const now = performance.now()
-          if (typeof data.rms === 'number' && now - lastRmsUiRef.current >= 70) {
+          if (typeof data.rms === 'number' && now - lastRmsUiRef.current >= 200) {
             lastRmsUiRef.current = now
-            setMicEnergy(mutedRef.current ? 0 : data.rms)
+            const nextRms = mutedRef.current || data.rms < 0.025 ? 0 : Math.round(data.rms * 20) / 20
+            if (nextRms !== lastEmittedRms) {
+              lastEmittedRms = nextRms
+              setMicEnergy(nextRms)
+            }
           }
           if (!mutedRef.current && data.buffer && activeWs.readyState === WebSocket.OPEN) {
             activeWs.send(data.buffer)

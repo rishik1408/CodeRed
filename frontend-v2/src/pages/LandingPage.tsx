@@ -294,7 +294,7 @@ export const LandingPage: React.FC = () => {
         </div>
       </div>
 
-      <header className="sticky top-0 z-40 bg-cove-ivory/92 backdrop-blur-md border-b border-cove-mauve/25">
+      <header className="sticky top-0 z-40 bg-cove-ivory/96 border-b border-cove-mauve/25">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
           {/* Left Nav */}
           <nav className="hidden md:flex items-center gap-7 text-[13px] font-normal text-cove-noir/75">

@@ -286,7 +286,7 @@ export default function PatientPortalView({
 
   useEffect(() => {
     refreshSummary()
-  }, [user.user_id, journey.dialogue.length])
+  }, [user.user_id, journey.toolAudits.length])
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -398,7 +398,8 @@ export default function PatientPortalView({
           opacity={0.55}
           cellSize={46}
           lineWidth={1}
-          speed={0.2}
+          speed={0}
+          dpr={1}
           glow={0}
           twinkle={0}
           fade={0.95}
