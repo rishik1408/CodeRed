@@ -160,52 +160,6 @@ def test_voice_config_and_elevenlabs_endpoints(monkeypatch):
         settings.elevenlabs_voice_id = orig_voice
 
 
-def test_sarvam_stt_and_tts_endpoints(monkeypatch):
-    from backend import main as main_mod
-    from backend.config import settings
-
-    orig_sarvam_key = settings.sarvam_api_key
-    orig_provider = settings.voice_provider
-    monkeypatch.setattr(main_mod, "persist_voice_env", lambda **kwargs: None)
-
-    try:
-        async def fake_sarvam_tts(**kwargs):
-            assert kwargs.get("target_language_code") == "hi"
-            return b"RIFF-fake-wav-audio"
-
-        async def fake_sarvam_stt(**kwargs):
-            return {"text": "Mujhe Friday ko appointment chahiye", "language_code": "hi-IN", "provider": "sarvam"}
-
-        monkeypatch.setattr(main_mod, "synthesize_sarvam_tts", fake_sarvam_tts)
-        monkeypatch.setattr(main_mod, "transcribe_sarvam_stt", fake_sarvam_stt)
-
-        with TestClient(app) as client:
-            upd = client.post(
-                "/api/voice/config",
-                json={"provider": "sarvam", "sarvam_api_key": "sarvam_test_key", "sarvam_speaker": "anushka"},
-            )
-            assert upd.status_code == 200
-            assert upd.json()["sarvam_configured"] is True
-            assert upd.json()["provider"] == "sarvam"
-
-            tts_res = client.post("/api/voice/tts", json={"text": "नमस्ते, मैं आशा हूँ।", "language": "hi"})
-            assert tts_res.status_code == 200
-            assert tts_res.headers["content-type"].startswith("audio/wav")
-            assert tts_res.content == b"RIFF-fake-wav-audio"
-
-            stt_res = client.post(
-                "/api/voice/stt",
-                data={"language": "auto"},
-                files={"audio": ("sample.webm", b"fake-audio-bytes", "audio/webm")},
-            )
-            assert stt_res.status_code == 200
-            assert stt_res.json()["provider"] == "sarvam"
-            assert stt_res.json()["language_code"] == "hi-IN"
-    finally:
-        settings.sarvam_api_key = orig_sarvam_key
-        settings.voice_provider = orig_provider
-
-
 def test_flexible_dob_parsing_and_registration():
     from backend.orchestrator import extract_entities, orchestrator
 

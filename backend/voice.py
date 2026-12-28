@@ -1,8 +1,7 @@
-"""ElevenLabs & Sarvam AI Text-to-Speech (TTS) and Speech-to-Text (STT) integration."""
+"""ElevenLabs Text-to-Speech (TTS) and Speech-to-Text (Scribe STT) integration."""
 
 from __future__ import annotations
 
-import base64
 import re
 from typing import Any, AsyncIterator
 
@@ -12,13 +11,12 @@ from dotenv import dotenv_values
 from backend.config import BASE_DIR, settings, update_env_vars
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io/v1"
-SARVAM_BASE_URL = "https://api.sarvam.ai"
 _ENV_PATH = BASE_DIR / ".env"
 _LAST_ENV_MTIME: float = _ENV_PATH.stat().st_mtime if _ENV_PATH.exists() else 0.0
 
 
 def _sync_env_if_modified() -> None:
-    """Hot-reload voice API keys if .env is edited on disk while uvicorn is running."""
+    """Hot-reload ELEVENLABS_API_KEY if .env is edited on disk while uvicorn is running."""
     global _LAST_ENV_MTIME
     if not _ENV_PATH.exists():
         return
@@ -28,33 +26,6 @@ def _sync_env_if_modified() -> None:
         vals = dotenv_values(_ENV_PATH)
         if "ELEVENLABS_API_KEY" in vals:
             settings.elevenlabs_api_key = (vals.get("ELEVENLABS_API_KEY") or "").strip() or None
-        if "SARVAM_API_KEY" in vals:
-            settings.sarvam_api_key = (vals.get("SARVAM_API_KEY") or "").strip() or None
-        if "VOICE_PROVIDER" in vals:
-            settings.voice_provider = (vals.get("VOICE_PROVIDER") or "auto").strip().lower() or "auto"
-
-SARVAM_SPEAKERS: list[dict[str, str]] = [
-    {"speaker": "anushka", "name": "Anushka — Warm Indian Receptionist", "gender": "Female"},
-    {"speaker": "manisha", "name": "Manisha — Calm & Clinical", "gender": "Female"},
-    {"speaker": "vidya", "name": "Vidya — Clear Multilingual", "gender": "Female"},
-    {"speaker": "arya", "name": "Arya — Empathetic Triage", "gender": "Female"},
-    {"speaker": "abhilash", "name": "Abhilash — Reassuring", "gender": "Male"},
-    {"speaker": "karun", "name": "Karun — Front Desk", "gender": "Male"},
-]
-
-_SARVAM_LANG_MAP: dict[str, str] = {
-    "en": "en-IN",
-    "hi": "hi-IN",
-    "ta": "ta-IN",
-    "te": "te-IN",
-    "kn": "kn-IN",
-    "ml": "ml-IN",
-    "bn": "bn-IN",
-    "mr": "mr-IN",
-    "gu": "gu-IN",
-    "pa": "pa-IN",
-    "od": "od-IN",
-}
 
 PRESET_VOICES: list[dict[str, str]] = [
     {
@@ -109,66 +80,6 @@ def _require_api_key() -> str:
     if not key:
         raise VoiceNotConfiguredError("ELEVENLABS_API_KEY is not configured.")
     return key
-
-
-def _require_sarvam_api_key() -> str:
-    _sync_env_if_modified()
-    key = (settings.sarvam_api_key or "").strip()
-    if not key:
-        raise VoiceNotConfiguredError("SARVAM_API_KEY is not configured.")
-    return key
-
-
-def _resolve_sarvam_language(language: str | None, text: str = "", for_stt: bool = False) -> str:
-    """Resolve short/auto language codes into Sarvam BCP-47 language codes."""
-    raw = (language or "").strip()
-    if raw and raw.lower() not in {"auto", "unknown"}:
-        if "-" in raw:
-            return raw
-        mapped = _SARVAM_LANG_MAP.get(raw.lower())
-        if mapped:
-            return mapped
-    if for_stt:
-        return "unknown"
-    # Detect Indian scripts for TTS when language is auto/unspecified
-    for ch in text:
-        code = ord(ch)
-        if 0x0900 <= code <= 0x097F:
-            return "hi-IN"
-        if 0x0980 <= code <= 0x09FF:
-            return "bn-IN"
-        if 0x0A00 <= code <= 0x0A7F:
-            return "pa-IN"
-        if 0x0A80 <= code <= 0x0AFF:
-            return "gu-IN"
-        if 0x0B00 <= code <= 0x0B7F:
-            return "od-IN"
-        if 0x0B80 <= code <= 0x0BFF:
-            return "ta-IN"
-        if 0x0C00 <= code <= 0x0C7F:
-            return "te-IN"
-        if 0x0C80 <= code <= 0x0CFF:
-            return "kn-IN"
-        if 0x0D00 <= code <= 0x0D7F:
-            return "ml-IN"
-    return "en-IN"
-
-
-def active_voice_provider(preferred: str | None = None) -> str:
-    """Return active TTS/STT provider ('sarvam', 'elevenlabs', or 'browser')."""
-    _sync_env_if_modified()
-    has_sarvam = bool((settings.sarvam_api_key or "").strip())
-    has_eleven = bool((settings.elevenlabs_api_key or "").strip())
-    choice = (preferred or settings.voice_provider or "auto").strip().lower()
-    if choice == "sarvam" and has_sarvam:
-        return "sarvam"
-    if choice == "elevenlabs" and has_eleven:
-        return "elevenlabs"
-    if has_sarvam:
-        return "sarvam"
-    if has_eleven:
-        return "elevenlabs"
-    return "browser"
 
 
 def _clean_tts_text(text: str) -> str:
@@ -312,11 +223,8 @@ def persist_voice_env(
     api_key: str | None = None,
     voice_id: str | None = None,
     model_id: str | None = None,
-    sarvam_api_key: str | None = None,
-    sarvam_speaker: str | None = None,
-    voice_provider: str | None = None,
 ) -> None:
-    """Persist voice settings into local .env (gitignored)."""
+    """Persist ElevenLabs voice settings into local .env (gitignored)."""
     updates: dict[str, str] = {}
     if api_key is not None:
         updates["ELEVENLABS_API_KEY"] = api_key
@@ -324,130 +232,4 @@ def persist_voice_env(
         updates["ELEVENLABS_VOICE_ID"] = voice_id
     if model_id is not None:
         updates["ELEVENLABS_MODEL_ID"] = model_id
-    if sarvam_api_key is not None:
-        updates["SARVAM_API_KEY"] = sarvam_api_key
-    if sarvam_speaker is not None:
-        updates["SARVAM_SPEAKER"] = sarvam_speaker
-    if voice_provider is not None:
-        updates["VOICE_PROVIDER"] = voice_provider
     update_env_vars(updates)
-
-
-async def synthesize_sarvam_tts(
-    text: str,
-    target_language_code: str | None = None,
-    speaker: str | None = None,
-    model_id: str | None = None,
-) -> bytes:
-    """Synthesize speech audio (WAV) using Sarvam AI Bulbul TTS."""
-    api_key = _require_sarvam_api_key()
-    spoken_text = _clean_tts_text(text)
-    lang = _resolve_sarvam_language(target_language_code, spoken_text, for_stt=False)
-    spk = (speaker or settings.sarvam_speaker or "anushka").strip()
-    mid = (model_id or settings.sarvam_tts_model_id or "bulbul:v3").strip()
-
-    url = f"{SARVAM_BASE_URL}/text-to-speech"
-    headers = {
-        "api-subscription-key": api_key,
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "text": spoken_text,
-        "target_language_code": lang,
-        "speaker": spk,
-        "model": mid,
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(url, headers=headers, json=payload)
-    except httpx.HTTPError as exc:
-        raise VoiceUpstreamError(503, f"Unable to reach Sarvam API: {exc}") from exc
-    if resp.status_code >= 400:
-        raise VoiceUpstreamError(resp.status_code, resp.text[:400])
-    body = resp.json()
-    audios = body.get("audios") or []
-    if not audios:
-        raise VoiceUpstreamError(502, "Sarvam TTS returned no audio payload.")
-    return base64.b64decode(audios[0])
-
-
-async def transcribe_sarvam_stt(
-    audio_bytes: bytes,
-    filename: str = "recording.webm",
-    content_type: str = "audio/webm",
-    language: str | None = None,
-) -> dict[str, Any]:
-    """Transcribe multilingual Indian + English audio using Sarvam AI STT."""
-    api_key = _require_sarvam_api_key()
-    url = f"{SARVAM_BASE_URL}/speech-to-text"
-    headers = {"api-subscription-key": api_key}
-    lang = _resolve_sarvam_language(language, for_stt=True)
-    form_data: dict[str, str] = {
-        "model": (settings.sarvam_stt_model_id or "saaras:v3").strip(),
-        "language_code": lang,
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                url,
-                headers=headers,
-                data=form_data,
-                files={"file": (filename, audio_bytes, content_type)},
-            )
-    except httpx.HTTPError as exc:
-        raise VoiceUpstreamError(503, f"Unable to reach Sarvam API: {exc}") from exc
-    if resp.status_code >= 400:
-        raise VoiceUpstreamError(resp.status_code, resp.text[:400])
-    body = resp.json()
-    return {
-        "text": (body.get("transcript") or body.get("text") or "").strip(),
-        "language_code": body.get("language_code") or lang,
-        "provider": "sarvam",
-    }
-
-
-async def synthesize_tts(
-    text: str,
-    voice_id: str | None = None,
-    model_id: str | None = None,
-    language: str | None = None,
-    provider: str | None = None,
-) -> tuple[bytes, str]:
-    """Route TTS synthesis to Sarvam or ElevenLabs, returning (audio_bytes, media_type)."""
-    selected = active_voice_provider(provider)
-    if selected == "sarvam":
-        audio = await synthesize_sarvam_tts(
-            text=text,
-            target_language_code=language,
-            speaker=voice_id if voice_id in {s["speaker"] for s in SARVAM_SPEAKERS} else None,
-            model_id=model_id if model_id and model_id.startswith("bulbul") else None,
-        )
-        return audio, "audio/wav"
-    audio = await synthesize_elevenlabs_tts(text=text, voice_id=voice_id, model_id=model_id)
-    return audio, "audio/mpeg"
-
-
-async def transcribe_stt(
-    audio_bytes: bytes,
-    filename: str = "recording.webm",
-    content_type: str = "audio/webm",
-    language: str | None = None,
-    provider: str | None = None,
-) -> dict[str, Any]:
-    """Route STT transcription to Sarvam or ElevenLabs."""
-    selected = active_voice_provider(provider)
-    if selected == "sarvam":
-        return await transcribe_sarvam_stt(
-            audio_bytes=audio_bytes,
-            filename=filename,
-            content_type=content_type,
-            language=language,
-        )
-    return await transcribe_elevenlabs_stt(
-        audio_bytes=audio_bytes,
-        filename=filename,
-        content_type=content_type,
-        language=language,
-    )

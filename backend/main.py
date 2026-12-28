@@ -32,16 +32,12 @@ from backend.tools import fault_injector, log_audit, lookup_patient, register_pa
 from backend.telegram_bot import telegram_bot
 from backend.voice import (
     PRESET_VOICES,
-    SARVAM_SPEAKERS,
     VoiceNotConfiguredError,
     VoiceUpstreamError,
-    active_voice_provider,
     fetch_elevenlabs_voices,
     persist_voice_env,
     synthesize_elevenlabs_tts,
-    synthesize_sarvam_tts,
     transcribe_elevenlabs_stt,
-    transcribe_sarvam_stt,
 )
 from backend.ws_hub import ws_hub
 
@@ -112,9 +108,6 @@ class VoiceConfigReq(BaseModel):
     api_key: str | None = None
     voice_id: str | None = None
     model_id: str | None = None
-    provider: str | None = None
-    sarvam_api_key: str | None = None
-    sarvam_speaker: str | None = None
 
 
 class VoiceTtsReq(BaseModel):
@@ -122,7 +115,6 @@ class VoiceTtsReq(BaseModel):
     voice_id: str | None = None
     model_id: str | None = None
     language: str | None = None
-    provider: str | None = None
 
 
 class TelegramConfigReq(BaseModel):
@@ -688,20 +680,14 @@ def get_latest_evals() -> dict[str, Any]:
 
 @app.get("/api/voice/config")
 def get_voice_config() -> dict[str, Any]:
-    eleven_configured = bool((settings.elevenlabs_api_key or "").strip())
-    sarvam_configured = bool((settings.sarvam_api_key or "").strip())
+    configured = bool((settings.elevenlabs_api_key or "").strip())
     return {
-        "provider": active_voice_provider(),
-        "elevenlabs_configured": eleven_configured,
-        "sarvam_configured": sarvam_configured,
+        "provider": "elevenlabs" if configured else "browser",
+        "elevenlabs_configured": configured,
         "voice_id": settings.elevenlabs_voice_id,
         "model_id": settings.elevenlabs_model_id,
         "stt_model_id": settings.elevenlabs_stt_model_id,
-        "sarvam_speaker": settings.sarvam_speaker,
-        "sarvam_tts_model_id": settings.sarvam_tts_model_id,
-        "sarvam_stt_model_id": settings.sarvam_stt_model_id,
         "presets": PRESET_VOICES,
-        "sarvam_speakers": SARVAM_SPEAKERS,
     }
 
 
@@ -713,20 +699,11 @@ def update_voice_config(req: VoiceConfigReq) -> dict[str, Any]:
         settings.elevenlabs_voice_id = req.voice_id.strip()
     if req.model_id is not None and req.model_id.strip():
         settings.elevenlabs_model_id = req.model_id.strip()
-    if req.sarvam_api_key is not None:
-        settings.sarvam_api_key = req.sarvam_api_key.strip() or None
-    if req.sarvam_speaker is not None and req.sarvam_speaker.strip():
-        settings.sarvam_speaker = req.sarvam_speaker.strip()
-    if req.provider is not None and req.provider.strip():
-        settings.voice_provider = req.provider.strip().lower()
 
     persist_voice_env(
         api_key=req.api_key,
         voice_id=req.voice_id,
         model_id=req.model_id,
-        sarvam_api_key=req.sarvam_api_key,
-        sarvam_speaker=req.sarvam_speaker,
-        voice_provider=req.provider,
     )
     return get_voice_config()
 
@@ -735,13 +712,9 @@ def update_voice_config(req: VoiceConfigReq) -> dict[str, Any]:
 async def list_voices() -> dict[str, Any]:
     voices = await fetch_elevenlabs_voices()
     return {
-        "provider": active_voice_provider(),
         "elevenlabs_configured": bool((settings.elevenlabs_api_key or "").strip()),
-        "sarvam_configured": bool((settings.sarvam_api_key or "").strip()),
         "active_voice_id": settings.elevenlabs_voice_id,
-        "active_sarvam_speaker": settings.sarvam_speaker,
         "voices": voices,
-        "sarvam_speakers": SARVAM_SPEAKERS,
     }
 
 
@@ -749,48 +722,28 @@ async def list_voices() -> dict[str, Any]:
 async def voice_tts(req: VoiceTtsReq) -> Response:
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Text must not be empty")
-    selected = active_voice_provider(req.provider)
     try:
-        if selected == "sarvam":
-            audio_bytes = await synthesize_sarvam_tts(
-                text=req.text,
-                target_language_code=req.language,
-                speaker=req.voice_id if req.voice_id in {s["speaker"] for s in SARVAM_SPEAKERS} else None,
-                model_id=req.model_id if req.model_id and req.model_id.startswith("bulbul") else None,
-            )
-            media_type = "audio/wav"
-        else:
-            audio_bytes = await synthesize_elevenlabs_tts(
-                text=req.text,
-                voice_id=req.voice_id,
-                model_id=req.model_id,
-            )
-            media_type = "audio/mpeg"
+        audio_bytes = await synthesize_elevenlabs_tts(
+            text=req.text,
+            voice_id=req.voice_id,
+            model_id=req.model_id,
+        )
     except VoiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except VoiceUpstreamError as exc:
-        raise HTTPException(status_code=502, detail=f"Voice TTS error ({exc.status_code}): {exc.detail}")
-    return Response(content=audio_bytes, media_type=media_type)
+        raise HTTPException(status_code=502, detail=f"ElevenLabs TTS error ({exc.status_code}): {exc.detail}")
+    return Response(content=audio_bytes, media_type="audio/mpeg")
 
 
 @app.post("/api/voice/stt")
 async def voice_stt(
     audio: UploadFile = File(...),
     language: str | None = Form(None),
-    provider: str | None = Form(None),
 ) -> dict[str, Any]:
     audio_bytes = await audio.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Audio file is empty")
-    selected = active_voice_provider(provider)
     try:
-        if selected == "sarvam":
-            return await transcribe_sarvam_stt(
-                audio_bytes=audio_bytes,
-                filename=audio.filename or "recording.webm",
-                content_type=audio.content_type or "audio/webm",
-                language=language,
-            )
         return await transcribe_elevenlabs_stt(
             audio_bytes=audio_bytes,
             filename=audio.filename or "recording.webm",
@@ -800,7 +753,7 @@ async def voice_stt(
     except VoiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except VoiceUpstreamError as exc:
-        raise HTTPException(status_code=502, detail=f"Voice STT error ({exc.status_code}): {exc.detail}")
+        raise HTTPException(status_code=502, detail=f"ElevenLabs STT error ({exc.status_code}): {exc.detail}")
 
 
 @app.get("/api/telegram/config")
