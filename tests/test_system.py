@@ -695,6 +695,8 @@ def test_webrtc_signaling_relay():
 
                     staff_ws.send_json({"type": "offer", "payload": {"sdp": {"type": "offer", "sdp": "v=0"}}})
                     offer = pat_ws.receive_json()
+                    if offer["type"] == "peer_joined":
+                        offer = pat_ws.receive_json()
                     assert offer["type"] == "offer"
 
                     pat_ws.send_json({"type": "answer", "payload": {"sdp": {"type": "answer", "sdp": "v=0"}}})
@@ -1078,6 +1080,43 @@ def test_gemini_live_tools_safety_and_duplex_ws(monkeypatch):
             assert "output_transcript" in events
             assert "interrupted" in events
             assert any("realtimeInput" in s for s in captured_sent)
+
+
+def test_escalation_sends_telegram_notification_to_linked_patient(monkeypatch):
+    from backend.telegram_bot import telegram_bot
+
+    sent_messages: list[tuple[str, str]] = []
+
+    async def fake_notify(patient_id: str, text: str, **kwargs):
+        sent_messages.append((patient_id, text))
+        return 1
+
+    monkeypatch.setattr(telegram_bot, "notify_linked_patient", fake_notify)
+
+    with TestClient(app) as client:
+        j = client.post(
+            "/api/journeys",
+            json={"channel": "voice", "language": "en", "patient_id": "PAT-1001"},
+        ).json()
+        jid = j["journey_id"]
+
+        res = client.post(
+            f"/api/journeys/{jid}/turn",
+            json={"text": "I have severe chest pain and difficulty breathing", "channel": "voice", "language": "en"},
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["escalation"] is not None
+        esc_id = data["escalation"]["escalation_id"]
+        assert any(pid == "PAT-1001" and esc_id in txt and "CRITICAL" in txt for pid, txt in sent_messages)
+
+        sent_messages.clear()
+        claim_res = client.post(
+            f"/api/escalations/{esc_id}/action",
+            json={"action": "claim", "staff_name": "Nurse Kavya", "notes": "Calling patient"},
+        )
+        assert claim_res.status_code == 200
+        assert any(pid == "PAT-1001" and "Nurse Kavya" in txt for pid, txt in sent_messages)
 
 
 def test_55_scenario_evaluation_suite():
