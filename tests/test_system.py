@@ -127,10 +127,12 @@ def test_voice_config_and_elevenlabs_endpoints(monkeypatch):
 
     orig_key = settings.elevenlabs_api_key
     orig_voice = settings.elevenlabs_voice_id
+    orig_sarvam = settings.sarvam_api_key
     monkeypatch.setattr(main_mod, "persist_voice_env", lambda **kwargs: None)
 
     try:
         settings.elevenlabs_api_key = None
+        settings.sarvam_api_key = None
         with TestClient(app) as client:
             cfg = client.get("/api/voice/config")
             assert cfg.status_code == 200
@@ -158,6 +160,97 @@ def test_voice_config_and_elevenlabs_endpoints(monkeypatch):
     finally:
         settings.elevenlabs_api_key = orig_key
         settings.elevenlabs_voice_id = orig_voice
+        settings.sarvam_api_key = orig_sarvam
+
+
+def test_sarvam_stt_and_tts_endpoints(monkeypatch):
+    from backend import main as main_mod
+    from backend.config import settings
+
+    orig_sarvam_key = settings.sarvam_api_key
+    orig_provider = settings.voice_provider
+    monkeypatch.setattr(main_mod, "persist_voice_env", lambda **kwargs: None)
+
+    try:
+        async def fake_sarvam_tts(**kwargs):
+            assert kwargs.get("target_language_code") == "hi"
+            return b"RIFF-fake-wav-audio"
+
+        async def fake_sarvam_stt(**kwargs):
+            return {"text": "Mujhe Friday ko appointment chahiye", "language_code": "hi-IN", "provider": "sarvam"}
+
+        monkeypatch.setattr(main_mod, "synthesize_sarvam_tts", fake_sarvam_tts)
+        monkeypatch.setattr(main_mod, "transcribe_sarvam_stt", fake_sarvam_stt)
+
+        with TestClient(app) as client:
+            upd = client.post(
+                "/api/voice/config",
+                json={"provider": "sarvam", "sarvam_api_key": "sarvam_test_key", "sarvam_speaker": "priya"},
+            )
+            assert upd.status_code == 200
+            assert upd.json()["sarvam_configured"] is True
+            assert upd.json()["provider"] == "sarvam"
+
+            tts_res = client.post("/api/voice/tts", json={"text": "नमस्ते, मैं आशा हूँ।", "language": "hi"})
+            assert tts_res.status_code == 200
+            assert tts_res.headers["content-type"].startswith("audio/wav")
+            assert tts_res.content == b"RIFF-fake-wav-audio"
+
+            stt_res = client.post(
+                "/api/voice/stt",
+                data={"language": "auto"},
+                files={"audio": ("sample.webm", b"fake-audio-bytes", "audio/webm")},
+            )
+            assert stt_res.status_code == 200
+            assert stt_res.json()["provider"] == "sarvam"
+            assert stt_res.json()["language_code"] == "hi-IN"
+
+            # Selecting 'rohan' or 'aditya' switches assistant_name to Rohan & assistant_gender to male
+            for male_spk in ("rohan", "aditya"):
+                rohan_cfg = client.post(
+                    "/api/voice/config",
+                    json={"provider": "sarvam", "sarvam_speaker": male_spk},
+                )
+                assert rohan_cfg.status_code == 200
+                assert rohan_cfg.json()["assistant_name"] == "Rohan"
+                assert rohan_cfg.json()["assistant_gender"] == "male"
+
+            from backend.orchestrator import _apply_voice_gender
+            assert "kar sakta hoon" in _apply_voice_gender("Main madad kar sakti hoon.", "male")
+            assert "kar sakti hoon" in _apply_voice_gender("Main madad kar sakti hoon.", "female")
+    finally:
+        settings.sarvam_api_key = orig_sarvam_key
+        settings.voice_provider = orig_provider
+        settings.assistant_name = "Asha"
+        settings.assistant_gender = "female"
+
+
+def test_kannada_and_kanglish_booking_workflow():
+    with TestClient(app) as client:
+        # Start a verified patient journey for PAT-1001 (Rohan Verma)
+        j = client.post("/api/journeys", json={"channel": "voice", "language": "auto", "patient_id": "PAT-1001"})
+        assert j.status_code == 200
+        jid = j.json()["journey_id"]
+
+        # Turn 1: Book in Kannada script (Cardiology tomorrow morning) -> demo account skips DOB and books/offers slots
+        t1 = client.post(
+            f"/api/journeys/{jid}/turn",
+            json={"text": "ನಮಸ್ಕಾರ, ನನಗೆ ನಾಳೆ ಬೆಳಿಗ್ಗೆ ಹೃದಯ ವಿಭಾಗಕ್ಕೆ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಬುಕ್ ಮಾಡಬೇಕು"},
+        )
+        assert t1.status_code == 200
+        b1 = t1.json()
+        assert b1["language"] == "kn"
+        assert b1["slots"]["department"] == "Cardiology"
+
+        if b1["state"] != "CONFIRMATION_AND_PREP":
+            t2 = client.post(f"/api/journeys/{jid}/turn", json={"text": "howdu"})
+            assert t2.status_code == 200
+            b2 = t2.json()
+            assert b2["language"] == "kn"
+            assert b2["state"] == "CONFIRMATION_AND_PREP"
+            assert "ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್" in b2["reply"]
+        else:
+            assert "ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್" in b1["reply"]
 
 
 def test_flexible_dob_parsing_and_registration():

@@ -34,16 +34,29 @@ from backend.orchestrator import orchestrator, parse_flexible_dob
 from backend.privacy import mask_dict_values, mask_patient_record
 from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
 from backend.synthetic_data import get_demo_scenarios as load_demo_scenarios, get_hospital_profile
-from backend.tools import fault_injector, log_audit, lookup_patient, register_patient, send_patient_notification
+from backend.tools import (
+    cancel_appointment,
+    fault_injector,
+    log_audit,
+    lookup_patient,
+    register_patient,
+    reschedule_appointment,
+    send_patient_notification,
+)
 from backend.telegram_bot import telegram_bot
 from backend.voice import (
     PRESET_VOICES,
+    SARVAM_SPEAKERS,
     VoiceNotConfiguredError,
     VoiceUpstreamError,
+    active_voice_provider,
     fetch_elevenlabs_voices,
     persist_voice_env,
+    sync_assistant_persona,
     synthesize_elevenlabs_tts,
+    synthesize_sarvam_tts,
     transcribe_elevenlabs_stt,
+    transcribe_sarvam_stt,
 )
 from backend.ws_hub import ws_hub
 
@@ -115,6 +128,9 @@ class VoiceConfigReq(BaseModel):
     voice_id: str | None = None
     model_id: str | None = None
     live_voice: str | None = None
+    provider: str | None = None
+    sarvam_api_key: str | None = None
+    sarvam_speaker: str | None = None
 
 
 class VoiceTtsReq(BaseModel):
@@ -122,6 +138,7 @@ class VoiceTtsReq(BaseModel):
     voice_id: str | None = None
     model_id: str | None = None
     language: str | None = None
+    provider: str | None = None
 
 
 class TelegramConfigReq(BaseModel):
@@ -833,19 +850,28 @@ def get_latest_evals() -> dict[str, Any]:
 
 @app.get("/api/voice/config")
 def get_voice_config() -> dict[str, Any]:
-    el_configured = bool((settings.elevenlabs_api_key or "").strip())
+    eleven_configured = bool((settings.elevenlabs_api_key or "").strip())
+    sarvam_configured = bool((settings.sarvam_api_key or "").strip())
     gl_configured = live_is_configured()
     return {
-        "provider": "gemini_live" if gl_configured else ("elevenlabs" if el_configured else "browser"),
+        "provider": "gemini_live" if (gl_configured and settings.voice_provider == "auto") else active_voice_provider(),
+        "voice_provider_mode": settings.voice_provider,
+        "assistant_name": settings.assistant_name,
+        "assistant_gender": settings.assistant_gender,
         "gemini_live_configured": gl_configured,
         "gemini_live_model": settings.gemini_live_model,
         "gemini_live_voice": settings.gemini_live_voice,
         "gemini_live_voices": GEMINI_LIVE_VOICES,
-        "elevenlabs_configured": el_configured,
+        "elevenlabs_configured": eleven_configured,
+        "sarvam_configured": sarvam_configured,
         "voice_id": settings.elevenlabs_voice_id,
         "model_id": settings.elevenlabs_model_id,
         "stt_model_id": settings.elevenlabs_stt_model_id,
+        "sarvam_speaker": settings.sarvam_speaker,
+        "sarvam_tts_model_id": settings.sarvam_tts_model_id,
+        "sarvam_stt_model_id": settings.sarvam_stt_model_id,
         "presets": PRESET_VOICES,
+        "sarvam_speakers": SARVAM_SPEAKERS,
     }
 
 
@@ -859,11 +885,21 @@ def update_voice_config(req: VoiceConfigReq) -> dict[str, Any]:
         settings.elevenlabs_model_id = req.model_id.strip()
     if req.live_voice is not None and req.live_voice.strip() in ALLOWED_LIVE_VOICES:
         settings.gemini_live_voice = req.live_voice.strip()
+    if req.sarvam_api_key is not None:
+        settings.sarvam_api_key = req.sarvam_api_key.strip() or None
+    if req.sarvam_speaker is not None and req.sarvam_speaker.strip():
+        settings.sarvam_speaker = req.sarvam_speaker.strip()
+    if req.provider is not None and req.provider.strip():
+        settings.voice_provider = req.provider.strip().lower()
+    sync_assistant_persona()
 
     persist_voice_env(
         api_key=req.api_key,
         voice_id=req.voice_id,
         model_id=req.model_id,
+        sarvam_api_key=req.sarvam_api_key,
+        sarvam_speaker=req.sarvam_speaker,
+        voice_provider=req.provider,
     )
     return get_voice_config()
 
@@ -872,12 +908,16 @@ def update_voice_config(req: VoiceConfigReq) -> dict[str, Any]:
 async def list_voices() -> dict[str, Any]:
     voices = await fetch_elevenlabs_voices()
     return {
+        "provider": "gemini_live" if (live_is_configured() and settings.voice_provider == "auto") else active_voice_provider(),
         "gemini_live_configured": live_is_configured(),
         "gemini_live_voice": settings.gemini_live_voice,
         "gemini_live_voices": GEMINI_LIVE_VOICES,
         "elevenlabs_configured": bool((settings.elevenlabs_api_key or "").strip()),
+        "sarvam_configured": bool((settings.sarvam_api_key or "").strip()),
         "active_voice_id": settings.elevenlabs_voice_id,
+        "active_sarvam_speaker": settings.sarvam_speaker,
         "voices": voices,
+        "sarvam_speakers": SARVAM_SPEAKERS,
     }
 
 
@@ -885,28 +925,48 @@ async def list_voices() -> dict[str, Any]:
 async def voice_tts(req: VoiceTtsReq) -> Response:
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Text must not be empty")
+    selected = active_voice_provider(req.provider, language=req.language, text=req.text)
     try:
-        audio_bytes = await synthesize_elevenlabs_tts(
-            text=req.text,
-            voice_id=req.voice_id,
-            model_id=req.model_id,
-        )
+        if selected == "sarvam":
+            audio_bytes = await synthesize_sarvam_tts(
+                text=req.text,
+                target_language_code=req.language,
+                speaker=req.voice_id if req.voice_id in {s["speaker"] for s in SARVAM_SPEAKERS} else None,
+                model_id=req.model_id if req.model_id and req.model_id.startswith("bulbul") else None,
+            )
+            media_type = "audio/wav"
+        else:
+            audio_bytes = await synthesize_elevenlabs_tts(
+                text=req.text,
+                voice_id=req.voice_id,
+                model_id=req.model_id,
+            )
+            media_type = "audio/mpeg"
     except VoiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except VoiceUpstreamError as exc:
-        raise HTTPException(status_code=502, detail=f"ElevenLabs TTS error ({exc.status_code}): {exc.detail}")
-    return Response(content=audio_bytes, media_type="audio/mpeg")
+        raise HTTPException(status_code=502, detail=f"Voice TTS error ({exc.status_code}): {exc.detail}")
+    return Response(content=audio_bytes, media_type=media_type)
 
 
 @app.post("/api/voice/stt")
 async def voice_stt(
     audio: UploadFile = File(...),
     language: str | None = Form(None),
+    provider: str | None = Form(None),
 ) -> dict[str, Any]:
     audio_bytes = await audio.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Audio file is empty")
+    selected = active_voice_provider(provider, language=language or "auto")
     try:
+        if selected == "sarvam":
+            return await transcribe_sarvam_stt(
+                audio_bytes=audio_bytes,
+                filename=audio.filename or "recording.webm",
+                content_type=audio.content_type or "audio/webm",
+                language=language,
+            )
         return await transcribe_elevenlabs_stt(
             audio_bytes=audio_bytes,
             filename=audio.filename or "recording.webm",
@@ -916,7 +976,7 @@ async def voice_stt(
     except VoiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except VoiceUpstreamError as exc:
-        raise HTTPException(status_code=502, detail=f"ElevenLabs STT error ({exc.status_code}): {exc.detail}")
+        raise HTTPException(status_code=502, detail=f"Voice STT error ({exc.status_code}): {exc.detail}")
 
 
 @app.get("/api/telegram/config")
@@ -1336,6 +1396,65 @@ def get_my_patient_summary(authorization: str | None = Header(default=None)) -> 
         "reports_and_billing": reports,
         "notifications": notifs,
     }
+
+
+class ManualRescheduleReq(BaseModel):
+    new_date: str
+    new_time: str
+
+
+class ManualCancelReq(BaseModel):
+    reason: str = "Patient requested cancellation"
+
+
+@app.post("/api/appointments/{appointment_id}/reschedule")
+async def manual_reschedule_appointment(
+    appointment_id: str,
+    req: ManualRescheduleReq,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    with db_session() as conn:
+        existing = conn.execute(
+            "SELECT * FROM appointments WHERE appointment_id = ?",
+            (appointment_id,),
+        ).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    if authorization:
+        claims = _decode_token(authorization)
+        if claims.get("role") == "patient" and claims.get("patient_id") != existing["patient_id"]:
+            raise HTTPException(status_code=403, detail="Cannot modify another patient's appointment")
+
+    res = reschedule_appointment(appointment_id=appointment_id, new_date=req.new_date.strip(), new_time=req.new_time.strip())
+    if not res.get("ok"):
+        raise HTTPException(status_code=409 if res.get("error") == "SLOT_CONFLICT" else 400, detail=res.get("message") or res.get("error") or "Unable to reschedule")
+    await ws_hub.broadcast_supervisor("appointment_updated", res["appointment"])
+    return res
+
+
+@app.post("/api/appointments/{appointment_id}/cancel")
+async def manual_cancel_appointment(
+    appointment_id: str,
+    req: ManualCancelReq,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    with db_session() as conn:
+        existing = conn.execute(
+            "SELECT * FROM appointments WHERE appointment_id = ?",
+            (appointment_id,),
+        ).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    if authorization:
+        claims = _decode_token(authorization)
+        if claims.get("role") == "patient" and claims.get("patient_id") != existing["patient_id"]:
+            raise HTTPException(status_code=403, detail="Cannot cancel another patient's appointment")
+
+    res = cancel_appointment(appointment_id=appointment_id, reason=req.reason.strip() or "Patient requested cancellation")
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Unable to cancel")
+    await ws_hub.broadcast_supervisor("appointment_updated", {"appointment_id": appointment_id, "status": "CANCELLED"})
+    return res
 
 
 @app.get("/api/patients")

@@ -40,6 +40,7 @@ CRITICAL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             r"\b(chest\s*pain|chest\s*tightness|crushing\s*pain|heart\s*attack|cardiac\s*arrest|"
             r"sweating\s*heavily.*(arm|chest|jaw)|pain\s*radiating\s*to\s*(left\s*)?(arm|jaw)|"
             r"seene\s*mein\s*(tez\s*)?(dard|bhaaripan|jalan)|chhati\s*mein\s*dard|dil\s*ka\s*daura|"
+            r"ede\s*novu|ede\s*noovu|ಎದೆ\s*ನೋವು|ಹೃದಯಾಘಾತ|"
             r"सीने\s*में\s*दर्द|छाती\s*में\s*दर्द|हार्ट\s*अटैक)\b",
             re.IGNORECASE,
         ),
@@ -49,7 +50,7 @@ CRITICAL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         re.compile(
             r"\b(can'?t\s*breathe|cannot\s*breathe|unable\s*to\s*breathe|shortness\s*of\s*breath|"
             r"difficulty\s*breathing|gasping|suffocating|choking|saans\s*(lene\s*mein\s*)?(dikkat|takleef|nahi\s*aa)|"
-            r"saans\s*phool\s*rahi|dum\s*ghut|सांस\s*(लेने\s*में\s*दिक्कत|फूल\s*रही)|दम\s*घुट)\b",
+            r"saans\s*phool\s*rahi|dum\s*ghut|usiraata|ಉಸಿರಾಟ\s*(ತೊಂದರೆ|ಕಷ್ಟ)|सांस\s*(लेने\s*में\s*दिक्कत|फूल\s*रही)|दम\s*घुट)\b",
             re.IGNORECASE,
         ),
     ),

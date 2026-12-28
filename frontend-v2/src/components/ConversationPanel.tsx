@@ -48,6 +48,7 @@ interface ConversationPanelProps {
   isSending?: boolean
   turnStatus?: string
   micEnergy?: number
+  assistantName?: string
 }
 
 export default function ConversationPanel({
@@ -73,6 +74,7 @@ export default function ConversationPanel({
   isSending = false,
   turnStatus = 'idle',
   micEnergy = 0,
+  assistantName = 'Asha',
 }: ConversationPanelProps) {
   const [inputText, setInputText] = useState('')
   const [showDemos, setShowDemos] = useState(false)
@@ -118,7 +120,7 @@ export default function ConversationPanel({
               highlight="#E6C8B2"
               level={isLiveMicActive ? Math.min(1, micEnergy * 4) : undefined}
               onClick={onToggleLiveMic}
-              ariaLabel={isLiveMicActive ? 'Turn Microphone Off' : 'Tap to Speak with Asha'}
+              ariaLabel={isLiveMicActive ? 'Turn Microphone Off' : `Tap to Speak with ${assistantName}`}
               className="ring-1 ring-cove-mauve/25 shadow-sm shrink-0"
             />
             <div className="flex items-center gap-2">
@@ -392,7 +394,7 @@ export default function ConversationPanel({
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder={isListening ? 'Listening… or type your message here' : 'Type or speak to Asha…'}
+            placeholder={isListening ? 'Listening… or type your message here' : `Type or speak to ${assistantName}…`}
             className="flex-1 bg-transparent text-sm text-cove-noir placeholder-cove-mauve/65 focus:outline-none min-w-0 px-1"
           />
 

@@ -18,7 +18,7 @@ interface ActiveCallBarProps {
   onToggleMic: () => void
   micEnergy?: number
   onEndCall: () => void
-  onSelectLanguage: (lang: 'en' | 'hi' | 'auto') => void
+  onSelectLanguage: (lang: 'en' | 'hi' | 'kn' | 'auto') => void
   currentLanguage: string
   voiceOptions?: VoiceOption[]
   selectedVoiceId?: string
@@ -176,12 +176,13 @@ export default function ActiveCallBar({
 
           <select
             value={currentLanguage}
-            onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'auto')}
+            onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'kn' | 'auto')}
             aria-label="Conversation Language"
             className="bg-cove-ivory/90 border border-cove-mauve/25 text-[13px] text-cove-noir rounded-full px-3.5 py-2 focus:outline-none focus:border-cove-plum"
           >
             <option value="en">English</option>
             <option value="hi">Hindi / Hinglish</option>
+            <option value="kn">Kannada (ಕನ್ನಡ)</option>
             <option value="auto">Auto</option>
           </select>
 
