@@ -124,7 +124,7 @@ export default function LoginScreen() {
           {/* Announcement Strip matching website */}
           <Pressable
             onPress={() => router.replace('/landing' as Href)}
-            className="border-b border-mauve/25 bg-ivory-dark/80 px-4 py-2 flex-row items-center justify-center gap-2"
+            className="border-b border-mauve/25 bg-white/80 px-4 py-2 flex-row items-center justify-center gap-2"
           >
             <Text className="text-[11px] text-plum font-medium">
               <Text className="font-bold text-noir">Introducing Cove</Text> — Answers every hospital call, day and night.
@@ -147,7 +147,7 @@ export default function LoginScreen() {
             <WakingUpBanner />
 
             {/* Role Selector (Patient vs Supervisor) */}
-            <View className="flex-row bg-ivory-dark p-1.5 rounded-2xl border border-mauve/25 mb-4">
+            <View className="flex-row bg-white p-1.5 rounded-2xl border border-mauve/25 mb-4 shadow-sm">
               <Pressable
                 onPress={() => switchRole('patient')}
                 className={`flex-1 py-2.5 rounded-xl flex-row items-center justify-center gap-2 ${
@@ -314,7 +314,7 @@ export default function LoginScreen() {
               <Pressable
                 onPress={handleSubmit}
                 disabled={loading}
-                className="mt-5 bg-plum-cta active:opacity-90 rounded-2xl py-3.5 items-center justify-center flex-row gap-2 shadow-sm"
+                className="mt-5 bg-plum active:opacity-90 rounded-2xl py-3.5 items-center justify-center flex-row gap-2 shadow-sm"
               >
                 {loading ? (
                   <ActivityIndicator size="small" color="#FAF4EC" />

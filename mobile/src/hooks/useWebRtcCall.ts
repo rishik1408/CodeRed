@@ -122,7 +122,11 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
       if (!perm.granted) {
         throw new Error('Microphone permission is required for live voice calls.');
       }
-      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }).catch(() => {});
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        allowsRecording: true,
+        shouldRouteThroughEarpiece: false,
+      }).catch(() => {});
     }
     return navigator.mediaDevices.getUserMedia({
       audio:
@@ -171,7 +175,7 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
         const state = pc.iceConnectionState;
         if (state === 'connected' || state === 'completed') {
           setCallState('connected');
-        } else if (state === 'failed' || state === 'disconnected' || state === 'closed') {
+        } else if (state === 'failed' || state === 'closed') {
           cleanup();
         }
       };
@@ -179,7 +183,7 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected') {
           setCallState('connected');
-        } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
           cleanup();
         }
       };

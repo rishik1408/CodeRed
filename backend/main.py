@@ -1005,7 +1005,14 @@ async def telegram_webhook(update: dict[str, Any]) -> dict[str, Any]:
 @app.get("/api/rtc/ice-servers")
 def rtc_ice_servers() -> dict[str, Any]:
     servers: list[dict[str, Any]] = [
-        {"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]},
+        {
+            "urls": [
+                "stun:stun.l.google.com:19302",
+                "stun:stun1.l.google.com:19302",
+                "stun:stun2.l.google.com:19302",
+                "stun:stun.cloudflare.com:3478",
+            ]
+        },
     ]
     turn_url = (os.getenv("TURN_URL") or "").strip()
     if turn_url:
@@ -1042,6 +1049,9 @@ async def rtc_ws(ws: WebSocket, journey_id: str, role: str = "patient") -> None:
             msg = json.loads(raw)
             msg_type = msg.get("type", "")
             payload = msg.get("payload") if isinstance(msg.get("payload"), dict) else {}
+
+            if msg_type == "ping":
+                continue
 
             if msg_type in {"call_request", "offer"} and norm_role == "staff":
                 staff_name = payload.get("staff_name") or "Front-Desk Staff"
@@ -1143,6 +1153,9 @@ async def voice_ws(ws: WebSocket, journey_id: str) -> None:
             raw = await ws.receive_text()
             msg = json.loads(raw)
             msg_type = msg.get("type", "turn")
+
+            if msg_type == "ping":
+                continue
 
             if msg_type == "interim":
                 await ws_hub.broadcast_supervisor(

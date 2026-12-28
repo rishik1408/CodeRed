@@ -1077,7 +1077,40 @@ class PatientJourneyOrchestrator:
                 safety_ms, t_start, slots, intake, tool_events, citations, escalation_payload,
             )
 
-        # 2. NLU: Extract entities & classify intent
+        # 2. Live Unified Gemini Chat Agent (shares Voice AI prompt, live DB context, and tools; skipped in pytest)
+        if gemini_is_enabled():
+            from backend.gemini_live import run_unified_chat_agent
+
+            unified = run_unified_chat_agent(
+                journey_id=journey_id,
+                user_text=user_text,
+                language=lang,
+                channel=active_channel,
+            )
+            if unified and unified.get("reply"):
+                fresh_j = self.get_journey(journey_id)
+                fresh_state = JourneyState(fresh_j["current_state"])
+                fresh_slots = dict(fresh_j["slots"])
+                tool_events.extend(unified.get("tool_events") or [])
+                if unified.get("escalation"):
+                    escalation_payload = unified["escalation"]
+                return self._finalize_turn(
+                    journey_id,
+                    active_channel,
+                    lang,
+                    str(unified["reply"]),
+                    fresh_state,
+                    safety,
+                    safety_ms,
+                    t_start,
+                    fresh_slots,
+                    intake,
+                    tool_events,
+                    citations,
+                    escalation_payload,
+                )
+
+        # 3. Deterministic NLU: Extract entities & classify intent
         awaiting_field = slots.get("awaiting_field")
         if awaiting_field == "clinical_advice_followup":
             lower_u = user_text.lower()

@@ -16,6 +16,8 @@ interface LiveCallbacks {
   onToolEvent?: (payload: Record<string, unknown>) => void
   onEscalation?: (payload: Record<string, unknown>) => void
   onJourneyUpdate?: (journey: Record<string, unknown>) => void
+  onRtcIncomingCall?: (payload: { journey_id?: string; staff_name?: string }) => void
+  onRtcCallEnded?: () => void
   onInterrupted?: () => void
   onError?: (err: string) => void
 }
@@ -460,7 +462,7 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
         }
         const timeout = setTimeout(() => {
           if (!asStandby && myEpoch === epochRef.current) {
-            setLiveError('Timed out connecting to Gemini Live session.')
+            setLiveError('Timed out connecting to Asha Live session.')
             setConnectionState('error')
           }
           finish(false)
@@ -490,8 +492,8 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
               setConnectionState(isMicActiveRef.current ? 'live' : 'ready')
               if (!keepaliveTimerRef.current) {
                 keepaliveTimerRef.current = setInterval(() => {
-                  if (!isMicActiveRef.current && ws.readyState === WebSocket.OPEN) {
-                    ws.send(JSON.stringify({ type: 'keepalive' }))
+                  if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({ type: 'ping' }))
                   }
                 }, 20000)
               }
@@ -511,8 +513,12 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
               cbRef.current.onEscalation?.(msg.payload || {})
             } else if (msg.type === 'journey_update') {
               cbRef.current.onJourneyUpdate?.(msg.payload || {})
+            } else if (msg.type === 'rtc_incoming_call') {
+              cbRef.current.onRtcIncomingCall?.(msg.payload || {})
+            } else if (msg.type === 'rtc_call_ended') {
+              cbRef.current.onRtcCallEnded?.()
             } else if (msg.type === 'live_error') {
-              const errStr = msg.error || 'Gemini Live error'
+              const errStr = msg.error || 'Asha Live error'
               if (!asStandby) {
                 setLiveError(errStr)
                 setConnectionState('error')
@@ -528,7 +534,7 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
             finish(false)
             return
           }
-          if (!asStandby) setLiveError('Gemini Live WebSocket connection failed.')
+          if (!asStandby) setLiveError('Asha Live WebSocket connection failed.')
           finish(false)
         }
 
@@ -636,13 +642,18 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
         captureNodeRef.current = captureNode
 
         const activeWs = wsRef.current
+        let lastEmittedRms = -1
         captureNode.port.onmessage = (ev) => {
           const data = ev.data as { buffer?: ArrayBuffer; rms?: number; silence?: boolean } | undefined
           if (!data) return
           const now = performance.now()
-          if (typeof data.rms === 'number' && now - lastRmsUiRef.current >= 70) {
+          if (typeof data.rms === 'number' && now - lastRmsUiRef.current >= 200) {
             lastRmsUiRef.current = now
-            setMicEnergy(mutedRef.current ? 0 : data.rms)
+            const nextRms = mutedRef.current || data.rms < 0.025 ? 0 : Math.round(data.rms * 20) / 20
+            if (nextRms !== lastEmittedRms) {
+              lastEmittedRms = nextRms
+              setMicEnergy(nextRms)
+            }
           }
           if (!mutedRef.current && data.buffer && activeWs.readyState === WebSocket.OPEN) {
             activeWs.send(data.buffer)
@@ -654,7 +665,7 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
         setConnectionState('live')
         return true
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to start Gemini Live session.'
+        const msg = err instanceof Error ? err.message : 'Unable to start Asha Live session.'
         setLiveError(msg)
         detachMicOnly()
         return false
@@ -674,6 +685,34 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
     wsRef.current.send(JSON.stringify({ type: 'text', text: cleaned }))
     return true
   }, [])
+
+  const syncContext = useCallback((text: string) => {
+    const cleaned = text.trim()
+    if (!cleaned || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      return
+    }
+    wsRef.current.send(JSON.stringify({ type: 'sync_context', text: cleaned }))
+  }, [])
+
+  const refreshStandby = useCallback(
+    async (opts: { journeyId: string; language?: string; voiceName?: string }) => {
+      if (isMicActiveRef.current || connectInFlightRef.current) return
+      if (wsRef.current) {
+        const oldWs = wsRef.current
+        wsRef.current = null
+        warmedMetaRef.current = null
+        try {
+          oldWs.onopen = null
+          oldWs.onmessage = null
+          oldWs.onerror = null
+          oldWs.onclose = null
+          oldWs.close()
+        } catch {}
+      }
+      await prewarmSession(opts)
+    },
+    [prewarmSession]
+  )
 
   const interruptLive = useCallback(() => {
     clearPlayback()
@@ -705,6 +744,8 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
     pauseMic,
     stopLiveSession,
     sendLiveText,
+    syncContext,
+    refreshStandby,
     interruptLive,
     setMicMuted,
   }

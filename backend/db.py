@@ -488,6 +488,7 @@ POSTGRES_SCHEMA_STATEMENTS: list[str] = [
     """,
     "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS patient_id TEXT",
     "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS phone TEXT",
+    "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS dob TEXT DEFAULT ''",
 ]
 
 

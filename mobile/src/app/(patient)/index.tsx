@@ -62,6 +62,7 @@ export default function PatientVoiceScreen() {
     meteringLevel,
     wsConnected,
     messages,
+    interimTranscript,
     activeEscalation,
     incomingStaffCall,
     dismissIncomingCall,
@@ -273,120 +274,102 @@ export default function PatientVoiceScreen() {
             </Pressable>
           )}
 
-          {/* Main Voice Hero Stage + Transcript Canvas */}
+          {/* Main Voice Orb Canvas */}
           <ScrollView
             className="flex-1"
             contentContainerClassName="flex-grow justify-between pb-3"
           >
-            {/* Dark Aubergine Voice Hero Stage matching website */}
-            <View className="mx-4 mt-3 rounded-3xl bg-noir border border-plum/50 p-4 items-center shadow-md">
-              <View className="w-full flex-row items-center justify-between mb-1">
-                <View className="flex-row items-center gap-1.5 flex-1">
-                  <ShieldCheck size={13} color="#2E7D5B" />
-                  <Text className="text-[10px] font-mono text-sand/90" numberOfLines={1}>
-                    Profile Recognized: {firstName}
-                  </Text>
-                </View>
-                <View className="px-2.5 py-0.5 rounded-full bg-white/10">
-                  <Text className="text-[10px] font-semibold text-sand">
-                    {voiceProviderLabel}
-                  </Text>
-                </View>
+            <View className="items-center justify-center pt-3">
+              {/* Subtle Provider Pill */}
+              <View className="flex-row items-center gap-2 mb-1 px-3 py-1 rounded-full bg-white border border-mauve/20 shadow-sm">
+                <ShieldCheck size={12} color="#2E7D5B" />
+                <Text className="text-[11px] font-semibold text-noir">
+                  {firstName}
+                </Text>
+                <Text className="text-[10px] font-mono text-plum">
+                  · {voiceProviderLabel}
+                </Text>
               </View>
 
               <HeroVoiceOrb
                 status={orbStatus}
                 meteringLevel={meteringLevel}
                 onPress={handleOrbPress}
-                darkStage
+                darkStage={false}
               />
 
-              <Text className="text-base font-bold text-white text-center mt-1">
-                {orbStatus === 'thinking'
-                  ? `${assistantName} is checking hospital records…`
-                  : orbStatus === 'speaking'
-                  ? `${assistantName} is speaking (tap to interrupt)…`
-                  : orbStatus === 'listening'
-                  ? 'Listening · Speak naturally'
-                  : `Namaste ${firstName}! Tap the orb to speak`}
-              </Text>
-              <Text className="text-[11px] text-ivory/75 text-center mt-0.5 px-2">
-                Because you are logged in, {assistantName} already knows your name, phone, and profile.
-              </Text>
-
-              {/* Voice Control Action Row */}
-              <View className="flex-row flex-wrap items-center justify-center gap-2 mt-3">
+              <View className="flex-row flex-wrap items-center justify-center gap-2 mt-2">
                 <Pressable
                   onPress={() => void toggleHandsFree()}
-                  className={`px-3.5 py-1.5 rounded-full border flex-row items-center gap-1.5 active:opacity-80 ${
+                  className={`px-4 py-2 rounded-full border flex-row items-center gap-2 active:opacity-80 ${
                     handsFreeEnabled
-                      ? 'bg-plum border-sand/50'
-                      : 'bg-white/10 border-white/15'
+                      ? 'bg-plum border-plum'
+                      : 'bg-white border-mauve/30'
                   }`}
                 >
-                  <Sparkles size={12} color="#E6C8B2" />
-                  <Text className="text-xs font-semibold text-ivory">
-                    {handsFreeEnabled ? 'Hands-Free: ON' : 'Hands-Free'}
+                  <Sparkles size={13} color={handsFreeEnabled ? '#FAF4EC' : '#4C324B'} />
+                  <Text
+                    className={`text-xs font-bold ${
+                      handsFreeEnabled ? 'text-alabaster' : 'text-plum'
+                    }`}
+                  >
+                    {handsFreeEnabled ? 'Hands-Free: ON' : 'Hands-Free: OFF'}
                   </Text>
                 </Pressable>
 
                 {orbStatus === 'listening' && (
                   <Pressable
                     onPress={() => void stopRecordingAndSend()}
-                    className="px-3.5 py-1.5 rounded-full bg-emerald flex-row items-center gap-1.5 active:opacity-85"
+                    className="px-4 py-2 rounded-full bg-emerald flex-row items-center gap-1.5 active:opacity-85"
                   >
-                    <Send size={12} color="#FFFFFF" />
-                    <Text className="text-xs font-semibold text-white">
-                      Send Speech Now
-                    </Text>
+                    <Send size={13} color="#FFFFFF" />
+                    <Text className="text-xs font-bold text-white">Send</Text>
                   </Pressable>
                 )}
 
                 {orbStatus === 'speaking' && (
                   <Pressable
                     onPress={() => void triggerBargeIn()}
-                    className="px-3.5 py-1.5 rounded-full bg-crimson flex-row items-center gap-1.5 active:opacity-85"
+                    className="px-4 py-2 rounded-full bg-crimson flex-row items-center gap-1.5 active:opacity-85"
                   >
-                    <Zap size={12} color="#FFFFFF" />
-                    <Text className="text-xs font-semibold text-white">
-                      Interrupt / Barge-In
-                    </Text>
+                    <Zap size={13} color="#FFFFFF" />
+                    <Text className="text-xs font-bold text-white">Interrupt</Text>
                   </Pressable>
                 )}
 
                 {(isCallActive || handsFreeEnabled) && (
                   <Pressable
                     onPress={() => void endVoiceCall()}
-                    className="px-3.5 py-1.5 rounded-full bg-white/10 border border-crimson/50 flex-row items-center gap-1.5 active:opacity-80"
+                    className="px-4 py-2 rounded-full bg-crimson/10 border border-crimson/35 flex-row items-center gap-1.5 active:opacity-80"
                   >
-                    <PhoneOff size={12} color="#F87171" />
-                    <Text className="text-xs font-semibold text-red-300">
-                      Mic Off
+                    <PhoneOff size={13} color="#D9383A" />
+                    <Text className="text-xs font-bold text-crimson">
+                      End Call
                     </Text>
                   </Pressable>
                 )}
               </View>
-            </View>
 
-            {/* Quick Suggestions */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerClassName="px-4 gap-2 mt-3"
-            >
-              {QUICK_PROMPTS.map((prompt) => (
-                <Pressable
-                  key={prompt}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    void sendTextTurn(prompt);
-                  }}
-                  className="px-3.5 py-2 rounded-full bg-white border border-mauve/25 shadow-sm active:bg-ivory"
-                >
-                  <Text className="text-xs font-medium text-noir">{prompt}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
+              {/* Quick Suggestions */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerClassName="px-4 gap-2 mt-3"
+              >
+                {QUICK_PROMPTS.map((prompt) => (
+                  <Pressable
+                    key={prompt}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      void sendTextTurn(prompt);
+                    }}
+                    className="px-3.5 py-2 rounded-full bg-white border border-mauve/25 shadow-sm active:bg-ivory"
+                  >
+                    <Text className="text-xs font-medium text-noir">{prompt}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
 
             {/* Latest Turn Preview Card + Slide-up Transcript Trigger */}
             <View className="px-4 mt-4">
@@ -416,8 +399,10 @@ export default function PatientVoiceScreen() {
                 </View>
 
                 <Text className="text-sm text-noir leading-5" numberOfLines={4}>
-                  {latestMessage?.text ||
-                    'Tap the orb above to start speaking with Asha, or open the chat drawer to type.'}
+                  {interimTranscript
+                    ? `“${interimTranscript}…”`
+                    : latestMessage?.text ||
+                      'Tap the orb above to start speaking with Asha, or open the chat drawer to type.'}
                 </Text>
 
                 {latestMessage?.citations && latestMessage.citations.length > 0 && (

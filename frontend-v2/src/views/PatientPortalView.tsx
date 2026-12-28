@@ -286,7 +286,7 @@ export default function PatientPortalView({
 
   useEffect(() => {
     refreshSummary()
-  }, [user.user_id, journey.dialogue.length])
+  }, [user.user_id, journey.toolAudits.length])
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -398,7 +398,8 @@ export default function PatientPortalView({
           opacity={0.55}
           cellSize={46}
           lineWidth={1}
-          speed={0.2}
+          speed={0}
+          dpr={1}
           glow={0}
           twinkle={0}
           fade={0.95}
@@ -728,20 +729,17 @@ export default function PatientPortalView({
               </div>
               <div>
                 <h2 className="text-sm font-bold text-cove-alert">
-                  Emergency Triage Alerted — Help Is Being Dispatched
+                  Emergency Triage Alerted — Triage Nurse Calling Shortly
                 </h2>
                 <p className="text-xs text-cove-noir/85 mt-0.5">
-                  Call <strong>108 / 080-4112-0911</strong> immediately or proceed to <strong>Emergency Gate 1</strong>. Our Triage Nurse has received your details so you do not need to repeat anything.
+                  Please stay on this screen. A <strong>Triage Nurse</strong> has received your details and is going to call you right away — you do not need to repeat anything.
                 </p>
               </div>
             </div>
-            <a
-              href="tel:108"
-              className="px-4 py-2 rounded-xl bg-cove-alert text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
-            >
-              <PhoneCall size={14} />
-              Call 108 Now
-            </a>
+            <span className="px-4 py-2 rounded-xl bg-cove-alert text-white text-xs font-bold flex items-center gap-1.5 shrink-0">
+              <PhoneCall size={14} className="animate-pulse" />
+              Triage Nurse Calling Soon
+            </span>
           </div>
         )}
 
@@ -758,13 +756,11 @@ export default function PatientPortalView({
                 <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[10px]">
                   {geminiLiveConfigured
                     ? isLiveDuplex
-                      ? 'Gemini Live · Main-Voice Duplex'
+                      ? 'Asha Live · Main-Voice Duplex'
                       : isLiveReady
-                      ? 'Gemini Live · Pre-Warmed (Instant)'
-                      : 'Gemini Live · Speech-to-Speech'
-                    : elevenLabsConfigured
-                    ? 'ElevenLabs Voice'
-                    : 'Browser Voice'}
+                      ? 'Asha Live · Pre-Warmed (Instant)'
+                      : 'Asha Live · Speech-to-Speech'
+                    : 'Asha Live'}
                 </span>
               </div>
 

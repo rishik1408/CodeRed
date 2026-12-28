@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 
 _ENV_PATH = BASE_DIR / ".env"
 _LAST_ENV_MTIME: float = _ENV_PATH.stat().st_mtime if _ENV_PATH.exists() else 0.0
-_HTTP_CLIENT = httpx.Client(timeout=2.5)
+_HTTP_CLIENT = httpx.Client(timeout=8.0)
+_WORKING_TEXT_MODEL: str | None = None
 
 VALID_INTENTS = {
     "book_appointment",
@@ -61,45 +62,52 @@ def _call_gemini(
     user_payload: str,
     response_mime_type: str = "application/json",
     temperature: float = 0.1,
-    timeout: float = 2.5,
+    timeout: float = 6.5,
 ) -> str | None:
+    global _WORKING_TEXT_MODEL
     api_key = (settings.gemini_api_key or "").strip()
     if not api_key:
         return None
-    model = settings.gemini_model or "gemini-2.5-flash"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    primary = _WORKING_TEXT_MODEL or settings.gemini_model or "gemini-3.5-flash-lite"
+    candidates = [primary] + (["gemini-3.5-flash-lite"] if primary != "gemini-3.5-flash-lite" else [])
 
-    gen_config: dict[str, Any] = {
-        "temperature": temperature,
-        "responseMimeType": response_mime_type,
-        "maxOutputTokens": 420,
-    }
-    if "2.5" in model:
-        # Disable hidden thinking tokens so real-time voice turn latency stays ~250-450ms
-        gen_config["thinkingConfig"] = {"thinkingBudget": 0}
+    for model in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        gen_config: dict[str, Any] = {
+            "temperature": temperature,
+            "responseMimeType": response_mime_type,
+            "maxOutputTokens": 420,
+        }
+        if "2.5" in model:
+            gen_config["thinkingConfig"] = {"thinkingBudget": 0}
 
-    body = {
-        "system_instruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": user_payload}]}],
-        "generationConfig": gen_config,
-    }
-    try:
-        resp = _HTTP_CLIENT.post(url, params={"key": api_key}, json=body, timeout=timeout)
-        if resp.status_code >= 400:
-            logger.warning("Gemini HTTP %s: %s", resp.status_code, resp.text[:200])
+        body = {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_payload}]}],
+            "generationConfig": gen_config,
+        }
+        try:
+            resp = _HTTP_CLIENT.post(url, params={"key": api_key}, json=body, timeout=timeout)
+            if resp.status_code == 404:
+                logger.warning("Gemini model %s returned 404, falling back", model)
+                continue
+            if resp.status_code >= 400:
+                logger.warning("Gemini HTTP %s: %s", resp.status_code, resp.text[:200])
+                return None
+            _WORKING_TEXT_MODEL = model
+            raw = resp.json()
+            text = (
+                raw.get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "")
+                .strip()
+            )
+            return text or None
+        except Exception as exc:
+            logger.warning("Gemini fast fallback: %s", exc)
             return None
-        raw = resp.json()
-        text = (
-            raw.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
-            .strip()
-        )
-        return text or None
-    except Exception as exc:
-        logger.warning("Gemini fast fallback: %s", exc)
-        return None
+    return None
 
 
 def plan_turn(
@@ -180,7 +188,7 @@ def plan_turn(
         ensure_ascii=False,
     )
 
-    text = _call_gemini(system_prompt, user_payload, response_mime_type="application/json", temperature=0.05, timeout=2.2)
+    text = _call_gemini(system_prompt, user_payload, response_mime_type="application/json", temperature=0.05, timeout=6.5)
     if not text:
         return None
     try:
@@ -226,5 +234,5 @@ def craft_smart_reply(
         },
         ensure_ascii=False,
     )
-    polished = _call_gemini(system_prompt, payload, response_mime_type="text/plain", temperature=0.25, timeout=1.8)
+    polished = _call_gemini(system_prompt, payload, response_mime_type="text/plain", temperature=0.25, timeout=6.5)
     return polished if polished else draft_reply

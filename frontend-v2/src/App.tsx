@@ -218,6 +218,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [voiceSaveStatus, setVoiceSaveStatus] = useState<string | null>(null)
   const liveOutputBubbleIdRef = useRef<string | null>(null)
+  const liveOutputLastFlushRef = useRef(0)
   const liveInputCommittedRef = useRef<string>('')
 
   // WhatsApp Companion state
@@ -502,6 +503,12 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         } catch {}
       }
       const ws = new WebSocket(wsUrl(`/ws/voice/${journeyId}`))
+      const pingId = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping' }))
+        }
+      }, 25000)
+      ws.onclose = () => clearInterval(pingId)
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data)
@@ -558,7 +565,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       const newTurn: TurnDialogue = {
         id: `ai-${Date.now()}`,
         speaker: isEscalation ? 'system' : 'cove',
-        speakerName: isEscalation ? 'Sub-1s Safety Gate' : `${assistantName} (Cove Voice)`,
+        speakerName: isEscalation ? 'Sub-1s Safety Gate' : `${assistantName}${res.channel === 'whatsapp' ? ' · WhatsApp' : ' (Cove AI)'}`,
         text: res.reply,
         timestamp: now,
         sentiment: isEscalation ? 'urgent' : 'positive',
@@ -566,6 +573,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       }
       return {
         ...updated,
+        turnStatus: isEscalation ? 'escalated' : 'idle',
         dialogue: [...prev.dialogue, newTurn],
       }
     })
@@ -736,6 +744,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     if (!isPatient || isStaticPagesHost() || patientCall.callState !== 'idle') return
     let active = true
     const checkIncoming = async () => {
+      if (document.hidden) return
       try {
         const params = new URLSearchParams()
         if (user.patient_id) params.set('patient_id', user.patient_id)
@@ -759,7 +768,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       }
     }
     checkIncoming()
-    const id = setInterval(checkIncoming, 3000)
+    const id = setInterval(checkIncoming, 8000)
     return () => {
       active = false
       clearInterval(id)
@@ -940,6 +949,11 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     },
     onOutputTranscript: (text) => {
       if (!text.trim()) return
+      const nowMs = Date.now()
+      if (liveOutputBubbleIdRef.current && nowMs - liveOutputLastFlushRef.current < 120) {
+        return
+      }
+      liveOutputLastFlushRef.current = nowMs
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       setJourneyData((prev) => {
         const curId = liveOutputBubbleIdRef.current
@@ -960,7 +974,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             {
               id: newId,
               speaker: 'cove',
-              speakerName: 'Asha · Gemini Live',
+              speakerName: 'Asha Live',
               text,
               timestamp: now,
               sentiment: 'positive',
@@ -996,10 +1010,21 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             nextDialogue.push(callerTurn)
           }
         }
-        if (outTxt && liveOutputBubbleIdRef.current) {
-          nextDialogue = nextDialogue.map((d) =>
-            d.id === liveOutputBubbleIdRef.current ? { ...d, text: outTxt } : d
-          )
+        if (outTxt) {
+          if (liveOutputBubbleIdRef.current && nextDialogue.some((d) => d.id === liveOutputBubbleIdRef.current)) {
+            nextDialogue = nextDialogue.map((d) =>
+              d.id === liveOutputBubbleIdRef.current ? { ...d, text: outTxt } : d
+            )
+          } else {
+            nextDialogue.push({
+              id: liveOutputBubbleIdRef.current || `gl-ai-${Date.now()}`,
+              speaker: 'cove',
+              speakerName: 'Asha · Gemini Live',
+              text: outTxt,
+              timestamp: now,
+              sentiment: 'positive',
+            })
+          }
         }
         const jState = (payload.journey as { current_state?: string } | undefined)?.current_state
         return {
@@ -1023,7 +1048,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           {
             id: `barge-${Date.now()}`,
             speaker: 'system',
-            speakerName: 'Gemini Live Duplex',
+            speakerName: 'Asha Live Duplex',
             text: '⚡ Caller spoke over Asha — native audio interrupted cleanly.',
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
           },
@@ -1084,6 +1109,16 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           activeStageId: mapBackendStateToCoveStage(jState),
         }))
       }
+    },
+    onRtcIncomingCall: (payload) => {
+      setIncomingStaffCall({
+        journeyId: payload?.journey_id || journeyData.id,
+        staffName: payload?.staff_name || 'Front-Desk Staff',
+      })
+    },
+    onRtcCallEnded: () => {
+      setIncomingStaffCall(null)
+      patientCall.endCall()
     },
     onError: (err) => setSttCustomError(err),
   })
@@ -1182,30 +1217,28 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           status: 'sent',
         },
       ])
-    } else {
-      const userTurn: TurnDialogue = {
-        id: `turn-${Date.now()}`,
-        speaker: 'caller',
-        speakerName: journeyData.callerName,
-        text,
-        timestamp: now,
-        sentiment: text.toLowerCase().includes('chest') ? 'urgent' : 'neutral',
-      }
-      setJourneyData((prev) => ({
-        ...prev,
-        turnStatus: 'thinking',
-        dialogue: [...prev.dialogue, userTurn],
-      }))
     }
 
-    // If Gemini Live WS is pre-warmed or active, route typed text directly into the live session
-    if (channel === 'voice' && geminiLive.isLiveWarmed && geminiLive.sendLiveText(text)) {
-      liveInputCommittedRef.current = text.trim()
-      return
+    const userTurn: TurnDialogue = {
+      id: `turn-${Date.now()}`,
+      speaker: 'caller',
+      speakerName: channel === 'whatsapp' ? `${journeyData.callerName} · WhatsApp` : journeyData.callerName,
+      text,
+      timestamp: now,
+      sentiment: text.toLowerCase().includes('chest') ? 'urgent' : 'neutral',
     }
+    setJourneyData((prev) => ({
+      ...prev,
+      turnStatus: 'thinking',
+      dialogue: [...prev.dialogue, userTurn],
+    }))
 
-    // Try WebSocket turn if open
-    if (channel === 'voice' && voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
+    // Route typed chat & WhatsApp through unified Gemini tool-calling REST endpoint so chat matches Voice AI accuracy
+    // and stays 100% synced in DB history + Voice AI context!
+    const suppressTtsForTypedChat = geminiLiveConfigured && !geminiLive.isMicStreaming
+
+    // Use WebSocket turn only if legacy non-Gemini voice WS mode is active
+    if (channel === 'voice' && !geminiLiveConfigured && voiceWsRef.current && voiceWsRef.current.readyState === WebSocket.OPEN) {
       voiceWsRef.current.send(
         JSON.stringify({
           type: 'turn',
@@ -1217,7 +1250,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       return
     }
 
-    // Otherwise use REST API
+    // Otherwise use unified REST API (shares exact Gemini prompt, DB history & tools with Voice AI)
     let activeId = journeyData.id
     try {
       if (!activeId || activeId.startsWith('JRN-2026')) {
@@ -1236,7 +1269,20 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           language: currentLanguage,
         }),
       })
-      handleProcessBackendTurnResponse(res)
+      handleProcessBackendTurnResponse(res, suppressTtsForTypedChat)
+
+      // Keep Gemini Live Voice session synced with typed/WhatsApp turns & DB state
+      if (geminiLiveConfigured && !isStaticPagesHost()) {
+        if (geminiLive.isMicStreaming) {
+          geminiLive.syncContext(`Caller asked (${channel}): "${text}" -> Asha replied: "${res.reply}"`)
+        } else if (geminiLive.isLiveWarmed) {
+          void geminiLive.refreshStandby({
+            journeyId: activeId,
+            language: currentLanguage,
+            voiceName: geminiLiveVoice,
+          })
+        }
+      }
     } catch {
       const localRes = processLocalDemoTurn(
         activeId,
@@ -1247,7 +1293,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           ? { fullName: user.full_name, phone: user.phone, patientId: user.patient_id }
           : undefined
       )
-      handleProcessBackendTurnResponse(localRes)
+      handleProcessBackendTurnResponse(localRes, suppressTtsForTypedChat)
     }
   }
 
@@ -1603,7 +1649,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           opacity={0.55}
           cellSize={46}
           lineWidth={1}
-          speed={0.2}
+          speed={0}
+          dpr={1}
           glow={0}
           twinkle={0}
           fade={0.95}
@@ -1644,7 +1691,12 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
                   <>
                     <button
                       onClick={() => {
+                        geminiLive.stopLiveSession()
                         stopAllSpeech()
+                        if (isLiveMicActive) {
+                          stopListening()
+                          setIsLiveMicActive(false)
+                        }
                         patientCall.answerCall(incomingStaffCall.journeyId)
                       }}
                       className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium flex items-center gap-1.5"

@@ -311,6 +311,16 @@ export function getVoiceWsUrl(journeyId: string): string {
   return `${WS_BASE_URL}/ws/voice/${journeyId}`;
 }
 
+export function getGeminiLiveWsUrl(
+  journeyId: string,
+  language = 'auto',
+  voice = 'Aoede'
+): string {
+  return `${WS_BASE_URL}/ws/live/${encodeURIComponent(journeyId)}?language=${encodeURIComponent(
+    language
+  )}&voice=${encodeURIComponent(voice)}`;
+}
+
 export function getSupervisorWsUrl(): string {
   return `${WS_BASE_URL}/ws/supervisor`;
 }

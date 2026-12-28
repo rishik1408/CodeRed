@@ -712,7 +712,7 @@ function ShapeGrid({
       if (!state.alive || document.hidden) return;
       const s = settingsRef.current;
       const interactive = state.inside || state.lit.size > 0 || state.cascades.length > 0;
-      const minInterval = interactive ? 16 : 33;
+      const minInterval = interactive ? 24 : 80;
       if (lastDrawMs && now - lastDrawMs < minInterval) {
         if (state.visible) state.raf = requestAnimationFrame(frame);
         return;
@@ -769,7 +769,11 @@ function ShapeGrid({
       return toPlane(x, y);
     };
 
+    let lastMoveMs = 0;
     const onMove = (event: PointerEvent) => {
+      const now = performance.now();
+      if (now - lastMoveMs < 32) return;
+      lastMoveMs = now;
       const point = pointFrom(event);
       if (point && !state.inside && state.spotPower < 0.02) {
         state.spotX = point[0];

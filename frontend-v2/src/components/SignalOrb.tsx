@@ -29,7 +29,7 @@ const rates: Record<SignalOrbState, number> = {
 };
 
 const FRAGMENT = `#version 300 es
-precision highp float;
+precision mediump float;
 uniform float time;
 uniform vec2 resolution;
 uniform vec3 tint;
@@ -251,7 +251,7 @@ export default function SignalOrb({
 
     const resize = () => {
       const rect = el.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
       const w = Math.max(1, Math.round(rect.width * dpr));
       const h = Math.max(1, Math.round(rect.height * dpr));
       if (el.width !== w || el.height !== h) {
@@ -261,11 +261,18 @@ export default function SignalOrb({
       gl.viewport(0, 0, el.width, el.height);
     };
 
+    let lastDraw = 0;
     const paint = (now: number) => {
       frame = 0;
       if (!visible || !program) return;
       const opts = settings.current;
       const still = media.matches || opts.paused;
+      const minInterval = opts.state === 'idle' ? 85 : 33;
+      if (!still && lastDraw && now - lastDraw < minInterval) {
+        frame = requestAnimationFrame(paint);
+        return;
+      }
+      lastDraw = now;
       const dt = previous ? Math.min(0.05, (now - previous) / 1000) : 0.016;
       const freeze = opts.paused && previous !== 0 && last.state === opts.state && last.level === opts.level;
       const k = still ? Number(!freeze) : 1 - Math.exp(-dt * 7.5);
