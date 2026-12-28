@@ -471,7 +471,7 @@ export default function PatientAppointmentsScreen() {
             <Pressable
               disabled={Boolean(busyApptId)}
               onPress={() => void handleManualReschedule()}
-              className="bg-plum-cta rounded-2xl py-3.5 items-center justify-center active:opacity-90"
+              className="bg-plum rounded-2xl py-3.5 items-center justify-center active:opacity-90"
             >
               <Text className="text-sm font-bold text-ivory">
                 {busyApptId ? 'Rescheduling…' : 'Confirm New Slot'}

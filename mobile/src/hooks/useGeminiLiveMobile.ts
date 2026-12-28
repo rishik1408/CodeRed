@@ -138,6 +138,10 @@ export function useGeminiLiveMobile(callbacks: GeminiLiveCallbacks) {
   const liveStateRef = useRef<GeminiLiveState>('disconnected');
   const aiSpeakingRef = useRef(false);
   const noiseFloorRef = useRef(0.01);
+  const gateOpenRef = useRef(false);
+  const hangoverFramesRef = useRef(0);
+  const silenceTailRef = useRef(0);
+  const keepaliveRef = useRef(0);
   const pcmQueueRef = useRef<Uint8Array[]>([]);
   const pcmBytesBufferedRef = useRef(0);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -238,13 +242,13 @@ export function useGeminiLiveMobile(callbacks: GeminiLiveCallbacks) {
       pcmQueueRef.current.push(bytes);
       pcmBytesBufferedRef.current += bytes.byteLength;
 
-      // Flush every ~20KB (~420ms @ 24kHz mono 16-bit) for low-latency streaming playback
-      if (pcmBytesBufferedRef.current >= 20480) {
+      // Flush every ~56KB (~1.16s @ 24kHz mono 16-bit) or on turn_complete for smooth playback
+      if (pcmBytesBufferedRef.current >= 57600) {
         void flushPcmToWav();
       } else if (!flushTimerRef.current) {
         flushTimerRef.current = setTimeout(() => {
           void flushPcmToWav();
-        }, 280);
+        }, 700);
       }
     },
     [flushPcmToWav]
@@ -428,15 +432,15 @@ export function useGeminiLiveMobile(callbacks: GeminiLiveCallbacks) {
           const rms = computePcm16Rms(bytes);
           setMicEnergy(Math.min(1, rms * 5));
 
-          // Echo & background noise gate while AI is speaking
+          // Echo & background noise gate with hangover + silence tail so Gemini VAD detects end-of-speech
           const gateThresh = aiSpeakingRef.current
             ? Math.max(0.055, noiseFloorRef.current * 2.8)
             : Math.max(0.012, noiseFloorRef.current * 2.0);
-          if (!aiSpeakingRef.current && rms < gateThresh) {
-            noiseFloorRef.current = noiseFloorRef.current * 0.94 + rms * 0.06;
-          }
 
           if (rms >= gateThresh) {
+            gateOpenRef.current = true;
+            hangoverFramesRef.current = 4;
+            silenceTailRef.current = 0;
             ws.send(
               JSON.stringify({
                 type: 'audio',
@@ -444,6 +448,46 @@ export function useGeminiLiveMobile(callbacks: GeminiLiveCallbacks) {
                 mimeType: 'audio/pcm;rate=16000',
               })
             );
+          } else if (gateOpenRef.current && hangoverFramesRef.current > 0) {
+            hangoverFramesRef.current -= 1;
+            ws.send(
+              JSON.stringify({
+                type: 'audio',
+                data: event.data,
+                mimeType: 'audio/pcm;rate=16000',
+              })
+            );
+          } else {
+            if (gateOpenRef.current) {
+              gateOpenRef.current = false;
+              silenceTailRef.current = 6; // 360ms silence tail triggers Gemini server VAD
+            }
+            if (!aiSpeakingRef.current) {
+              noiseFloorRef.current = noiseFloorRef.current * 0.94 + rms * 0.06;
+            }
+            if (silenceTailRef.current > 0) {
+              silenceTailRef.current -= 1;
+              // Send attenuated/quiet frame so Gemini VAD sees clean silence
+              ws.send(
+                JSON.stringify({
+                  type: 'audio',
+                  data: event.data,
+                  mimeType: 'audio/pcm;rate=16000',
+                })
+              );
+            } else {
+              keepaliveRef.current += 1;
+              if (keepaliveRef.current >= 15) {
+                keepaliveRef.current = 0;
+                ws.send(
+                  JSON.stringify({
+                    type: 'audio',
+                    data: event.data,
+                    mimeType: 'audio/pcm;rate=16000',
+                  })
+                );
+              }
+            }
           }
         },
       });
