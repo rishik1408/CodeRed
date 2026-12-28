@@ -21,6 +21,7 @@ import {
   Zap,
 } from 'lucide-react'
 import CoveLogo from '../components/CoveLogo'
+import JourneyStepper from '../components/JourneyStepper'
 import ShapeGrid from '../components/ShapeGrid'
 import SignalOrb, { type SignalOrbState } from '../components/SignalOrb'
 import { DsTag } from '../components/ds'
@@ -61,6 +62,8 @@ interface PatientPortalViewProps {
   elevenLabsConfigured: boolean
   onOpenVoiceSettings: () => void
   whatsAppMessages: WhatsAppMessage[]
+  verifiedStageIndex?: number
+  onSelectStage?: (stageId: string) => void
 }
 
 const STATIC_PATIENT_SUMMARY: PatientSummaryResponse = {
@@ -130,6 +133,8 @@ export default function PatientPortalView({
   elevenLabsConfigured,
   onOpenVoiceSettings,
   whatsAppMessages,
+  verifiedStageIndex,
+  onSelectStage,
 }: PatientPortalViewProps) {
   const [textInput, setTextInput] = useState('')
   const [waInput, setWaInput] = useState('')
@@ -213,26 +218,26 @@ export default function PatientPortalView({
       </div>
 
       <div className="relative z-10 flex-1 flex flex-col min-h-0">
-      {/* Patient Portal Header — Bigger & Clear */}
+      {/* Patient Portal Header */}
       <header className="sticky top-0 z-40 w-full bg-cove-noir text-cove-ivory border-b border-cove-plum/45 shadow-cove-deep flex-shrink-0">
-        <div className="max-w-[1600px] mx-auto px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <CoveLogo theme="dark" size="lg" showTagline={true} />
-            <DsTag variant="sand" border={false} className="hidden sm:inline-flex h-[26px] px-3 text-xs">
+        <div className="max-w-[1600px] mx-auto px-5 sm:px-8 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 shrink-0">
+            <CoveLogo theme="dark" size="md" showTagline={false} />
+            <DsTag variant="sand" border={false} className="hidden xl:inline-flex h-[24px] px-2.5 text-[11px]">
               Patient Voice Concierge
             </DsTag>
           </div>
 
           {/* Verified Profile Pill (Proof that Asha already knows them) */}
-          <div className="flex items-center gap-2.5 px-4 py-2 rounded-full bg-cove-noir-subtle border border-cove-plum/50 text-sm">
-            <CheckCircle2 size={15} className="text-cove-success shrink-0" />
+          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-cove-noir-subtle border border-cove-plum/50 text-xs shrink-0">
+            <CheckCircle2 size={14} className="text-cove-success shrink-0" />
             <span className="font-medium text-cove-ivory">{user.full_name}</span>
-            <span className="text-cove-mauve font-mono text-xs hidden md:inline">
+            <span className="text-cove-mauve font-mono text-[11px] hidden md:inline">
               {user.patient_id || 'VERIFIED'} · {maskedPhone}
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Language selector */}
             <div className="flex items-center gap-1.5 bg-cove-noir-subtle border border-cove-plum/50 rounded-full px-3.5 py-2 text-xs">
               <Globe size={14} className="text-cove-sand" />
@@ -292,7 +297,13 @@ export default function PatientPortalView({
         </div>
       </header>
 
-      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-4 sm:px-8 py-4 flex flex-col gap-4">
+      <JourneyStepper
+        activeStageId={journey.activeStageId}
+        verifiedStageIndex={verifiedStageIndex}
+        onSelectStage={onSelectStage}
+      />
+
+      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-4 sm:px-8 py-3 flex flex-col gap-3">
         {/* Emergency Clinical Safety Alert (Patient-friendly version) */}
         {isEscalated && (
           <div className="rounded-2xl bg-cove-alert-bg border-2 border-cove-alert p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-alert-glow flex-shrink-0">
@@ -321,10 +332,10 @@ export default function PatientPortalView({
 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           {/* PRIMARY VOICE-FIRST CONSOLE (7 cols) */}
-          <section className="lg:col-span-7 cove-card p-4 sm:p-5 flex flex-col gap-3.5 lg:h-full lg:min-h-0 bg-white">
+          <section className="lg:col-span-7 cove-card p-4 flex flex-col gap-3 lg:h-full lg:min-h-0 bg-white">
             {/* Voice Hero Stage */}
-            <div className="rounded-2xl bg-gradient-to-br from-cove-noir via-[#28152B] to-cove-plum text-cove-ivory p-5 flex flex-col items-center text-center relative overflow-hidden flex-shrink-0">
-              <div className="w-full flex items-center justify-between text-[11px] font-mono text-cove-sand/85 mb-2">
+            <div className="rounded-2xl bg-gradient-to-br from-cove-noir via-[#28152B] to-cove-plum text-cove-ivory p-4 flex flex-col items-center text-center relative overflow-hidden flex-shrink-0">
+              <div className="w-full flex items-center justify-between text-[11px] font-mono text-cove-sand/85 mb-1">
                 <span className="flex items-center gap-1.5">
                   <ShieldCheck size={13} className="text-cove-success" />
                   Profile Recognized: {firstName} ({maskedPhone})
@@ -335,7 +346,7 @@ export default function PatientPortalView({
               </div>
 
               {/* Reactive Voice Orb */}
-              <div className="relative my-2 flex flex-col items-center justify-center gap-2">
+              <div className="relative my-1.5 flex flex-col items-center justify-center gap-1.5">
                 {(() => {
                   const orbState: SignalOrbState =
                     isTranscribing || isThinking
@@ -349,7 +360,7 @@ export default function PatientPortalView({
                     <div className="relative flex items-center justify-center">
                       <SignalOrb
                         state={orbState}
-                        size={118}
+                        size={104}
                         color="#4C324B"
                         highlight="#E6C8B2"
                         level={isLiveMicActive ? Math.min(1, micEnergy * 4) : undefined}

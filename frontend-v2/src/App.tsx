@@ -127,8 +127,29 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   useEffect(() => {
     setCurrentTab(defaultTabForRole(user.role))
   }, [user.user_id, user.role])
-  const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('journey_a')
-  const [journeyData, setJourneyData] = useState<CoveJourneyData>(SAMPLE_JOURNEYS.journey_a)
+  const timelineStorageKey = `cove_timeline_${user.user_id}`
+  const readSavedTimeline = () => {
+    try {
+      const raw = window.localStorage.getItem(timelineStorageKey)
+      return raw ? (JSON.parse(raw) as { selectedJourneyKey?: string; activeStageId?: string; verifiedStageIndex?: number; journeyId?: string }) : null
+    } catch {
+      return null
+    }
+  }
+  const initialSaved = readSavedTimeline()
+  const initialJourney = SAMPLE_JOURNEYS[initialSaved?.selectedJourneyKey || 'journey_a'] ?? SAMPLE_JOURNEYS.journey_a
+  const initialStageId = initialSaved?.activeStageId || initialJourney.activeStageId
+  const initialStageIdx = Math.max(0, COVE_STAGES.findIndex((s) => s.id === initialStageId))
+
+  const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>(initialSaved?.selectedJourneyKey || 'journey_a')
+  const [journeyData, setJourneyData] = useState<CoveJourneyData>({
+    ...initialJourney,
+    id: initialSaved?.journeyId || initialJourney.id,
+    activeStageId: initialStageId,
+  })
+  const [verifiedStageIndex, setVerifiedStageIndex] = useState<number>(
+    Math.max(initialStageIdx, initialSaved?.verifiedStageIndex ?? 0)
+  )
   const [isSafetyDrawerOpen, setIsSafetyDrawerOpen] = useState(false)
   const [interimTranscript, setInterimTranscript] = useState('')
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
@@ -161,6 +182,26 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   // Flagship Demo Scenarios
   const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>(FALLBACK_DEMO_SCENARIOS)
   const [runningScenarioId, setRunningScenarioId] = useState<string | null>(null)
+
+  // Persist last verified timeline stage across reloads
+  useEffect(() => {
+    const idx = COVE_STAGES.findIndex((s) => s.id === journeyData.activeStageId)
+    const nextVerified = Math.max(verifiedStageIndex, idx >= 0 ? idx : 0)
+    if (nextVerified !== verifiedStageIndex) {
+      setVerifiedStageIndex(nextVerified)
+    }
+    try {
+      window.localStorage.setItem(
+        timelineStorageKey,
+        JSON.stringify({
+          selectedJourneyKey,
+          activeStageId: journeyData.activeStageId,
+          verifiedStageIndex: nextVerified,
+          journeyId: journeyData.id,
+        })
+      )
+    } catch {}
+  }, [journeyData.activeStageId, journeyData.id, selectedJourneyKey, timelineStorageKey, verifiedStageIndex])
 
   // Active WebSocket & Audio playback refs
   const voiceWsRef = useRef<WebSocket | null>(null)
@@ -463,10 +504,19 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   }
 
   // Create real backend journey (auto-links logged-in patient profile so Asha never asks name/phone again)
-  const startNewBackendJourney = useCallback(async (forcedLang?: 'en' | 'hi' | 'auto') => {
+  const startNewBackendJourney = useCallback(async (forcedLang?: 'en' | 'hi' | 'auto', preserveTimeline = false) => {
     const lang = forcedLang || currentLanguage
     const firstName = user.full_name.split(' ')[0] || user.full_name
     const maskedPhone = user.phone ? `+91 ••••••${user.phone.slice(-4)}` : 'Verified'
+    const defaultStage = isPatient ? 'PRE_VISIT_INTAKE' : 'INTENT_CLASSIFICATION'
+    const saved = preserveTimeline ? readSavedTimeline() : null
+    const restoredStage = saved?.activeStageId || defaultStage
+    const restoredIdx = Math.max(0, COVE_STAGES.findIndex((s) => s.id === restoredStage))
+    if (!preserveTimeline) {
+      setVerifiedStageIndex(Math.max(0, COVE_STAGES.findIndex((s) => s.id === defaultStage)))
+    } else if (saved?.verifiedStageIndex !== undefined) {
+      setVerifiedStageIndex(Math.max(restoredIdx, saved.verifiedStageIndex))
+    }
     try {
       const res = await api<{ journey_id: string; current_state: string; active_channel: string }>('/api/journeys', {
         method: 'POST',
@@ -506,7 +556,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               phoneMasked: maskedPhone,
             }
           : prev.patient,
-        activeStageId: isPatient ? 'PRE_VISIT_INTAKE' : 'INTENT_CLASSIFICATION',
+        activeStageId: restoredStage,
         turnStatus: 'listening',
         dialogue: initialDialogue,
         escalation: {
@@ -542,7 +592,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               phoneMasked: maskedPhone,
             }
           : prev.patient,
-        activeStageId: isPatient ? 'PRE_VISIT_INTAKE' : 'INTENT_CLASSIFICATION',
+        activeStageId: restoredStage,
         turnStatus: 'listening',
         dialogue: [
           {
@@ -570,10 +620,10 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     }
   }, [connectVoiceWs, currentLanguage, isPatient, user.full_name, user.patient_id, user.phone])
 
-  // Auto-start a pre-authenticated voice session whenever a patient signs in
+  // Auto-start a pre-authenticated voice session whenever a patient signs in (preserving last verified stage across reloads)
   useEffect(() => {
     if (isPatient) {
-      startNewBackendJourney()
+      startNewBackendJourney(undefined, true)
     }
   }, [isPatient, user.user_id])
 
@@ -618,8 +668,14 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     }
   }
 
-  // Handle stage selection in stepper
+  // Handle stage selection in stepper (only allow previous/verified steps or immediate next step)
   const handleSelectStage = (stageId: string) => {
+    const targetIdx = COVE_STAGES.findIndex((s) => s.id === stageId)
+    if (targetIdx < 0) return
+    if (stageId !== 'HUMAN_TRIAGE_ESCALATION' && targetIdx > verifiedStageIndex + 1) {
+      return
+    }
+    setVerifiedStageIndex((prev) => Math.max(prev, targetIdx))
     setJourneyData((prev) => ({
       ...prev,
       activeStageId: stageId,
@@ -1052,6 +1108,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           elevenLabsConfigured={elevenLabsConfigured}
           onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
           whatsAppMessages={whatsAppMessages}
+          verifiedStageIndex={verifiedStageIndex}
+          onSelectStage={handleSelectStage}
         />
         {voiceSettingsModal}
       </>
@@ -1196,6 +1254,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             {/* 3. Clean Patient-Journey Stepper */}
             <JourneyStepper
               activeStageId={journeyData.activeStageId}
+              verifiedStageIndex={verifiedStageIndex}
               onSelectStage={handleSelectStage}
             />
           </>
@@ -1203,8 +1262,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
 
         {/* 4. Main Views Canvas */}
         <main
-          className={`flex-1 max-w-[1680px] w-full mx-auto px-5 sm:px-8 ${
-            user.role === 'staff' && currentTab === 'operations' ? 'py-3.5 min-h-0 lg:overflow-hidden' : 'py-6'
+          className={`flex-1 flex flex-col max-w-[1680px] w-full mx-auto px-5 sm:px-8 ${
+            user.role === 'staff' && currentTab === 'operations' ? 'py-3 min-h-0 lg:overflow-hidden' : 'py-5 min-h-0'
           }`}
         >
         <AnimatePresence mode="wait">
@@ -1215,7 +1274,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
-              className="h-full"
+              className="flex-1 min-h-0 h-full"
             >
               <TabContentSkeleton
                 variant={user.role === 'staff' && currentTab === 'operations' ? 'console' : 'analytics'}
@@ -1229,7 +1288,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              className="h-full"
+              className="flex-1 min-h-0 h-full"
             >
               {user.role === 'staff' && currentTab === 'operations' ? (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-full lg:min-h-0">
