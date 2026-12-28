@@ -24,6 +24,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -43,7 +44,7 @@ const QUICK_PROMPTS = [
   'Book Orthopedics tomorrow 10:30 AM',
 ];
 
-const LANG_CYCLE: LanguagePref[] = ['auto', 'en', 'hi', 'hinglish'];
+const LANG_CYCLE: LanguagePref[] = ['auto', 'en', 'hi', 'kn'];
 
 export default function PatientVoiceScreen() {
   const user = useAuthStore((s) => s.user);
@@ -65,13 +66,19 @@ export default function PatientVoiceScreen() {
     incomingStaffCall,
     dismissIncomingCall,
     errorBanner,
+    voiceProviderLabel,
+    assistantName,
     clearError,
     handleOrbPress,
+    stopRecordingAndSend,
+    triggerBargeIn,
     toggleHandsFree,
     endVoiceCall,
     sendTextTurn,
     startFreshJourney,
   } = useAshaVoice();
+
+  const firstName = user?.full_name?.split(' ')[0] || user?.full_name || 'Patient';
 
   const patientCall = useWebRtcCall('patient');
 
@@ -140,7 +147,7 @@ export default function PatientVoiceScreen() {
                 className="p-2 rounded-xl bg-ivory border border-mauve/25"
               >
                 {voiceRepliesEnabled ? (
-                  <Volume2 size={16} color="#6B2D5C" />
+                  <Volume2 size={16} color="#4C324B" />
                 ) : (
                   <VolumeX size={16} color="#8A7385" />
                 )}
@@ -153,7 +160,7 @@ export default function PatientVoiceScreen() {
                 }}
                 className="p-2 rounded-xl bg-ivory border border-mauve/25"
               >
-                <RotateCcw size={16} color="#1A0F1F" />
+                <RotateCcw size={16} color="#1B0B1E" />
               </Pressable>
             </View>
           </View>
@@ -212,7 +219,7 @@ export default function PatientVoiceScreen() {
                       }}
                       className="px-4 py-2 rounded-xl bg-white/15 flex-row items-center justify-center gap-1.5"
                     >
-                      <PhoneOff size={14} color="#FAF8F5" />
+                      <PhoneOff size={14} color="#FAF4EC" />
                       <Text className="text-xs font-semibold text-alabaster">Decline</Text>
                     </Pressable>
                   </>
@@ -226,9 +233,9 @@ export default function PatientVoiceScreen() {
                         className="flex-1 py-2 rounded-xl bg-white/15 flex-row items-center justify-center gap-1.5"
                       >
                         {patientCall.isMuted ? (
-                          <MicOff size={14} color="#FAF8F5" />
+                          <MicOff size={14} color="#FAF4EC" />
                         ) : (
-                          <Mic size={14} color="#FAF8F5" />
+                          <Mic size={14} color="#FAF4EC" />
                         )}
                         <Text className="text-xs font-semibold text-alabaster">
                           {patientCall.isMuted ? 'Unmute' : 'Mute'}
@@ -266,70 +273,120 @@ export default function PatientVoiceScreen() {
             </Pressable>
           )}
 
-          {/* Main Voice Orb Canvas */}
+          {/* Main Voice Hero Stage + Transcript Canvas */}
           <ScrollView
             className="flex-1"
             contentContainerClassName="flex-grow justify-between pb-3"
           >
-            <View className="items-center justify-center pt-3">
+            {/* Dark Aubergine Voice Hero Stage matching website */}
+            <View className="mx-4 mt-3 rounded-3xl bg-noir border border-plum/50 p-4 items-center shadow-md">
+              <View className="w-full flex-row items-center justify-between mb-1">
+                <View className="flex-row items-center gap-1.5 flex-1">
+                  <ShieldCheck size={13} color="#2E7D5B" />
+                  <Text className="text-[10px] font-mono text-sand/90" numberOfLines={1}>
+                    Profile Recognized: {firstName}
+                  </Text>
+                </View>
+                <View className="px-2.5 py-0.5 rounded-full bg-white/10">
+                  <Text className="text-[10px] font-semibold text-sand">
+                    {voiceProviderLabel}
+                  </Text>
+                </View>
+              </View>
+
               <HeroVoiceOrb
                 status={orbStatus}
                 meteringLevel={meteringLevel}
                 onPress={handleOrbPress}
+                darkStage
               />
 
-              <View className="flex-row items-center gap-2 mt-2.5">
+              <Text className="text-base font-bold text-white text-center mt-1">
+                {orbStatus === 'thinking'
+                  ? `${assistantName} is checking hospital records…`
+                  : orbStatus === 'speaking'
+                  ? `${assistantName} is speaking (tap to interrupt)…`
+                  : orbStatus === 'listening'
+                  ? 'Listening · Speak naturally'
+                  : `Namaste ${firstName}! Tap the orb to speak`}
+              </Text>
+              <Text className="text-[11px] text-ivory/75 text-center mt-0.5 px-2">
+                Because you are logged in, {assistantName} already knows your name, phone, and profile.
+              </Text>
+
+              {/* Voice Control Action Row */}
+              <View className="flex-row flex-wrap items-center justify-center gap-2 mt-3">
                 <Pressable
                   onPress={() => void toggleHandsFree()}
-                  className={`px-4 py-2 rounded-full border flex-row items-center gap-2 active:opacity-80 ${
+                  className={`px-3.5 py-1.5 rounded-full border flex-row items-center gap-1.5 active:opacity-80 ${
                     handsFreeEnabled
-                      ? 'bg-plum border-plum'
-                      : 'bg-white border-mauve/30'
+                      ? 'bg-plum border-sand/50'
+                      : 'bg-white/10 border-white/15'
                   }`}
                 >
-                  <Sparkles size={13} color={handsFreeEnabled ? '#FAF4EC' : '#6B2D5C'} />
-                  <Text
-                    className={`text-xs font-bold ${
-                      handsFreeEnabled ? 'text-alabaster' : 'text-plum'
-                    }`}
-                  >
-                    {handsFreeEnabled ? 'Hands-Free: ON' : 'Hands-Free: OFF'}
+                  <Sparkles size={12} color="#E6C8B2" />
+                  <Text className="text-xs font-semibold text-ivory">
+                    {handsFreeEnabled ? 'Hands-Free: ON' : 'Hands-Free'}
                   </Text>
                 </Pressable>
+
+                {orbStatus === 'listening' && (
+                  <Pressable
+                    onPress={() => void stopRecordingAndSend()}
+                    className="px-3.5 py-1.5 rounded-full bg-emerald flex-row items-center gap-1.5 active:opacity-85"
+                  >
+                    <Send size={12} color="#FFFFFF" />
+                    <Text className="text-xs font-semibold text-white">
+                      Send Speech Now
+                    </Text>
+                  </Pressable>
+                )}
+
+                {orbStatus === 'speaking' && (
+                  <Pressable
+                    onPress={() => void triggerBargeIn()}
+                    className="px-3.5 py-1.5 rounded-full bg-crimson flex-row items-center gap-1.5 active:opacity-85"
+                  >
+                    <Zap size={12} color="#FFFFFF" />
+                    <Text className="text-xs font-semibold text-white">
+                      Interrupt / Barge-In
+                    </Text>
+                  </Pressable>
+                )}
 
                 {(isCallActive || handsFreeEnabled) && (
                   <Pressable
                     onPress={() => void endVoiceCall()}
-                    className="px-4 py-2 rounded-full bg-crimson/10 border border-crimson/35 flex-row items-center gap-2 active:opacity-80"
+                    className="px-3.5 py-1.5 rounded-full bg-white/10 border border-crimson/50 flex-row items-center gap-1.5 active:opacity-80"
                   >
-                    <PhoneOff size={13} color="#EF4444" />
-                    <Text className="text-xs font-bold text-crimson">
-                      End Call
+                    <PhoneOff size={12} color="#F87171" />
+                    <Text className="text-xs font-semibold text-red-300">
+                      Mic Off
                     </Text>
                   </Pressable>
                 )}
               </View>
-
-              {/* Quick Suggestions */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerClassName="px-4 gap-2 mt-2"
-              >
-                {QUICK_PROMPTS.map((prompt) => (
-                  <Pressable
-                    key={prompt}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      void sendTextTurn(prompt);
-                    }}
-                    className="px-3.5 py-2 rounded-full bg-white border border-mauve/25 shadow-sm active:bg-ivory"
-                  >
-                    <Text className="text-xs font-medium text-noir">{prompt}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
             </View>
+
+            {/* Quick Suggestions */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerClassName="px-4 gap-2 mt-3"
+            >
+              {QUICK_PROMPTS.map((prompt) => (
+                <Pressable
+                  key={prompt}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    void sendTextTurn(prompt);
+                  }}
+                  className="px-3.5 py-2 rounded-full bg-white border border-mauve/25 shadow-sm active:bg-ivory"
+                >
+                  <Text className="text-xs font-medium text-noir">{prompt}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
 
             {/* Latest Turn Preview Card + Slide-up Transcript Trigger */}
             <View className="px-4 mt-4">
@@ -342,7 +399,7 @@ export default function PatientVoiceScreen() {
               >
                 <View className="flex-row items-center justify-between mb-1.5">
                   <View className="flex-row items-center gap-1.5">
-                    <Sparkles size={13} color="#6B2D5C" />
+                    <Sparkles size={13} color="#4C324B" />
                     <Text className="text-[11px] font-bold uppercase tracking-wider text-plum">
                       {latestMessage?.speaker === 'patient'
                         ? 'You asked'
@@ -350,11 +407,11 @@ export default function PatientVoiceScreen() {
                     </Text>
                   </View>
                   <View className="flex-row items-center gap-1 bg-ivory px-2.5 py-1 rounded-full">
-                    <MessageSquare size={11} color="#6B2D5C" />
+                    <MessageSquare size={11} color="#4C324B" />
                     <Text className="text-[11px] font-semibold text-plum">
                       {messages.length} turns
                     </Text>
-                    <ChevronUp size={12} color="#6B2D5C" />
+                    <ChevronUp size={12} color="#4C324B" />
                   </View>
                 </View>
 
@@ -387,7 +444,7 @@ export default function PatientVoiceScreen() {
               onPress={() => setDrawerOpen(true)}
               className="p-2.5 rounded-xl bg-ivory border border-mauve/20"
             >
-              <MessageSquare size={18} color="#6B2D5C" />
+              <MessageSquare size={18} color="#4C324B" />
             </Pressable>
             <TextInput
               value={inputText}
@@ -433,7 +490,7 @@ export default function PatientVoiceScreen() {
                 onPress={() => setDrawerOpen(false)}
                 className="p-2 rounded-full bg-ivory"
               >
-                <X size={18} color="#1A0F1F" />
+                <X size={18} color="#1B0B1E" />
               </Pressable>
             </View>
 

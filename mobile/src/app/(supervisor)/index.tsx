@@ -39,6 +39,12 @@ import { useSupervisorSocket } from '@/hooks/useSupervisorSocket';
 import { useWebRtcCall } from '@/hooks/useWebRtcCall';
 import { useAuthStore } from '@/store/useAuthStore';
 
+const ROLE_LABELS: Record<string, string> = {
+  staff: 'Front Desk',
+  nurse: 'Triage Nurse',
+  admin: 'Hospital Admin',
+};
+
 export default function SupervisorCommandScreen() {
   const user = useAuthStore((s) => s.user);
   const clearSession = useAuthStore((s) => s.clearSession);
@@ -170,8 +176,15 @@ export default function SupervisorCommandScreen() {
       <View className="bg-noir px-5 pt-2.5 pb-4">
         <View className="flex-row items-center justify-between">
           <View className="flex-1">
-            <View className="flex-row items-center gap-2.5">
+            <View className="flex-row items-center gap-2">
               <CoveLogo theme="dark" size="sm" showTagline={false} />
+              {user?.role && ROLE_LABELS[user.role] && (
+                <View className="px-2.5 py-0.5 rounded-full bg-sand/20 border border-sand/30">
+                  <Text className="text-[10px] font-bold text-sand">
+                    {ROLE_LABELS[user.role]}
+                  </Text>
+                </View>
+              )}
               <View className="flex-row items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-noir-card border border-sand/20">
                 <Animated.View
                   style={[
@@ -180,7 +193,7 @@ export default function SupervisorCommandScreen() {
                       width: 7,
                       height: 7,
                       borderRadius: 3.5,
-                      backgroundColor: isLive ? '#10B981' : '#F59E0B',
+                      backgroundColor: isLive ? '#2E7D5B' : '#D97706',
                     },
                   ]}
                 />
@@ -202,7 +215,7 @@ export default function SupervisorCommandScreen() {
             }}
             className="p-2.5 rounded-xl bg-noir-card border border-sand/15"
           >
-            <LogOut size={16} color="#E8D5C4" />
+            <LogOut size={16} color="#E6C8B2" />
           </Pressable>
         </View>
       </View>
@@ -232,9 +245,9 @@ export default function SupervisorCommandScreen() {
                 className="px-2.5 py-1.5 rounded-xl bg-white/15 flex-row items-center gap-1"
               >
                 {staffCall.isMuted ? (
-                  <MicOff size={13} color="#FAF8F5" />
+                  <MicOff size={13} color="#FAF4EC" />
                 ) : (
-                  <Mic size={13} color="#FAF8F5" />
+                  <Mic size={13} color="#FAF4EC" />
                 )}
                 <Text className="text-[11px] font-semibold text-alabaster">
                   {staffCall.isMuted ? 'Unmute' : 'Mute'}
@@ -262,7 +275,7 @@ export default function SupervisorCommandScreen() {
             <RefreshControl
               refreshing={analyticsQuery.isRefetching || escalationsQuery.isRefetching}
               onRefresh={onRefresh}
-              tintColor="#6B2D5C"
+              tintColor="#4C324B"
             />
           }
         >

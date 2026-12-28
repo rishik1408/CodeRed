@@ -21,11 +21,11 @@ export default function SupervisorTabLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#6B2D5C',
-        tabBarInactiveTintColor: '#8A7385',
+        tabBarActiveTintColor: '#4C324B',
+        tabBarInactiveTintColor: '#8A6C86',
         tabBarStyle: {
           backgroundColor: '#FFFFFF',
-          borderTopColor: 'rgba(138, 115, 133, 0.18)',
+          borderTopColor: 'rgba(138, 108, 134, 0.22)',
           height: 58 + Math.max(insets.bottom, 8),
           paddingBottom: Math.max(insets.bottom, 8),
           paddingTop: 6,

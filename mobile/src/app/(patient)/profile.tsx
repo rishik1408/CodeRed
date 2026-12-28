@@ -10,10 +10,10 @@ import { coveApi } from '@/api/client';
 import { useAuthStore, type LanguagePref } from '@/store/useAuthStore';
 
 const LANGUAGES: Array<{ key: LanguagePref; label: string }> = [
-  { key: 'auto', label: 'Auto (EN/HI)' },
+  { key: 'auto', label: 'Auto (EN/HI/KN)' },
   { key: 'en', label: 'English' },
   { key: 'hi', label: 'Hindi' },
-  { key: 'hinglish', label: 'Hinglish' },
+  { key: 'kn', label: 'Kannada (ಕನ್ನಡ)' },
 ];
 
 export default function PatientProfileScreen() {
@@ -83,7 +83,7 @@ export default function PatientProfileScreen() {
         {/* Language Preference */}
         <View className="rounded-3xl bg-white border border-mauve/20 p-5">
           <View className="flex-row items-center gap-2 mb-3">
-            <Globe size={16} color="#6B2D5C" />
+            <Globe size={16} color="#4C324B" />
             <Text className="text-sm font-bold text-noir">
               Spoken &amp; Text Language
             </Text>
@@ -121,7 +121,7 @@ export default function PatientProfileScreen() {
         <View className="rounded-3xl bg-white border border-mauve/20 p-5 flex-row items-center justify-between">
           <View className="flex-row items-center gap-3 flex-1 pr-3">
             <View className="w-10 h-10 rounded-2xl bg-ivory items-center justify-center">
-              <Volume2 size={18} color="#6B2D5C" />
+              <Volume2 size={18} color="#4C324B" />
             </View>
             <View className="flex-1">
               <Text className="text-sm font-bold text-noir">
@@ -138,7 +138,7 @@ export default function PatientProfileScreen() {
               void Haptics.selectionAsync();
               void setVoiceRepliesEnabled(v);
             }}
-            trackColor={{ false: '#D1C4CD', true: '#6B2D5C' }}
+            trackColor={{ false: '#D1C4CD', true: '#4C324B' }}
             thumbColor="#FFFFFF"
           />
         </View>

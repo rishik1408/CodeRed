@@ -100,7 +100,7 @@ export default function SupervisorHospitalScreen() {
               onRefresh={() => {
                 void hospitalQuery.refetch();
               }}
-              tintColor="#6B2D5C"
+              tintColor="#4C324B"
             />
           }
         >

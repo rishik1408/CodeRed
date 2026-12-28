@@ -239,11 +239,17 @@ export interface DemoScenario {
 }
 
 export interface VoiceConfig {
-  provider: 'elevenlabs' | 'browser' | string;
+  provider: 'gemini_live' | 'sarvam' | 'elevenlabs' | 'browser' | string;
+  voice_provider_mode?: string;
+  assistant_name?: string;
+  gemini_live_configured?: boolean;
+  gemini_live_voice?: string;
   elevenlabs_configured: boolean;
+  sarvam_configured?: boolean;
   voice_id: string;
   model_id: string;
   stt_model_id: string;
+  sarvam_speaker?: string;
 }
 
 export interface IncomingRtcCall {

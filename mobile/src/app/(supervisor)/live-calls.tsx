@@ -193,7 +193,7 @@ export default function SupervisorLiveCallsScreen() {
               viewMode === 'patients' ? 'bg-noir' : ''
             }`}
           >
-            <Users size={13} color={viewMode === 'patients' ? '#FAF8F5' : '#8A7385'} />
+            <Users size={13} color={viewMode === 'patients' ? '#FAF4EC' : '#8A7385'} />
             <Text
               className={`text-xs font-bold ${
                 viewMode === 'patients' ? 'text-alabaster' : 'text-mauve'
@@ -211,7 +211,7 @@ export default function SupervisorLiveCallsScreen() {
               viewMode === 'journeys' ? 'bg-noir' : ''
             }`}
           >
-            <Layers size={13} color={viewMode === 'journeys' ? '#FAF8F5' : '#8A7385'} />
+            <Layers size={13} color={viewMode === 'journeys' ? '#FAF4EC' : '#8A7385'} />
             <Text
               className={`text-xs font-bold ${
                 viewMode === 'journeys' ? 'text-alabaster' : 'text-mauve'
@@ -247,9 +247,9 @@ export default function SupervisorLiveCallsScreen() {
                 className="px-2.5 py-1.5 rounded-xl bg-white/15 flex-row items-center gap-1"
               >
                 {staffCall.isMuted ? (
-                  <MicOff size={13} color="#FAF8F5" />
+                  <MicOff size={13} color="#FAF4EC" />
                 ) : (
-                  <Mic size={13} color="#FAF8F5" />
+                  <Mic size={13} color="#FAF4EC" />
                 )}
                 <Text className="text-[11px] font-semibold text-alabaster">
                   {staffCall.isMuted ? 'Unmute' : 'Mute'}
@@ -328,7 +328,7 @@ export default function SupervisorLiveCallsScreen() {
                   onRefresh={() => {
                     void patientsQuery.refetch();
                   }}
-                  tintColor="#6B2D5C"
+                  tintColor="#4C324B"
                 />
               }
             >
@@ -490,7 +490,7 @@ export default function SupervisorLiveCallsScreen() {
               onRefresh={() => {
                 void detailQuery.refetch();
               }}
-              tintColor="#6B2D5C"
+              tintColor="#4C324B"
             />
           }
         >
@@ -544,12 +544,12 @@ export default function SupervisorLiveCallsScreen() {
             className="bg-noir rounded-2xl px-4 py-3 flex-row items-center justify-between"
           >
             <View className="flex-row items-center gap-2">
-              <Layers size={16} color="#E8D5C4" />
+              <Layers size={16} color="#E6C8B2" />
               <Text className="text-xs font-bold text-alabaster">
                 Extracted Context &amp; Tool Calls ({toolCalls.length})
               </Text>
             </View>
-            <ChevronUp size={16} color="#E8D5C4" />
+            <ChevronUp size={16} color="#E6C8B2" />
           </Pressable>
         </View>
       )}
@@ -572,7 +572,7 @@ export default function SupervisorLiveCallsScreen() {
               onPress={() => setContextOpen(false)}
               className="p-2 rounded-full bg-ivory"
             >
-              <X size={18} color="#1A0F1F" />
+              <X size={18} color="#1B0B1E" />
             </Pressable>
           </View>
 
@@ -597,7 +597,7 @@ export default function SupervisorLiveCallsScreen() {
                 >
                   <View className="flex-row items-center justify-between mb-1.5">
                     <View className="flex-row items-center gap-1.5">
-                      <Wrench size={13} color="#6B2D5C" />
+                      <Wrench size={13} color="#4C324B" />
                       <Text className="text-xs font-bold text-noir">
                         {tc.tool_name || tc.tool}
                       </Text>
@@ -626,7 +626,7 @@ export default function SupervisorLiveCallsScreen() {
         <SafeAreaView className="flex-1 bg-alabaster">
           <View className="px-5 py-3.5 bg-white border-b border-mauve/20 flex-row items-center justify-between">
             <View className="flex-row items-center gap-2">
-              <Sparkles size={16} color="#6B2D5C" />
+              <Sparkles size={16} color="#4C324B" />
               <Text className="text-base font-bold text-noir">
                 Demo Scenario Launcher
               </Text>
@@ -635,7 +635,7 @@ export default function SupervisorLiveCallsScreen() {
               onPress={() => setScenariosOpen(false)}
               className="p-2 rounded-full bg-ivory"
             >
-              <X size={18} color="#1A0F1F" />
+              <X size={18} color="#1B0B1E" />
             </Pressable>
           </View>
 
@@ -680,7 +680,7 @@ export default function SupervisorLiveCallsScreen() {
               onPress={() => setSelectedPatientId(null)}
               className="p-2 rounded-xl bg-ivory"
             >
-              <ChevronLeft size={18} color="#1A0F1F" />
+              <ChevronLeft size={18} color="#1B0B1E" />
             </Pressable>
             <View className="flex-1">
               <Text className="text-base font-bold text-noir" numberOfLines={1}>

@@ -9,7 +9,7 @@ const USER_KEY = 'cove_auth_user';
 const LANG_KEY = 'cove_preferred_lang';
 const VOICE_KEY = 'cove_voice_replies';
 
-export type LanguagePref = 'auto' | 'en' | 'hi' | 'hinglish';
+export type LanguagePref = 'auto' | 'en' | 'hi' | 'kn';
 
 async function saveItem(key: string, value: string): Promise<void> {
   if (Platform.OS === 'web') {
@@ -81,10 +81,14 @@ export const useAuthStore = create<AuthState>((set) => ({
         readItem(VOICE_KEY),
       ]);
       const parsedUser = userJson ? (JSON.parse(userJson) as AuthUser) : null;
+      const normalizedLang: LanguagePref =
+        lang === 'en' || lang === 'hi' || lang === 'kn' || lang === 'auto'
+          ? lang
+          : 'auto';
       set({
         token: token || null,
         user: parsedUser,
-        preferredLanguage: (lang as LanguagePref) || 'auto',
+        preferredLanguage: normalizedLang,
         voiceRepliesEnabled: voicePref !== 'false',
         isHydrated: true,
       });

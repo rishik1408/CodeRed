@@ -174,7 +174,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [sttCustomError, setSttCustomError] = useState<string | null>(null)
-  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'kn' | 'auto'>('auto')
+  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'kn' | 'auto'>('en')
   const [ttsEnabled, setTtsEnabled] = useState(true)
   const [isSendingTurn, setIsSendingTurn] = useState(false)
 
@@ -643,7 +643,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             }
           : prev.patient,
         activeStageId: restoredStage,
-        turnStatus: 'listening',
+        turnStatus: 'idle',
         dialogue: initialDialogue,
         escalation: {
           isActive: false,
@@ -658,14 +658,6 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       }))
 
       connectVoiceWs(res.journey_id)
-      // Pre-warm Gemini Live WebSocket immediately so Tap-to-Speak starts in 0ms
-      if (isPatient && geminiLiveConfigured && !isStaticPagesHost()) {
-        void geminiLive.prewarmSession({
-          journeyId: res.journey_id,
-          language: lang,
-          voiceName: geminiLiveVoice,
-        })
-      }
       return res.journey_id
     } catch {
       const localId = `JRN-LOCAL-${Date.now().toString(36).toUpperCase()}`
@@ -687,7 +679,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             }
           : prev.patient,
         activeStageId: restoredStage,
-        turnStatus: 'listening',
+        turnStatus: 'idle',
         dialogue: [
           {
             id: `sys-${Date.now()}`,
@@ -720,6 +712,24 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       startNewBackendJourney(undefined, true)
     }
   }, [isPatient, user.user_id])
+
+  // Pre-warm Gemini Live WebSocket once both journeyId & Gemini Live config are ready
+  useEffect(() => {
+    if (
+      isPatient &&
+      geminiLiveConfigured &&
+      !isStaticPagesHost() &&
+      journeyData.id &&
+      !journeyData.id.startsWith('JRN-2026') &&
+      !journeyData.id.startsWith('JRN-LOCAL')
+    ) {
+      void geminiLive.prewarmSession({
+        journeyId: journeyData.id,
+        language: currentLanguage,
+        voiceName: geminiLiveVoice,
+      })
+    }
+  }, [isPatient, geminiLiveConfigured, journeyData.id])
 
   // Poll for active incoming staff WebRTC calls (fallback if patient refreshed or joined after supervisor clicked Call)
   useEffect(() => {
@@ -1499,7 +1509,24 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             startNewBackendJourney()
           }}
           currentLanguage={currentLanguage}
-          onSelectLanguage={setCurrentLanguage}
+          onSelectLanguage={(nextLang) => {
+            setCurrentLanguage(nextLang)
+            if (geminiLiveConfigured && !isStaticPagesHost() && journeyData.id && !journeyData.id.startsWith('JRN-2026')) {
+              if (geminiLive.isMicStreaming) {
+                void geminiLive.startLiveSession({
+                  journeyId: journeyData.id,
+                  language: nextLang,
+                  voiceName: geminiLiveVoice,
+                })
+              } else {
+                void geminiLive.prewarmSession({
+                  journeyId: journeyData.id,
+                  language: nextLang,
+                  voiceName: geminiLiveVoice,
+                })
+              }
+            }
+          }}
           ttsEnabled={ttsEnabled}
           onToggleTts={() => {
             if (ttsEnabled) stopAllSpeech()

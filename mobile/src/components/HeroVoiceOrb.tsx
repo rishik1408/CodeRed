@@ -18,35 +18,36 @@ interface HeroVoiceOrbProps {
   meteringLevel?: number; // 0..1 normalized audio amplitude
   onPress: () => void;
   disabled?: boolean;
+  darkStage?: boolean;
 }
 
 const STATUS_META: Record<
   OrbStatus,
-  { label: string; hint: string; ringColor: string; coreColor: string }
+  { pill: string; label: string; ringColor: string; coreColor: string }
 > = {
   idle: {
+    pill: 'Tap to Speak',
     label: 'Tap to Speak with Asha',
-    hint: 'English · Hindi · Hinglish · Zero-repeat ID',
-    ringColor: 'rgba(107, 45, 92, 0.16)',
-    coreColor: '#1A0F1F',
+    ringColor: 'rgba(230, 200, 178, 0.20)',
+    coreColor: '#4C324B',
   },
   listening: {
+    pill: 'Listening',
     label: 'Listening to You…',
-    hint: 'Tap again to send voice turn',
-    ringColor: 'rgba(239, 68, 68, 0.22)',
-    coreColor: '#6B2D5C',
+    ringColor: 'rgba(217, 56, 58, 0.26)',
+    coreColor: '#5D3E5C',
   },
   thinking: {
+    pill: 'Thinking',
     label: 'Asha is Coordinating…',
-    hint: 'Safety gate · RAG · Slot lookup',
-    ringColor: 'rgba(245, 158, 11, 0.22)',
-    coreColor: '#26162E',
+    ringColor: 'rgba(217, 119, 6, 0.24)',
+    coreColor: '#3A223B',
   },
   speaking: {
+    pill: 'Speaking',
     label: 'Asha is Speaking',
-    hint: 'Tap orb anytime to interrupt (Barge-In)',
-    ringColor: 'rgba(16, 185, 129, 0.22)',
-    coreColor: '#6B2D5C',
+    ringColor: 'rgba(230, 200, 178, 0.30)',
+    coreColor: '#4C324B',
   },
 };
 
@@ -55,6 +56,7 @@ export function HeroVoiceOrb({
   meteringLevel = 0,
   onPress,
   disabled = false,
+  darkStage = true,
 }: HeroVoiceOrbProps) {
   const outerScale = useSharedValue(1);
   const midScale = useSharedValue(1);
@@ -145,25 +147,37 @@ export function HeroVoiceOrb({
   }));
 
   const meta = STATUS_META[status];
+  const pillBg =
+    status === 'listening'
+      ? 'bg-crimson'
+      : status === 'speaking'
+      ? 'bg-sand'
+      : 'bg-white';
+  const pillText =
+    status === 'listening'
+      ? 'text-white'
+      : status === 'speaking'
+      ? 'text-noir'
+      : 'text-plum';
 
   return (
-    <View className="items-center justify-center py-3">
+    <View className="items-center justify-center py-2">
       <Pressable
         onPress={onPress}
         disabled={disabled}
         accessibilityRole="button"
         accessibilityLabel={meta.label}
         className="items-center justify-center"
-        style={{ width: 206, height: 206 }}
+        style={{ width: 156, height: 156 }}
       >
         <Animated.View
           style={[
             outerStyle,
             {
               position: 'absolute',
-              width: 196,
-              height: 196,
-              borderRadius: 98,
+              width: 148,
+              height: 148,
+              borderRadius: 74,
               backgroundColor: meta.ringColor,
             },
           ]}
@@ -173,22 +187,24 @@ export function HeroVoiceOrb({
             midStyle,
             {
               position: 'absolute',
-              width: 158,
-              height: 158,
-              borderRadius: 79,
+              width: 124,
+              height: 124,
+              borderRadius: 62,
               backgroundColor:
                 status === 'listening'
-                  ? 'rgba(239, 68, 68, 0.14)'
+                  ? 'rgba(217, 56, 58, 0.16)'
                   : status === 'speaking'
-                  ? 'rgba(16, 185, 129, 0.16)'
-                  : 'rgba(107, 45, 92, 0.14)',
+                  ? 'rgba(230, 200, 178, 0.20)'
+                  : 'rgba(230, 200, 178, 0.12)',
               borderWidth: 1.5,
               borderColor:
                 status === 'listening'
-                  ? 'rgba(239, 68, 68, 0.45)'
+                  ? 'rgba(217, 56, 58, 0.55)'
                   : status === 'speaking'
-                  ? 'rgba(16, 185, 129, 0.5)'
-                  : 'rgba(107, 45, 92, 0.28)',
+                  ? 'rgba(230, 200, 178, 0.65)'
+                  : darkStage
+                  ? 'rgba(230, 200, 178, 0.35)'
+                  : 'rgba(76, 50, 75, 0.30)',
             },
           ]}
         />
@@ -196,38 +212,45 @@ export function HeroVoiceOrb({
           style={[
             coreStyle,
             {
-              width: 122,
-              height: 122,
-              borderRadius: 61,
+              width: 102,
+              height: 102,
+              borderRadius: 51,
               backgroundColor: meta.coreColor,
+              borderWidth: 2,
+              borderColor: 'rgba(230, 200, 178, 0.45)',
               alignItems: 'center',
               justifyContent: 'center',
-              shadowColor: '#1A0F1F',
-              shadowOpacity: 0.28,
-              shadowOffset: { width: 0, height: 10 },
-              shadowRadius: 18,
+              shadowColor: '#1B0B1E',
+              shadowOpacity: 0.35,
+              shadowOffset: { width: 0, height: 8 },
+              shadowRadius: 16,
               elevation: 8,
             },
           ]}
         >
           {status === 'listening' ? (
-            <Square size={34} color="#FFFFFF" fill="#FFFFFF" />
+            <Square size={28} color="#FAF4EC" fill="#FAF4EC" />
           ) : status === 'thinking' ? (
-            <Loader2 size={38} color="#E8D5C4" />
+            <Loader2 size={32} color="#E6C8B2" />
           ) : status === 'speaking' ? (
-            <Volume2 size={38} color="#FFFFFF" />
+            <Volume2 size={32} color="#FAF4EC" />
           ) : (
-            <Mic size={40} color="#FAF8F5" />
+            <Mic size={34} color="#FAF4EC" />
           )}
         </Animated.View>
-      </Pressable>
 
-      <Text className="mt-3 text-base font-bold text-noir tracking-tight">
-        {meta.label}
-      </Text>
-      <Text className="mt-0.5 text-xs text-mauve text-center px-6">
-        {meta.hint}
-      </Text>
+        <View
+          className={`absolute -bottom-1 px-3 py-1 rounded-full flex-row items-center gap-1 shadow-sm ${pillBg}`}
+        >
+          <Mic
+            size={10}
+            color={status === 'listening' ? '#FFFFFF' : status === 'speaking' ? '#1B0B1E' : '#4C324B'}
+          />
+          <Text className={`text-[9px] font-bold uppercase tracking-wider ${pillText}`}>
+            {meta.pill}
+          </Text>
+        </View>
+      </Pressable>
     </View>
   );
 }

@@ -78,7 +78,7 @@ export default function SupervisorSystemScreen() {
             onRefresh={() => {
               void Promise.all([hospitalQuery.refetch(), auditQuery.refetch()]);
             }}
-            tintColor="#6B2D5C"
+            tintColor="#4C324B"
           />
         }
       >

@@ -1,4 +1,4 @@
-import { Redirect } from 'expo-router';
+import { Redirect, type Href } from 'expo-router';
 
 import { useAuthStore } from '@/store/useAuthStore';
 
@@ -7,7 +7,7 @@ export default function IndexGate() {
   const user = useAuthStore((s) => s.user);
 
   if (!token || !user) {
-    return <Redirect href="/landing" />;
+    return <Redirect href={'/landing' as Href} />;
   }
 
   if (user.role === 'patient') {

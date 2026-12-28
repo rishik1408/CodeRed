@@ -200,7 +200,10 @@ export const coveApi = {
     return (await res.json()) as { text: string; provider: string };
   },
 
-  synthesizeTtsBytes: async (text: string, language?: string): Promise<ArrayBuffer> => {
+  synthesizeTtsBytes: async (
+    text: string,
+    language?: string
+  ): Promise<{ buffer: ArrayBuffer; contentType: string }> => {
     const token = useAuthStore.getState().token;
     const res = await fetch(`${API_BASE_URL}/api/voice/tts`, {
       method: 'POST',
@@ -213,8 +216,28 @@ export const coveApi = {
     if (!res.ok) {
       throw new ApiError(res.status, `TTS error (${res.status})`);
     }
-    return res.arrayBuffer();
+    const contentType = res.headers.get('content-type') || 'audio/mpeg';
+    const buffer = await res.arrayBuffer();
+    return { buffer, contentType };
   },
+
+  rescheduleAppointment: (appointmentId: string, newDate: string, newTime: string) =>
+    request<{ ok: boolean; appointment?: Record<string, unknown> }>(
+      `/api/appointments/${encodeURIComponent(appointmentId)}/reschedule`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ new_date: newDate, new_time: newTime }),
+      }
+    ),
+
+  cancelAppointment: (appointmentId: string, reason: string) =>
+    request<{ ok: boolean }>(
+      `/api/appointments/${encodeURIComponent(appointmentId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    ),
 
   // Supervisor endpoints
   listJourneys: (limit = 30) => request<{ journeys: Journey[] }>(`/api/journeys?limit=${limit}`),
