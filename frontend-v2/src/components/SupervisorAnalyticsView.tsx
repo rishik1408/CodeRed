@@ -451,6 +451,43 @@ export default function SupervisorAnalyticsView({
         </div>
       </section>
 
+      {staffCall.callState !== 'idle' && (
+        <div className="p-3.5 rounded-2xl bg-cove-noir text-cove-ivory flex flex-wrap items-center justify-between gap-3 border border-cove-plum/40 shadow-cove">
+          <div className="flex items-center gap-2.5 text-xs">
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                staffCall.callState === 'connected'
+                  ? 'bg-emerald-400 animate-pulse'
+                  : staffCall.callState === 'error'
+                  ? 'bg-rose-400'
+                  : 'bg-amber-400 animate-ping'
+              }`}
+            />
+            <p className="font-semibold">
+              {staffCall.callState === 'calling' && `Ringing patient (${staffCall.activeJourneyId})…`}
+              {staffCall.callState === 'connecting' && `Connecting 2-way WebRTC audio…`}
+              {staffCall.callState === 'connected' && `Live 2-Way Voice Call (${staffCall.activeJourneyId})`}
+              {staffCall.callState === 'error' && (staffCall.errorMsg || 'Call failed')}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={staffCall.toggleMute}
+              className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1.5"
+            >
+              {staffCall.isMuted ? <MicOff size={13} /> : <Mic size={13} />}
+              {staffCall.isMuted ? 'Unmute' : 'Mute'}
+            </button>
+            <button
+              onClick={staffCall.endCall}
+              className="px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs flex items-center gap-1.5"
+            >
+              <PhoneOff size={13} /> End Call
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── NURSE VIEW 1: TRIAGE QUEUE & READ-ONLY CALL REVIEW ── */}
       {userRole === 'nurse' && activeTab === 'triage' && (
         <div className="space-y-5">
@@ -644,7 +681,12 @@ export default function SupervisorAnalyticsView({
           </div>
           </div>
 
-          <SupervisorPatientExplorer refreshNonce={refreshNonce} userRole={userRole} />
+          <SupervisorPatientExplorer
+            refreshNonce={refreshNonce}
+            userRole={userRole}
+            onStartCall={(journeyId) => staffCall.startCall(journeyId, staffName)}
+            callState={staffCall.callState}
+          />
         </div>
       )}
 
@@ -709,6 +751,8 @@ export default function SupervisorAnalyticsView({
                 ? (liveId) => onSelectJourney('journey_a', liveId)
                 : undefined
             }
+            onStartCall={(journeyId) => staffCall.startCall(journeyId, staffName)}
+            callState={staffCall.callState}
           />
 
           {/* Admin-Only 55-Scenario Evaluation Scorecard */}
