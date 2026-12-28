@@ -781,14 +781,9 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
 
     // Otherwise use REST API
     let activeId = journeyData.id
-    if (!activeId || activeId.startsWith('JRN-2026')) {
-      activeId = (await startNewBackendJourney()) || journeyData.id
-    }
-
     try {
-      let activeId = journeyData.id
       if (!activeId || activeId.startsWith('JRN-2026')) {
-        const createdId = await startNewBackendJourney(undefined, true)
+        const createdId = await startNewBackendJourney(undefined)
         if (!createdId) {
           throw new Error('Could not initialize live backend session')
         }

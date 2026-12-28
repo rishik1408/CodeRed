@@ -38,12 +38,6 @@ const ROLE_TAG: Record<string, { label: string; variant: 'primary' | 'danger' | 
   admin: { label: 'Hospital Admin', variant: 'primary' },
 }
 
-const ROLE_TAG: Record<string, { label: string; variant: 'primary' | 'danger' | 'sand' }> = {
-  staff: { label: 'Front Desk', variant: 'sand' },
-  nurse: { label: 'Triage Nurse', variant: 'danger' },
-  admin: { label: 'Admin', variant: 'primary' },
-}
-
 export default function CoveHeader({
   currentTab,
   onTabChange,

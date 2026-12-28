@@ -318,19 +318,6 @@ export default function ConversationPanel({
               </div>
             </div>
           )}
-
-          {/* AI Thinking / Orchestrating Indicator */}
-          {isThinking && (
-            <div className="flex gap-3 text-xs">
-              <div className="w-7 h-7 rounded-xl bg-cove-noir text-cove-sand flex items-center justify-center flex-shrink-0">
-                <Bot size={13} />
-              </div>
-              <div className="bg-cove-ivory/90 text-cove-plum border border-cove-mauve/25 rounded-2xl rounded-tl-sm px-3.5 py-2.5 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-cove-plum animate-ping" />
-                <span className="font-mono text-[11px]">Cove is orchestrating response…</span>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
