@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { setAudioModeAsync } from 'expo-audio';
+import { requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
 import * as WebBrowser from 'expo-web-browser';
 
 import { coveApi, getRtcWsUrl } from '@/api/client';
@@ -40,6 +40,17 @@ function hasWebRtcSupport(): boolean {
     typeof navigator !== 'undefined' &&
     Boolean(navigator.mediaDevices?.getUserMedia)
   );
+}
+
+function serializeCandidate(candidate: RTCIceCandidate): RTCIceCandidateInit {
+  if (typeof candidate.toJSON === 'function') {
+    return candidate.toJSON();
+  }
+  return {
+    candidate: candidate.candidate,
+    sdpMid: candidate.sdpMid ?? undefined,
+    sdpMLineIndex: candidate.sdpMLineIndex ?? undefined,
+  };
 }
 
 export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
@@ -105,9 +116,24 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
     }
   }, []);
 
-  const setupPeerConnection = useCallback(
-    async (stream: MediaStream, ws: WebSocket) => {
-      const iceServers = await getIceServers();
+  const acquireMicStream = useCallback(async (): Promise<MediaStream> => {
+    if (Platform.OS !== 'web') {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        throw new Error('Microphone permission is required for live voice calls.');
+      }
+      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }).catch(() => {});
+    }
+    return navigator.mediaDevices.getUserMedia({
+      audio:
+        Platform.OS === 'web'
+          ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          : true,
+    });
+  }, []);
+
+  const createPeerConnection = useCallback(
+    (stream: MediaStream, ws: WebSocket, iceServers: RTCIceServer[]) => {
       const pc = new RTCPeerConnection({ iceServers });
       pcRef.current = pc;
 
@@ -132,7 +158,21 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'ice', payload: { candidate: ev.candidate.toJSON() } }));
+          ws.send(
+            JSON.stringify({
+              type: 'ice',
+              payload: { candidate: serializeCandidate(ev.candidate) },
+            })
+          );
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const state = pc.iceConnectionState;
+        if (state === 'connected' || state === 'completed') {
+          setCallState('connected');
+        } else if (state === 'failed' || state === 'disconnected' || state === 'closed') {
+          cleanup();
         }
       };
 
@@ -146,7 +186,7 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
 
       return pc;
     },
-    [cleanup, getIceServers]
+    [cleanup]
   );
 
   const startCall = useCallback(
@@ -158,7 +198,6 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
       setCallState('calling');
 
       if (!hasWebRtcSupport()) {
-        // Expo Go native runtime lacks RTCPeerConnection; still send call_request via signaling WS
         const ws = new WebSocket(getRtcWsUrl(journeyId, 'staff'));
         wsRef.current = ws;
         ws.onopen = () => {
@@ -187,33 +226,42 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
       }
 
       try {
-        if (Platform.OS !== 'web') {
-          await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }).catch(() => {});
-        }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio:
-            Platform.OS === 'web'
-              ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-              : true,
-        });
+        const [stream, iceServers] = await Promise.all([acquireMicStream(), getIceServers()]);
         localStreamRef.current = stream;
 
+        // Create WebSocket and attach handlers synchronously before any further awaits
         const ws = new WebSocket(getRtcWsUrl(journeyId, 'staff'));
         wsRef.current = ws;
-        const pc = await setupPeerConnection(stream, ws);
+        const pc = createPeerConnection(stream, ws, iceServers);
 
         const sendOffer = async () => {
           if (pc.signalingState !== 'stable') return;
-          const offer = await pc.createOffer();
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: false,
+          } as RTCOfferOptions);
           await pc.setLocalDescription(offer);
           if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'offer', payload: { sdp: offer, staff_name: staffName } }));
+            ws.send(
+              JSON.stringify({
+                type: 'offer',
+                payload: {
+                  sdp: { type: offer.type, sdp: offer.sdp },
+                  staff_name: staffName,
+                },
+              })
+            );
           }
         };
 
-        ws.onopen = () => {
+        const sendCallRequest = () => {
           ws.send(JSON.stringify({ type: 'call_request', payload: { staff_name: staffName } }));
         };
+
+        ws.onopen = sendCallRequest;
+        if (ws.readyState === WebSocket.OPEN) {
+          sendCallRequest();
+        }
 
         ws.onmessage = async (ev) => {
           try {
@@ -254,7 +302,7 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
         setCallState('error');
       }
     },
-    [cleanup, role, setupPeerConnection]
+    [acquireMicStream, cleanup, createPeerConnection, getIceServers, role]
   );
 
   const answerCall = useCallback(
@@ -265,7 +313,6 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
       setCallState('connecting');
 
       if (!hasWebRtcSupport()) {
-        // Fallback for Expo Go native runtime: open web portal for live 2-way WebRTC audio
         setCallState('idle');
         setActiveJourneyId(null);
         await WebBrowser.openBrowserAsync('https://cove-arogyacare.vercel.app');
@@ -273,20 +320,13 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
       }
 
       try {
-        if (Platform.OS !== 'web') {
-          await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }).catch(() => {});
-        }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio:
-            Platform.OS === 'web'
-              ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-              : true,
-        });
+        const [stream, iceServers] = await Promise.all([acquireMicStream(), getIceServers()]);
         localStreamRef.current = stream;
 
+        // Create WebSocket and attach onmessage synchronously
         const ws = new WebSocket(getRtcWsUrl(journeyId, 'patient'));
         wsRef.current = ws;
-        const pc = await setupPeerConnection(stream, ws);
+        const pc = createPeerConnection(stream, ws, iceServers);
 
         ws.onmessage = async (ev) => {
           try {
@@ -303,7 +343,12 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
               if (ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: 'answer', payload: { sdp: answer } }));
+                ws.send(
+                  JSON.stringify({
+                    type: 'answer',
+                    payload: { sdp: { type: answer.type, sdp: answer.sdp } },
+                  })
+                );
               }
             } else if (msg.type === 'ice' && msg.payload?.candidate) {
               if (pc.remoteDescription) {
@@ -328,7 +373,7 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
         setCallState('error');
       }
     },
-    [cleanup, setupPeerConnection]
+    [acquireMicStream, cleanup, createPeerConnection, getIceServers]
   );
 
   const endCall = useCallback(() => {
