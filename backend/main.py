@@ -21,8 +21,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend.config import BASE_DIR, LATENCY_BUDGET_MS, settings
-from backend.db import db_session, init_db, today_str, utc_now_iso
+from backend.db import DB_INTEGRITY_ERRORS, db_backend_name, db_session, init_db, sync_medicore_to_db, today_str, utc_now_iso
 from backend.knowledge import knowledge_base
+from backend.medicore_client import medicore_client
 from backend.orchestrator import orchestrator, parse_flexible_dob
 from backend.privacy import mask_dict_values, mask_patient_record
 from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
@@ -127,7 +128,12 @@ def _split_tts_chunks(text: str) -> list[str]:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "hospital": settings.hospital_name, "assistant": settings.assistant_name}
+    return {
+        "status": "ok",
+        "hospital": settings.hospital_name,
+        "assistant": settings.assistant_name,
+        "database": db_backend_name(),
+    }
 
 
 @app.get("/api/config")
@@ -394,6 +400,162 @@ def hospital_overview() -> dict[str, Any]:
         "patients": patients,
         "failing_tools": sorted(fault_injector.failing_tools),
     }
+
+
+# ── MediCore External Hospital System Endpoints ─────────────────────────────
+
+class MediCoreAppointmentCreateReq(BaseModel):
+    patient_id: str
+    doctor_id: str
+    appointment_date: str
+    start_time: str
+    end_time: str | None = None
+    department: str | None = None
+    reason: str = "OPD Consultation"
+    notes: str = ""
+
+
+class MediCoreAppointmentUpdateReq(BaseModel):
+    status: str | None = None
+    appointment_date: str | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    cancellation_reason: str | None = None
+    notes: str | None = None
+
+
+class MediCoreWebhookReq(BaseModel):
+    event: str
+    table: str | None = None
+    record: dict[str, Any] = {}
+
+
+@app.get("/api/hospital/medicore/status")
+def medicore_status() -> dict[str, Any]:
+    bundle, source = medicore_client.fetch_bundle()
+    return {
+        "enabled": medicore_client.is_enabled(),
+        "web_url": medicore_client.web_url,
+        "supabase_url": medicore_client.supabase_url,
+        "source": source,
+        "last_synced_at": medicore_client.last_synced_at,
+        "last_sync_source": medicore_client.last_sync_source,
+        "last_error": medicore_client.last_error,
+        "counts": {k: len(v) for k, v in bundle.items()},
+    }
+
+
+@app.post("/api/hospital/medicore/sync")
+async def medicore_sync(replace_legacy: bool = True) -> dict[str, Any]:
+    with db_session() as conn:
+        summary = sync_medicore_to_db(conn, force_replace=replace_legacy)
+    log_audit(None, "MEDICORE_SYNC", "hospital_bridge", "INFO", summary)
+    await ws_hub.broadcast_supervisor("medicore_synced", summary)
+    return {"ok": True, **summary}
+
+
+@app.get("/api/hospital/medicore/doctors")
+def medicore_doctors() -> dict[str, Any]:
+    bundle, source = medicore_client.fetch_bundle()
+    return {"source": source, "doctors": bundle.get("doctors") or []}
+
+
+@app.get("/api/hospital/medicore/patients")
+def medicore_patients() -> dict[str, Any]:
+    bundle, source = medicore_client.fetch_bundle()
+    patients = [
+        {
+            "id": p.get("id"),
+            "patient_number": p.get("patient_number"),
+            "full_name": p.get("full_name"),
+            "gender": p.get("gender"),
+            "blood_group": p.get("blood_group"),
+            "phone_masked": f"***{str(p.get('phone') or '')[-4:]}" if p.get("phone") else "",
+            "known_allergies": p.get("known_allergies"),
+            "chronic_conditions": p.get("chronic_conditions"),
+        }
+        for p in (bundle.get("patients") or [])
+    ]
+    return {"source": source, "patients": patients}
+
+
+@app.get("/api/hospital/medicore/appointments")
+def medicore_appointments() -> dict[str, Any]:
+    bundle, source = medicore_client.fetch_bundle()
+    return {"source": source, "appointments": bundle.get("appointments") or []}
+
+
+@app.post("/api/hospital/medicore/appointments")
+async def medicore_create_appointment(req: MediCoreAppointmentCreateReq) -> dict[str, Any]:
+    end_time = req.end_time
+    if not end_time:
+        try:
+            h, m = [int(x) for x in req.start_time[:5].split(":")]
+            tot = h * 60 + m + 30
+            end_time = f"{(tot // 60) % 24:02d}:{tot % 60:02d}:00"
+        except Exception:
+            end_time = "09:30:00"
+    payload: dict[str, Any] = {
+        "patient_id": req.patient_id,
+        "doctor_id": req.doctor_id,
+        "appointment_date": req.appointment_date,
+        "start_time": f"{req.start_time[:5]}:00",
+        "end_time": end_time,
+        "reason": req.reason,
+        "status": "confirmed",
+        "notes": req.notes or "Created via Cove AI Bridge",
+    }
+    if req.department:
+        payload["department"] = req.department
+    created = medicore_client.create_appointment(payload)
+    with db_session() as conn:
+        sync_medicore_to_db(conn, force_replace=False)
+    log_audit(None, "MEDICORE_APPOINTMENT_CREATED", "hospital_bridge", "INFO", {"id": created.get("id")})
+    await ws_hub.broadcast_supervisor("medicore_appointment_created", {"appointment": created})
+    return {"ok": True, "appointment": created}
+
+
+@app.patch("/api/hospital/medicore/appointments/{appointment_id}")
+async def medicore_update_appointment(appointment_id: str, req: MediCoreAppointmentUpdateReq) -> dict[str, Any]:
+    payload = {k: v for k, v in req.model_dump().items() if v is not None}
+    if not payload:
+        raise HTTPException(status_code=400, detail="No fields provided to update")
+    updated = medicore_client.update_appointment(appointment_id, payload)
+    with db_session() as conn:
+        sync_medicore_to_db(conn, force_replace=False)
+    log_audit(None, "MEDICORE_APPOINTMENT_UPDATED", "hospital_bridge", "INFO", {"id": appointment_id, **payload})
+    await ws_hub.broadcast_supervisor("medicore_appointment_updated", {"appointment": updated})
+    return {"ok": True, "appointment": updated}
+
+
+@app.get("/api/hospital/medicore/beds")
+def medicore_beds() -> dict[str, Any]:
+    bundle, source = medicore_client.fetch_bundle()
+    beds = bundle.get("beds") or []
+    available = sum(1 for b in beds if (b.get("status") or "").lower() == "available")
+    occupied = sum(1 for b in beds if (b.get("status") or "").lower() == "occupied")
+    return {"source": source, "total": len(beds), "available": available, "occupied": occupied, "beds": beds}
+
+
+@app.get("/api/hospital/medicore/admissions")
+def medicore_admissions() -> dict[str, Any]:
+    bundle, source = medicore_client.fetch_bundle()
+    return {"source": source, "admissions": bundle.get("admissions") or []}
+
+
+@app.post("/api/hospital/medicore/webhook")
+async def medicore_webhook(
+    req: MediCoreWebhookReq,
+    x_webhook_secret: str | None = Header(default=None),
+) -> dict[str, Any]:
+    expected_secret = (os.getenv("COVE_WEBHOOK_SECRET") or "").strip()
+    if expected_secret and x_webhook_secret != expected_secret:
+        raise HTTPException(status_code=401, detail="Invalid webhook secret")
+    with db_session() as conn:
+        summary = sync_medicore_to_db(conn, force_replace=False)
+    log_audit(None, "MEDICORE_WEBHOOK", "medicore_hms", "INFO", {"event": req.event, "table": req.table})
+    await ws_hub.broadcast_supervisor("medicore_webhook", {"event": req.event, "table": req.table, "record": req.record, "sync": summary})
+    return {"ok": True, "synced": summary}
 
 
 @app.get("/api/escalations")
@@ -775,13 +937,16 @@ def register_user(req: RegisterReq) -> dict[str, Any]:
     uid = f"USR-{uuid.uuid4().hex[:6].upper()}"
     hashed = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
-    with db_session() as conn:
-        conn.execute(
-            "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
-            "VALUES (?, ?, ?, 'patient', 'Patient Portal', ?, ?, ?, ?)",
-            (uid, email, req.full_name.strip(), patient_id, digits, hashed, utc_now_iso()),
-        )
-        row = dict(conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone())
+    try:
+        with db_session() as conn:
+            conn.execute(
+                "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
+                "VALUES (?, ?, ?, 'patient', 'Patient Portal', ?, ?, ?, ?)",
+                (uid, email, req.full_name.strip(), patient_id, digits, hashed, utc_now_iso()),
+            )
+            row = dict(conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone())
+    except DB_INTEGRITY_ERRORS:
+        raise HTTPException(status_code=409, detail="An account with this email or phone already exists")
 
     user_public = _user_public_dict(row)
     token = _create_access_token(user_public)

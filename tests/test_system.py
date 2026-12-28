@@ -527,6 +527,60 @@ def test_medication_question_mid_booking_triggers_clinical_boundary():
     assert followup["escalation"] is not None
 
 
+def test_postgres_sql_translator_and_compat_row():
+    from backend.db import _CompatRow, translate_sql_for_postgres
+
+    q1 = translate_sql_for_postgres("INSERT OR IGNORE INTO doctor_slots VALUES (?, ?, 'AVAILABLE')")
+    assert q1 == "INSERT INTO doctor_slots VALUES (%s, %s, 'AVAILABLE') ON CONFLICT DO NOTHING"
+
+    q2 = translate_sql_for_postgres("SELECT * FROM journeys WHERE intent = 'How can I help?' AND journey_id = ?")
+    assert q2 == "SELECT * FROM journeys WHERE intent = 'How can I help?' AND journey_id = %s"
+
+    row = _CompatRow({"patient_id": "PAT-1001", "full_name": "Rohan Kulkarni"}, ["PAT-1001", "Rohan Kulkarni"])
+    assert row["patient_id"] == "PAT-1001"
+    assert row[0] == "PAT-1001"
+    assert row[1] == "Rohan Kulkarni"
+    assert dict(row) == {"patient_id": "PAT-1001", "full_name": "Rohan Kulkarni"}
+
+    with TestClient(app) as client:
+        h = client.get("/api/health").json()
+        assert h["status"] == "ok"
+        assert h["database"] == "sqlite"
+
+
+def test_medicore_hospital_endpoints_and_sync():
+    with TestClient(app) as client:
+        status = client.get("/api/hospital/medicore/status")
+        assert status.status_code == 200
+        s_data = status.json()
+        assert s_data["web_url"] == "https://medicore-five-woad.vercel.app"
+        assert s_data["counts"]["doctors"] == 8
+        assert s_data["counts"]["patients"] == 20
+        assert s_data["counts"]["beds"] == 25
+
+        docs = client.get("/api/hospital/medicore/doctors").json()
+        assert len(docs["doctors"]) == 8
+        assert any(d["doctor_number"] == "DOC-0201" for d in docs["doctors"])
+
+        beds = client.get("/api/hospital/medicore/beds").json()
+        assert beds["total"] == 25
+
+        sync_res = client.post("/api/hospital/medicore/sync?replace_legacy=true")
+        assert sync_res.status_code == 200
+        sync_data = sync_res.json()
+        assert sync_data["ok"] is True
+        assert sync_data["doctors"] == 8
+        assert sync_data["patients"] == 20
+
+        overview = client.get("/api/hospital/overview").json()
+        assert len(overview["doctors"]) == 8
+        assert any(d["doctor_id"] == "DOC-0201" for d in overview["doctors"])
+
+        wh = client.post("/api/hospital/medicore/webhook", json={"event": "appointment.updated", "table": "appointments", "record": {}})
+        assert wh.status_code == 200
+        assert wh.json()["ok"] is True
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50

@@ -65,10 +65,16 @@ export function useAshaVoice() {
   const calibratingUntilRef = useRef(0);
   const isRecordingRef = useRef(false);
   const journeyIdRef = useRef<string | null>(null);
+  const hasStartedCurrentPlaybackRef = useRef(false);
+  const playbackSessionRef = useRef(0);
 
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
     isMeteringEnabled: true,
+    android: {
+      ...RecordingPresets.HIGH_QUALITY.android,
+      audioSource: 'voice_communication',
+    },
   });
   const recorderState = useAudioRecorderState(recorder, 100);
   const player = useAudioPlayer(null, { updateInterval: 120 });
@@ -172,12 +178,26 @@ export function useAshaVoice() {
       if (isCallActiveRef.current && orbStatusRef.current === 'idle') {
         void startRecordingTurn();
       }
-    }, 450);
+    }, 600);
   }, [startRecordingTurn]);
 
-  // Detect ElevenLabs MP3 playback completion cleanly -> auto-relisten if call active
+  // Track when the CURRENT TTS clip actually begins playing, so a stale didJustFinish
+  // from the previous turn can never prematurely start the mic while Asha is speaking.
   useEffect(() => {
-    if (orbStatus === 'speaking' && playerStatus.didJustFinish && !playerStatus.playing) {
+    if (orbStatus === 'speaking' && playerStatus.playing) {
+      hasStartedCurrentPlaybackRef.current = true;
+    }
+  }, [orbStatus, playerStatus.playing]);
+
+  // Detect ElevenLabs MP3 playback completion cleanly -> auto-relisten after echo decay
+  useEffect(() => {
+    if (
+      orbStatus === 'speaking' &&
+      hasStartedCurrentPlaybackRef.current &&
+      playerStatus.didJustFinish &&
+      !playerStatus.playing
+    ) {
+      hasStartedCurrentPlaybackRef.current = false;
       void scheduleAutoRelisten();
     }
   }, [playerStatus.didJustFinish, playerStatus.playing, orbStatus, scheduleAutoRelisten]);
@@ -188,6 +208,10 @@ export function useAshaVoice() {
         await scheduleAutoRelisten();
         return;
       }
+
+      // Reset playback-started guard BEFORE switching orbStatus to 'speaking'
+      hasStartedCurrentPlaybackRef.current = false;
+      const mySession = ++playbackSessionRef.current;
 
       // Stop mic recording completely while Asha speaks so loudspeaker output never echoes into mic
       if (isRecordingRef.current) {
@@ -215,6 +239,7 @@ export function useAshaVoice() {
 
       try {
         const mp3Buffer = await coveApi.synthesizeTtsBytes(spoken, language);
+        if (playbackSessionRef.current !== mySession) return;
         try {
           currentTtsFileRef.current?.delete();
         } catch {
@@ -225,19 +250,25 @@ export function useAshaVoice() {
         await cacheFile.write(new Uint8Array(mp3Buffer));
         currentTtsFileRef.current = cacheFile;
 
+        if (playbackSessionRef.current !== mySession) return;
         player.replace(cacheFile.uri);
         player.play();
       } catch {
+        if (playbackSessionRef.current !== mySession) return;
         // Fallback to native device TTS if ElevenLabs isn't configured or offline
         Speech.speak(spoken, {
           language: language === 'hi' ? 'hi-IN' : 'en-IN',
           rate: 0.98,
           onDone: () => {
-            void scheduleAutoRelisten();
+            if (playbackSessionRef.current === mySession) {
+              void scheduleAutoRelisten();
+            }
           },
           onStopped: () => setOrbStatus('idle'),
           onError: () => {
-            void scheduleAutoRelisten();
+            if (playbackSessionRef.current === mySession) {
+              void scheduleAutoRelisten();
+            }
           },
         });
       }
@@ -445,7 +476,10 @@ export function useAshaVoice() {
             speaker: 'assistant',
             text: response.reply,
             language: response.language,
-            latencyMs: response.latency_ms,
+            latencyMs:
+              response.latency?.orchestration_ms ??
+              response.latency?.total_ms ??
+              response.latency_ms,
             citations: response.citations,
             toolCalls: response.tool_calls,
             timestamp: new Date().toISOString(),
@@ -527,7 +561,7 @@ export function useAshaVoice() {
       return;
     }
 
-    const startThreshold = Math.min(-18, Math.max(-42, noiseFloorDbRef.current + 8));
+    const startThreshold = Math.min(-16, Math.max(-38, noiseFloorDbRef.current + 10));
 
     if (!speechDetectedRef.current) {
       if (db < startThreshold && db > -120) {
@@ -563,7 +597,7 @@ export function useAshaVoice() {
         if (orbStatusRef.current === 'listening') {
           void stopRecordingAndSend();
         }
-      }, 950);
+      }, 850);
     }
   }, [orbStatus, recorderState.metering, stopRecordingAndSend]);
 
