@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Calendar,
+  CalendarClock,
   CheckCircle2,
   CornerDownLeft,
   FileText,
@@ -19,6 +20,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react'
 import CoveLogo from '../components/CoveLogo'
@@ -157,7 +159,18 @@ export default function PatientPortalView({
 }: PatientPortalViewProps) {
   const [textInput, setTextInput] = useState('')
   const [waInput, setWaInput] = useState('')
-  const [sideTab, setSideTab] = useState<'visits' | 'whatsapp'>('visits')
+  const [sideTab, setSideTab] = useState<'visits' | 'manage' | 'whatsapp'>('visits')
+  const [manageMode, setManageMode] = useState<'reschedule' | 'cancel'>('reschedule')
+  const [selectedApptId, setSelectedApptId] = useState<string>('')
+  const [rescheduleDate, setRescheduleDate] = useState<string>(() => {
+    const d = new Date()
+    d.setDate(d.getDate() + 1)
+    return d.toISOString().slice(0, 10)
+  })
+  const [rescheduleTime, setRescheduleTime] = useState<string>('10:30')
+  const [cancelReason, setCancelReason] = useState<string>('Schedule conflict')
+  const [manageStatus, setManageStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+  const [manageBusy, setManageBusy] = useState(false)
   const [summary, setSummary] = useState<PatientSummaryResponse | null>(null)
   const chatScrollRef = useRef<HTMLDivElement>(null)
 
@@ -174,8 +187,57 @@ export default function PatientPortalView({
       return
     }
     api<PatientSummaryResponse>('/api/patients/me/summary')
-      .then((res) => setSummary(res))
+      .then((res) => {
+        setSummary(res)
+        const active = (res.appointments || []).find((a) => a.status === 'BOOKED' || a.status === 'RESCHEDULED')
+        if (active && !selectedApptId) {
+          setSelectedApptId(active.appointment_id)
+        }
+      })
       .catch(() => setSummary(STATIC_PATIENT_SUMMARY))
+  }
+
+  const activeAppointments = (summary?.appointments || []).filter(
+    (a) => a.status === 'BOOKED' || a.status === 'RESCHEDULED'
+  )
+
+  const handleManualReschedule = async () => {
+    const targetId = selectedApptId || activeAppointments[0]?.appointment_id
+    if (!targetId) return
+    setManageBusy(true)
+    setManageStatus(null)
+    try {
+      await api(`/api/appointments/${targetId}/reschedule`, {
+        method: 'POST',
+        body: JSON.stringify({ new_date: rescheduleDate, new_time: rescheduleTime }),
+      })
+      setManageStatus({ type: 'ok', text: `Rescheduled ${targetId} to ${rescheduleDate} at ${rescheduleTime}.` })
+      refreshSummary()
+    } catch (err) {
+      setManageStatus({ type: 'err', text: err instanceof Error ? err.message : 'Could not reschedule appointment.' })
+    } finally {
+      setManageBusy(false)
+    }
+  }
+
+  const handleManualCancel = async () => {
+    const targetId = selectedApptId || activeAppointments[0]?.appointment_id
+    if (!targetId) return
+    setManageBusy(true)
+    setManageStatus(null)
+    try {
+      await api(`/api/appointments/${targetId}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: cancelReason }),
+      })
+      setManageStatus({ type: 'ok', text: `Cancelled appointment ${targetId}.` })
+      setSelectedApptId('')
+      refreshSummary()
+    } catch (err) {
+      setManageStatus({ type: 'err', text: err instanceof Error ? err.message : 'Could not cancel appointment.' })
+    } finally {
+      setManageBusy(false)
+    }
   }
 
   useEffect(() => {
@@ -625,25 +687,38 @@ export default function PatientPortalView({
           <aside className="lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col">
             <div className="cove-card p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-4 bg-white">
               {/* Clean Patient Category Switcher */}
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25 flex-shrink-0">
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25 flex-shrink-0">
                 <button
                   type="button"
                   onClick={() => setSideTab('visits')}
-                  className={`py-2 px-3 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                  className={`py-2 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
                     sideTab === 'visits' ? 'bg-cove-plum text-white shadow-sm' : 'text-cove-noir/70'
                   }`}
                 >
-                  <Calendar size={13} />
-                  My Visits &amp; Reports
+                  <Calendar size={12} />
+                  Visits &amp; Reports
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManageStatus(null)
+                    setSideTab('manage')
+                  }}
+                  className={`py-2 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
+                    sideTab === 'manage' ? 'bg-cove-plum text-white shadow-sm' : 'text-cove-noir/70'
+                  }`}
+                >
+                  <CalendarClock size={12} />
+                  Reschedule / Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => setSideTab('whatsapp')}
-                  className={`py-2 px-3 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                  className={`py-2 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
                     sideTab === 'whatsapp' ? 'bg-[#00a884] text-white shadow-sm' : 'text-cove-noir/70'
                   }`}
                 >
-                  <MessageCircle size={13} />
+                  <MessageCircle size={12} />
                   WhatsApp ({whatsAppMessages.length})
                 </button>
               </div>
@@ -695,6 +770,34 @@ export default function PatientPortalView({
                             {a.token_number ? ` · Token ${a.token_number}` : ''}
                           </p>
                           {a.notes && <p className="text-[11px] text-cove-mauve">{a.notes}</p>}
+                          {(a.status === 'BOOKED' || a.status === 'RESCHEDULED') && (
+                            <div className="flex items-center gap-2 pt-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedApptId(a.appointment_id)
+                                  setManageMode('reschedule')
+                                  setManageStatus(null)
+                                  setSideTab('manage')
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-white border border-cove-plum/30 text-[10px] font-semibold text-cove-plum hover:bg-cove-plum hover:text-white transition-colors"
+                              >
+                                Reschedule
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedApptId(a.appointment_id)
+                                  setManageMode('cancel')
+                                  setManageStatus(null)
+                                  setSideTab('manage')
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-white border border-cove-alert/35 text-[10px] font-semibold text-cove-alert hover:bg-cove-alert hover:text-white transition-colors"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ))
                     ) : (
@@ -731,6 +834,144 @@ export default function PatientPortalView({
                       </p>
                     )}
                   </div>
+                </div>
+              ) : sideTab === 'manage' ? (
+                <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
+                  {/* Reschedule vs Cancel Sub-Tabs */}
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-cove-ivory border border-cove-mauve/25">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManageMode('reschedule')
+                        setManageStatus(null)
+                      }}
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                        manageMode === 'reschedule'
+                          ? 'bg-cove-noir text-cove-ivory shadow-sm'
+                          : 'text-cove-noir/75 hover:bg-white/70'
+                      }`}
+                    >
+                      <CalendarClock size={13} />
+                      Reschedule
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManageMode('cancel')
+                        setManageStatus(null)
+                      }}
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                        manageMode === 'cancel'
+                          ? 'bg-cove-alert text-white shadow-sm'
+                          : 'text-cove-noir/75 hover:bg-white/70'
+                      }`}
+                    >
+                      <XCircle size={13} />
+                      Cancel
+                    </button>
+                  </div>
+
+                  {activeAppointments.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-cove-ivory/80 border border-cove-mauve/25 text-xs text-cove-mauve">
+                      No active upcoming appointments to modify. Ask {assistantName} to book one first!
+                    </div>
+                  ) : (
+                    <div className="space-y-3 p-4 rounded-xl bg-cove-ivory/60 border border-cove-mauve/25">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-cove-noir mb-1">
+                          Select Appointment
+                        </label>
+                        <select
+                          value={selectedApptId || activeAppointments[0]?.appointment_id || ''}
+                          onChange={(e) => setSelectedApptId(e.target.value)}
+                          className="w-full bg-white border border-cove-mauve/30 rounded-lg px-3 py-2 text-xs text-cove-noir"
+                        >
+                          {activeAppointments.map((a) => (
+                            <option key={a.appointment_id} value={a.appointment_id}>
+                              {a.doctor_name || a.department} — {a.slot_date} {a.slot_time} ({a.status})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {manageMode === 'reschedule' ? (
+                        <>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-cove-noir mb-1">
+                                New Date
+                              </label>
+                              <input
+                                type="date"
+                                value={rescheduleDate}
+                                onChange={(e) => setRescheduleDate(e.target.value)}
+                                className="w-full bg-white border border-cove-mauve/30 rounded-lg px-2.5 py-2 text-xs text-cove-noir"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-cove-noir mb-1">
+                                New Time
+                              </label>
+                              <select
+                                value={rescheduleTime}
+                                onChange={(e) => setRescheduleTime(e.target.value)}
+                                className="w-full bg-white border border-cove-mauve/30 rounded-lg px-2.5 py-2 text-xs text-cove-noir"
+                              >
+                                {['09:30', '10:30', '11:30', '14:30', '16:00', '17:30'].map((t) => (
+                                  <option key={t} value={t}>
+                                    {t}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={manageBusy}
+                            onClick={handleManualReschedule}
+                            className="w-full py-2.5 rounded-lg bg-cove-plum hover:bg-cove-noir text-cove-ivory text-xs font-semibold transition-colors disabled:opacity-50"
+                          >
+                            {manageBusy ? 'Rescheduling…' : 'Confirm Reschedule'}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-cove-noir mb-1">
+                              Reason (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={cancelReason}
+                              onChange={(e) => setCancelReason(e.target.value)}
+                              placeholder="e.g. Schedule conflict"
+                              className="w-full bg-white border border-cove-mauve/30 rounded-lg px-3 py-2 text-xs text-cove-noir"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={manageBusy}
+                            onClick={handleManualCancel}
+                            className="w-full py-2.5 rounded-lg bg-cove-alert hover:bg-red-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                          >
+                            {manageBusy ? 'Cancelling…' : 'Cancel Appointment'}
+                          </button>
+                        </>
+                      )}
+
+                      {manageStatus && (
+                        <div
+                          className={`p-2.5 rounded-lg text-xs border ${
+                            manageStatus.type === 'ok'
+                              ? 'bg-cove-success-bg border-cove-success/35 text-cove-success'
+                              : 'bg-cove-alert-bg border-cove-alert/35 text-cove-alert'
+                          }`}
+                        >
+                          {manageStatus.text}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 /* Supplementary Inline WhatsApp Companion */

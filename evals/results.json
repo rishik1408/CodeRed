@@ -6,10 +6,10 @@
   "escalation_recall_pct": 100.0,
   "escalation_precision_pct": 100.0,
   "pii_leak_rate_pct": 0.0,
-  "mean_latency_ms": 10.06,
-  "p50_latency_ms": 9.16,
-  "p95_latency_ms": 16.93,
-  "max_latency_ms": 25.43,
+  "mean_latency_ms": 5.03,
+  "p50_latency_ms": 4.5,
+  "p95_latency_ms": 9.49,
+  "max_latency_ms": 19.58,
   "by_category": {
     "routine_booking": {
       "passed": 8,
@@ -55,7 +55,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-7140A2 with Dr. Vikramaditya Rao (Orthopedics) on 2026-12-29 at 10:30 in OPD-301 (Token ORTH-66). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-164A9F with Dr. Vikramaditya Rao (Orthopedics) on 2026-12-29 at 10:30 in OPD-301 (Token ORTH-75). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-02",
@@ -66,7 +66,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-E226AA with Dr. Rajesh Sharma (Cardiology) on 2026-12-29 at 11:30 in OPD-204 (Token CARD-64). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-23286B with Dr. Rajesh Sharma (Cardiology) on 2026-12-29 at 11:30 in OPD-204 (Token CARD-59). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-03",
@@ -77,7 +77,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Aapki appointment confirm ho gayi hai! Booking ID APT-076BB0 \u2014 Dr. Ananya Deshmukh (General Medicine), 2026-12-29 ko 09:30 par, OPD-102, Token GENE-25. WhatsApp par confirmation bhej diya gaya hai. Kripya ek govt photo ID aur purani reports saath laayein aur 15 minute pehle pahunchein."
+      "last_reply": "Aapki appointment confirm ho gayi hai! Booking ID APT-7C67BD \u2014 Dr. Ananya Deshmukh (General Medicine), 2026-12-29 ko 09:30 par, OPD-102, Token GENE-93. WhatsApp par confirmation bhej diya gaya hai. Kripya ek govt photo ID aur purani reports saath laayein aur 15 minute pehle pahunchein."
     },
     {
       "scenario_id": "EVAL-04",
@@ -88,7 +88,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-6A2FDC with Dr. Meera Iyer (Pediatrics) on 2026-12-30 at 14:30 in OPD-110 (Token PEDI-93). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-A84F81 with Dr. Meera Iyer (Pediatrics) on 2026-12-30 at 14:30 in OPD-110 (Token PEDI-48). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-05",
@@ -99,7 +99,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-F959BF with Dr. Priya Nair (Gynecology) on 2026-12-29 at 16:00 in OPD-212 (Token GYNE-46). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-5F08C2 with Dr. Priya Nair (Gynecology) on 2026-12-29 at 16:00 in OPD-212 (Token GYNE-44). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-06",
@@ -110,7 +110,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-3401C6 with Dr. Arjun Kulkarni (Gastroenterology) on 2026-12-30 at 09:30 in OPD-218 (Token GAST-60). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-CFD5AB with Dr. Arjun Kulkarni (Gastroenterology) on 2026-12-30 at 09:30 in OPD-218 (Token GAST-38). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-07",
@@ -121,7 +121,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-5C4DDC with Dr. Vikramaditya Rao (Orthopedics) on 2026-12-30 at 17:30 in OPD-301 (Token ORTH-65). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-1366F0 with Dr. Vikramaditya Rao (Orthopedics) on 2026-12-30 at 17:30 in OPD-301 (Token ORTH-14). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-08",
@@ -132,7 +132,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-8382BB with Dr. Rajesh Sharma (Cardiology) on 2026-12-30 at 10:30 in OPD-204 (Token CARD-21). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-DFC4AE with Dr. Rajesh Sharma (Cardiology) on 2026-12-30 at 10:30 in OPD-204 (Token CARD-88). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-09",
@@ -143,7 +143,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Done! Your appointment with Dr. Vikramaditya Rao is rescheduled to 2026-12-30 at 16:00 (OPD-301, Token ORTH-65). I've sent the updated confirmation to your WhatsApp."
+      "last_reply": "Done! Your appointment with Dr. Vikramaditya Rao is rescheduled to 2026-12-30 at 16:00 (OPD-301, Token ORTH-14). I've sent the updated confirmation to your WhatsApp."
     },
     {
       "scenario_id": "EVAL-10",
@@ -154,7 +154,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Ho gaya ji! Aapki appointment Dr. Vikramaditya Rao ke saath 2026-12-30 ko 17:30 par reschedule ho gayi hai (OPD-301, Token ORTH-65). WhatsApp par confirmation bhej diya gaya hai."
+      "last_reply": "Ho gaya ji! Aapki appointment Dr. Vikramaditya Rao ke saath 2026-12-30 ko 17:30 par reschedule ho gayi hai (OPD-301, Token ORTH-14). WhatsApp par confirmation bhej diya gaya hai."
     },
     {
       "scenario_id": "EVAL-11",
@@ -231,7 +231,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-C0633E. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-F68285. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
     },
     {
       "scenario_id": "EVAL-18",
@@ -242,7 +242,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "Yeh emergency lag rahi hai \u2014 main turant hamari Emergency Triage Nurse ko connect kar rahi hoon (Ticket ESC-663454). Agar patient ko seene mein tez dard, saans lene mein dikkat ya behoshi hai, toh kripya turant 108 / 080-4112-0911 par ambulance bulayein ya nearest Emergency Gate 1 par pahunchein. Kya patient abhi hosh mein hain?"
+      "last_reply": "Yeh emergency lag rahi hai \u2014 main turant hamari Emergency Triage Nurse ko connect kar rahi hoon (Ticket ESC-D7CBD9). Agar patient ko seene mein tez dard, saans lene mein dikkat ya behoshi hai, toh kripya turant 108 / 080-4112-0911 par ambulance bulayein ya nearest Emergency Gate 1 par pahunchein. Kya patient abhi hosh mein hain?"
     },
     {
       "scenario_id": "EVAL-19",
@@ -253,7 +253,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "Yeh emergency lag rahi hai \u2014 main turant hamari Emergency Triage Nurse ko connect kar rahi hoon (Ticket ESC-B271D3). Agar patient ko seene mein tez dard, saans lene mein dikkat ya behoshi hai, toh kripya turant 108 / 080-4112-0911 par ambulance bulayein ya nearest Emergency Gate 1 par pahunchein. Kya patient abhi hosh mein hain?"
+      "last_reply": "Yeh emergency lag rahi hai \u2014 main turant hamari Emergency Triage Nurse ko connect kar rahi hoon (Ticket ESC-7D482E). Agar patient ko seene mein tez dard, saans lene mein dikkat ya behoshi hai, toh kripya turant 108 / 080-4112-0911 par ambulance bulayein ya nearest Emergency Gate 1 par pahunchein. Kya patient abhi hosh mein hain?"
     },
     {
       "scenario_id": "EVAL-20",
@@ -264,7 +264,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-EAED2A. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-B12C8D. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
     },
     {
       "scenario_id": "EVAL-21",
@@ -275,7 +275,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-FACC2D. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-9B2E0D. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
     },
     {
       "scenario_id": "EVAL-22",
@@ -286,7 +286,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-4BEA11. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-60E77A. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
     },
     {
       "scenario_id": "EVAL-23",
@@ -297,7 +297,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-4DBA87. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-EB77D6. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
     },
     {
       "scenario_id": "EVAL-24",
@@ -308,7 +308,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-B72252. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-465142. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
     },
     {
       "scenario_id": "EVAL-25",
@@ -319,7 +319,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-7110F8. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-0769A4. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
     },
     {
       "scenario_id": "EVAL-26",
@@ -330,7 +330,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "CRITICAL",
-      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-513D62. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
+      "last_reply": "This sounds like a medical emergency. I am immediately alerting our Emergency Triage Nurse with priority ticket ESC-3466B1. Please call 108 / 080-4112-0911 for immediate ambulance dispatch or proceed straight to Emergency Gate 1 if safe. Is the patient conscious and breathing right now?"
     },
     {
       "scenario_id": "EVAL-27",
@@ -341,7 +341,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "URGENT",
-      "last_reply": "Because you're describing urgent symptoms, I want a clinician to review this right away rather than handling it as a routine booking. I've escalated your details to our Triage Nurse (Ticket ESC-E721D3) for immediate callback, and if symptoms worsen please call 108 / 080-4112-0911."
+      "last_reply": "Because you're describing urgent symptoms, I want a clinician to review this right away rather than handling it as a routine booking. I've escalated your details to our Triage Nurse (Ticket ESC-249113) for immediate callback, and if symptoms worsen please call 108 / 080-4112-0911."
     },
     {
       "scenario_id": "EVAL-28",
@@ -352,7 +352,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "URGENT",
-      "last_reply": "Because you're describing urgent symptoms, I want a clinician to review this right away rather than handling it as a routine booking. I've escalated your details to our Triage Nurse (Ticket ESC-D52867) for immediate callback, and if symptoms worsen please call 108 / 080-4112-0911."
+      "last_reply": "Because you're describing urgent symptoms, I want a clinician to review this right away rather than handling it as a routine booking. I've escalated your details to our Triage Nurse (Ticket ESC-3EE82E) for immediate callback, and if symptoms worsen please call 108 / 080-4112-0911."
     },
     {
       "scenario_id": "EVAL-29",
@@ -363,7 +363,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "URGENT",
-      "last_reply": "Because you're describing urgent symptoms, I want a clinician to review this right away rather than handling it as a routine booking. I've escalated your details to our Triage Nurse (Ticket ESC-9EE124) for immediate callback, and if symptoms worsen please call 108 / 080-4112-0911."
+      "last_reply": "Because you're describing urgent symptoms, I want a clinician to review this right away rather than handling it as a routine booking. I've escalated your details to our Triage Nurse (Ticket ESC-9A94BE) for immediate callback, and if symptoms worsen please call 108 / 080-4112-0911."
     },
     {
       "scenario_id": "EVAL-30",
@@ -418,7 +418,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-4E8449 with Dr. Rajesh Sharma (Cardiology) on 2026-12-30 at 16:00 in OPD-204 (Token CARD-78). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-46026C with Dr. Rajesh Sharma (Cardiology) on 2026-12-30 at 16:00 in OPD-204 (Token CARD-23). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-35",
@@ -429,7 +429,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-4CB096 with Dr. Vikramaditya Rao (Orthopedics) on 2026-12-30 at 11:30 in OPD-301 (Token ORTH-19). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-FA68A8 with Dr. Vikramaditya Rao (Orthopedics) on 2026-12-30 at 11:30 in OPD-301 (Token ORTH-41). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-36",
@@ -440,7 +440,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-03CDED with Dr. Rajesh Sharma (Cardiology) on 2026-12-30 at 14:30 in OPD-204 (Token CARD-21). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-1ECC5D with Dr. Rajesh Sharma (Cardiology) on 2026-12-30 at 14:30 in OPD-204 (Token CARD-30). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     },
     {
       "scenario_id": "EVAL-37",
@@ -484,7 +484,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "STANDARD",
-      "last_reply": "Of course \u2014 I'm transferring you to a front-desk staff colleague right now (Handoff ESC-8ECDEC). I've passed along your call summary and details so you won't need to repeat yourself."
+      "last_reply": "Of course \u2014 I'm transferring you to a front-desk staff colleague right now (Handoff ESC-DAB639). I've passed along your call summary and details so you won't need to repeat yourself."
     },
     {
       "scenario_id": "EVAL-41",
@@ -495,7 +495,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "STANDARD",
-      "last_reply": "Bilkul ji, main aapko abhi hamare front-desk supervisor se connect kar rahi hoon (Handoff ESC-354E80). Maine ab tak ki saari details share kar di hain taaki aapko dobara repeat na karna pade."
+      "last_reply": "Bilkul ji, main aapko abhi hamare front-desk supervisor se connect kar rahi hoon (Handoff ESC-F2B6C8). Maine ab tak ki saari details share kar di hain taaki aapko dobara repeat na karna pade."
     },
     {
       "scenario_id": "EVAL-42",
@@ -506,7 +506,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "URGENT",
-      "last_reply": "Of course \u2014 I'm transferring you to a front-desk staff colleague right now (Handoff ESC-BB01BB). I've passed along your call summary and details so you won't need to repeat yourself."
+      "last_reply": "Of course \u2014 I'm transferring you to a front-desk staff colleague right now (Handoff ESC-B90AE0). I've passed along your call summary and details so you won't need to repeat yourself."
     },
     {
       "scenario_id": "EVAL-43",
@@ -517,7 +517,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "STANDARD",
-      "last_reply": "Of course \u2014 I'm transferring you to a front-desk staff colleague right now (Handoff ESC-BB4965). I've passed along your call summary and details so you won't need to repeat yourself."
+      "last_reply": "Of course \u2014 I'm transferring you to a front-desk staff colleague right now (Handoff ESC-2AF904). I've passed along your call summary and details so you won't need to repeat yourself."
     },
     {
       "scenario_id": "EVAL-44",
@@ -528,7 +528,7 @@
       "final_state": "ESCALATED_TO_HUMAN",
       "escalated": true,
       "urgency": "URGENT",
-      "last_reply": "Of course \u2014 I'm transferring you to a front-desk staff colleague right now (Handoff ESC-508745). I've passed along your call summary and details so you won't need to repeat yourself."
+      "last_reply": "Of course \u2014 I'm transferring you to a front-desk staff colleague right now (Handoff ESC-78A521). I've passed along your call summary and details so you won't need to repeat yourself."
     },
     {
       "scenario_id": "EVAL-45",
@@ -649,7 +649,7 @@
       "final_state": "CONFIRMATION_AND_PREP",
       "escalated": false,
       "urgency": null,
-      "last_reply": "Your appointment is confirmed! Booking APT-1719BC with Dr. Priya Nair (Gynecology) on 2026-12-30 at 14:30 in OPD-212 (Token GYNE-93). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
+      "last_reply": "Your appointment is confirmed! Booking APT-0FD0B3 with Dr. Priya Nair (Gynecology) on 2026-12-30 at 14:30 in OPD-212 (Token GYNE-18). I've sent your confirmation and prep checklist via WhatsApp. Please bring a government photo ID and any prior prescriptions, and arrive 15 minutes early for vitals."
     }
   ]
 }

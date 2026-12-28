@@ -28,7 +28,15 @@ from backend.orchestrator import orchestrator, parse_flexible_dob
 from backend.privacy import mask_dict_values, mask_patient_record
 from backend.state_machine import WORKFLOW_STAGES, JourneyState, transition_state
 from backend.synthetic_data import get_demo_scenarios as load_demo_scenarios, get_hospital_profile
-from backend.tools import fault_injector, log_audit, lookup_patient, register_patient, send_patient_notification
+from backend.tools import (
+    cancel_appointment,
+    fault_injector,
+    log_audit,
+    lookup_patient,
+    register_patient,
+    reschedule_appointment,
+    send_patient_notification,
+)
 from backend.telegram_bot import telegram_bot
 from backend.voice import (
     PRESET_VOICES,
@@ -1347,6 +1355,65 @@ def get_my_patient_summary(authorization: str | None = Header(default=None)) -> 
         "reports_and_billing": reports,
         "notifications": notifs,
     }
+
+
+class ManualRescheduleReq(BaseModel):
+    new_date: str
+    new_time: str
+
+
+class ManualCancelReq(BaseModel):
+    reason: str = "Patient requested cancellation"
+
+
+@app.post("/api/appointments/{appointment_id}/reschedule")
+async def manual_reschedule_appointment(
+    appointment_id: str,
+    req: ManualRescheduleReq,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    with db_session() as conn:
+        existing = conn.execute(
+            "SELECT * FROM appointments WHERE appointment_id = ?",
+            (appointment_id,),
+        ).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    if authorization:
+        claims = _decode_token(authorization)
+        if claims.get("role") == "patient" and claims.get("patient_id") != existing["patient_id"]:
+            raise HTTPException(status_code=403, detail="Cannot modify another patient's appointment")
+
+    res = reschedule_appointment(appointment_id=appointment_id, new_date=req.new_date.strip(), new_time=req.new_time.strip())
+    if not res.get("ok"):
+        raise HTTPException(status_code=409 if res.get("error") == "SLOT_CONFLICT" else 400, detail=res.get("message") or res.get("error") or "Unable to reschedule")
+    await ws_hub.broadcast_supervisor("appointment_updated", res["appointment"])
+    return res
+
+
+@app.post("/api/appointments/{appointment_id}/cancel")
+async def manual_cancel_appointment(
+    appointment_id: str,
+    req: ManualCancelReq,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    with db_session() as conn:
+        existing = conn.execute(
+            "SELECT * FROM appointments WHERE appointment_id = ?",
+            (appointment_id,),
+        ).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    if authorization:
+        claims = _decode_token(authorization)
+        if claims.get("role") == "patient" and claims.get("patient_id") != existing["patient_id"]:
+            raise HTTPException(status_code=403, detail="Cannot cancel another patient's appointment")
+
+    res = cancel_appointment(appointment_id=appointment_id, reason=req.reason.strip() or "Patient requested cancellation")
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Unable to cancel")
+    await ws_hub.broadcast_supervisor("appointment_updated", {"appointment_id": appointment_id, "status": "CANCELLED"})
+    return res
 
 
 @app.get("/api/patients")
