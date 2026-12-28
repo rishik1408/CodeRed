@@ -1,4 +1,4 @@
-"""Client and sync adapter for the external MediCore Hospital Management System (Supabase REST/Auth)."""
+"""Client and sync adapter for the external MediCore Hospital Management System."""
 
 from __future__ import annotations
 
@@ -30,8 +30,33 @@ def _is_truthy(val: str | None, default: bool = True) -> bool:
     return val.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _unwrap_list(data: Any, key: str) -> list[dict[str, Any]]:
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        val = data.get(key)
+        if isinstance(val, list):
+            return val
+        val2 = data.get("data")
+        if isinstance(val2, list):
+            return val2
+    return []
+
+
+def _unwrap_obj(data: Any, key: str) -> dict[str, Any]:
+    if isinstance(data, list) and data:
+        return data[0] if isinstance(data[0], dict) else {}
+    if isinstance(data, dict):
+        if isinstance(data.get(key), dict):
+            return data[key]
+        if isinstance(data.get("data"), dict):
+            return data["data"]
+        return data
+    return {}
+
+
 class MediCoreClient:
-    """Thread-safe REST + Auth client for MediCore's Supabase backend."""
+    """Thread-safe client for MediCore's Integration API with Supabase REST fallback."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -44,6 +69,10 @@ class MediCoreClient:
     @property
     def web_url(self) -> str:
         return (os.getenv("MEDICORE_WEB_URL") or DEFAULT_MEDICORE_WEB_URL).strip().rstrip("/")
+
+    @property
+    def integration_api_key(self) -> str:
+        return (os.getenv("MEDICORE_INTEGRATION_API_KEY") or "").strip()
 
     @property
     def supabase_url(self) -> str:
@@ -63,6 +92,35 @@ class MediCoreClient:
 
     def is_enabled(self) -> bool:
         return _is_truthy(os.getenv("MEDICORE_ENABLED"), default=True)
+
+    # ── MediCore Integration API (/api/integration/*) ───────────────────────────
+
+    def _integration_request(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+    ) -> Any:
+        api_key = self.integration_api_key
+        if not api_key:
+            raise RuntimeError("MEDICORE_INTEGRATION_API_KEY is not configured")
+        url = f"{self.web_url}/api/integration/{path.lstrip('/')}"
+        headers = {
+            "x-api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(url, data=data_bytes, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw = resp.read().decode("utf-8").strip()
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"MediCore Integration API {method} {path} failed ({exc.code}): {err_body}") from exc
+
+    # ── Supabase Auth + REST fallback ───────────────────────────────────────────
 
     def _authenticate(self, force: bool = False) -> str:
         with self._lock:
@@ -89,7 +147,7 @@ class MediCoreClient:
             self.last_error = None
             return self._token
 
-    def _request(
+    def _supabase_request(
         self,
         method: str,
         path: str,
@@ -121,49 +179,96 @@ class MediCoreClient:
                     raw = resp.read().decode("utf-8").strip()
                     return json.loads(raw) if raw else None
             err_body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"MediCore API {method} {path} failed ({exc.code}): {err_body}") from exc
+            raise RuntimeError(f"MediCore Supabase {method} {path} failed ({exc.code}): {err_body}") from exc
 
-    # ── Read endpoints ──────────────────────────────────────────────────────────
+    # ── Read endpoints (Integration API first, Supabase fallback) ───────────────
 
     def list_doctors(self) -> list[dict[str, Any]]:
-        return self._request("GET", "doctors?select=*&order=doctor_number.asc") or []
+        if self.integration_api_key:
+            try:
+                return _unwrap_list(self._integration_request("GET", "doctors"), "doctors")
+            except Exception as exc:
+                logger.debug("Integration API /doctors fallback to Supabase: %s", exc)
+        return self._supabase_request("GET", "doctors?select=*&order=doctor_number.asc") or []
 
     def list_patients(self) -> list[dict[str, Any]]:
-        return self._request("GET", "patients?select=*&order=patient_number.asc") or []
+        if self.integration_api_key:
+            try:
+                return _unwrap_list(self._integration_request("GET", "patients"), "patients")
+            except Exception as exc:
+                logger.debug("Integration API /patients fallback to Supabase: %s", exc)
+        return self._supabase_request("GET", "patients?select=*&order=patient_number.asc") or []
 
     def list_appointments(self) -> list[dict[str, Any]]:
-        return self._request("GET", "appointments?select=*&order=appointment_date.asc,start_time.asc") or []
+        if self.integration_api_key:
+            try:
+                return _unwrap_list(self._integration_request("GET", "appointments"), "appointments")
+            except Exception as exc:
+                logger.debug("Integration API /appointments fallback to Supabase: %s", exc)
+        return self._supabase_request("GET", "appointments?select=*&order=appointment_date.asc,start_time.asc") or []
 
     def list_beds(self) -> list[dict[str, Any]]:
-        return self._request("GET", "beds?select=*&order=ward_name.asc,room_number.asc") or []
+        if self.integration_api_key:
+            try:
+                return _unwrap_list(self._integration_request("GET", "beds"), "beds")
+            except Exception as exc:
+                logger.debug("Integration API /beds fallback to Supabase: %s", exc)
+        return self._supabase_request("GET", "beds?select=*&order=ward_name.asc,room_number.asc") or []
 
     def list_admissions(self) -> list[dict[str, Any]]:
-        return self._request("GET", "admissions?select=*&order=admission_date.desc") or []
+        if self.integration_api_key:
+            try:
+                return _unwrap_list(self._integration_request("GET", "admissions"), "admissions")
+            except Exception as exc:
+                logger.debug("Integration API /admissions fallback to Supabase: %s", exc)
+        return self._supabase_request("GET", "admissions?select=*&order=admission_date.desc") or []
 
     def list_prescriptions(self, patient_id: str | None = None) -> list[dict[str, Any]]:
         q = f"prescriptions?select=*&patient_id=eq.{urllib.parse.quote(patient_id)}" if patient_id else "prescriptions?select=*"
-        return self._request("GET", q) or []
+        return self._supabase_request("GET", q) or []
 
     def list_medical_records(self, patient_id: str | None = None) -> list[dict[str, Any]]:
         q = f"medical_records?select=*&patient_id=eq.{urllib.parse.quote(patient_id)}" if patient_id else "medical_records?select=*"
-        return self._request("GET", q) or []
+        return self._supabase_request("GET", q) or []
 
     def list_vitals(self, patient_id: str | None = None) -> list[dict[str, Any]]:
         q = f"vitals?select=*&patient_id=eq.{urllib.parse.quote(patient_id)}" if patient_id else "vitals?select=*"
-        return self._request("GET", q) or []
+        return self._supabase_request("GET", q) or []
 
-    # ── Write endpoints ─────────────────────────────────────────────────────────
+    # ── Write endpoints (Integration API first, Supabase fallback) ──────────────
 
     def create_patient(self, payload: dict[str, Any]) -> dict[str, Any]:
-        res = self._request("POST", "patients", body=payload, prefer="return=representation")
+        if self.integration_api_key:
+            try:
+                res = self._integration_request("POST", "patients", body=payload)
+                return _unwrap_obj(res, "patient")
+            except Exception as exc:
+                logger.debug("Integration API POST /patients fallback to Supabase: %s", exc)
+        res = self._supabase_request("POST", "patients", body=payload, prefer="return=representation")
         return res[0] if isinstance(res, list) and res else (res or {})
 
     def create_appointment(self, payload: dict[str, Any]) -> dict[str, Any]:
-        res = self._request("POST", "appointments", body=payload, prefer="return=representation")
+        if self.integration_api_key:
+            try:
+                res = self._integration_request("POST", "appointments", body=payload)
+                return _unwrap_obj(res, "appointment")
+            except Exception as exc:
+                logger.debug("Integration API POST /appointments fallback to Supabase: %s", exc)
+        res = self._supabase_request("POST", "appointments", body=payload, prefer="return=representation")
         return res[0] if isinstance(res, list) and res else (res or {})
 
     def update_appointment(self, appointment_uuid: str, payload: dict[str, Any]) -> dict[str, Any]:
-        res = self._request(
+        if self.integration_api_key:
+            try:
+                res = self._integration_request(
+                    "PATCH",
+                    f"appointments/{urllib.parse.quote(appointment_uuid)}",
+                    body=payload,
+                )
+                return _unwrap_obj(res, "appointment")
+            except Exception as exc:
+                logger.debug("Integration API PATCH /appointments fallback to Supabase: %s", exc)
+        res = self._supabase_request(
             "PATCH",
             f"appointments?id=eq.{urllib.parse.quote(appointment_uuid)}",
             body=payload,

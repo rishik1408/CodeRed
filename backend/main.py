@@ -544,7 +544,13 @@ def medicore_admissions() -> dict[str, Any]:
 
 
 @app.post("/api/hospital/medicore/webhook")
-async def medicore_webhook(req: MediCoreWebhookReq) -> dict[str, Any]:
+async def medicore_webhook(
+    req: MediCoreWebhookReq,
+    x_webhook_secret: str | None = Header(default=None),
+) -> dict[str, Any]:
+    expected_secret = (os.getenv("COVE_WEBHOOK_SECRET") or "").strip()
+    if expected_secret and x_webhook_secret != expected_secret:
+        raise HTTPException(status_code=401, detail="Invalid webhook secret")
     with db_session() as conn:
         summary = sync_medicore_to_db(conn, force_replace=False)
     log_audit(None, "MEDICORE_WEBHOOK", "medicore_hms", "INFO", {"event": req.event, "table": req.table})
