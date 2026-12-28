@@ -637,6 +637,19 @@ def test_register_patient_formats_medicore_allergies_as_list(monkeypatch):
     assert captured[1]["known_allergies"] == ["Penicillin", "Latex"]
 
 
+def test_cardiologist_keyword_resolves_cardiology_and_medicore_doctor():
+    from backend.orchestrator import orchestrator
+
+    with TestClient(app) as client:
+        client.post("/api/hospital/medicore/sync?replace_legacy=true")
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        res = orchestrator.process_turn(j["journey_id"], "Hey, can you book an appointment with the cardiologist tomorrow?")
+        assert res["slots"].get("department") == "Cardiology"
+        assert res["state"] == "APPOINTMENT_ORCHESTRATION"
+        assert "which department" not in res["reply"].lower()
+        assert "cardiology" in res["reply"].lower()
+
+
 def test_55_scenario_evaluation_suite():
     summary = run_all_evals()
     assert summary["total"] >= 50
