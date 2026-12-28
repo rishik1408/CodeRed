@@ -108,7 +108,7 @@ _HOSPITAL_PROFILE = get_hospital_profile()
 
 
 class EscalationActionReq(BaseModel):
-    action: str  # claim | resolve
+    action: str  # claim | resolve | deescalate
     staff_name: str = _HOSPITAL_PROFILE.get("default_staff_name", "Nurse Kavya (Front Desk)")
     notes: str = ""
 
@@ -338,6 +338,7 @@ async def post_turn(journey_id: str, req: TurnReq) -> dict[str, Any]:
     await ws_hub.broadcast_supervisor("turn_complete", res)
     if res.get("escalation"):
         await ws_hub.broadcast_supervisor("escalation_alert", res["escalation"])
+        await _notify_patient_escalation_telegram(res["escalation"], "created", journey_id=journey_id)
     return res
 
 
@@ -608,25 +609,148 @@ def list_escalations() -> dict[str, Any]:
     return {"escalations": rows}
 
 
+async def _notify_patient_escalation_telegram(
+    escalation: dict[str, Any] | None,
+    event_label: str = "created",
+    journey_id: str | None = None,
+) -> int:
+    """Send a Telegram alert to any Telegram chats linked to the escalated patient."""
+    if not escalation:
+        return 0
+    extracted = escalation.get("extracted_data") if isinstance(escalation.get("extracted_data"), dict) else {}
+    patient_id = escalation.get("patient_id") or extracted.get("patient_id")
+    jid = journey_id or escalation.get("journey_id")
+    if not patient_id and jid:
+        with db_session() as conn:
+            jrow = conn.execute(
+                "SELECT patient_id FROM journeys WHERE journey_id = ?",
+                (jid,),
+            ).fetchone()
+            if jrow and jrow["patient_id"]:
+                patient_id = jrow["patient_id"]
+    if not patient_id:
+        return 0
+
+    esc_id = escalation.get("escalation_id") or "ESC"
+    urgency = str(escalation.get("urgency") or "URGENT").upper()
+    reason = escalation.get("reason") or "Clinical / front-desk assistance required"
+    staff = escalation.get("assigned_staff") or "ArogyaCare Care Team"
+
+    if event_label == "created":
+        emergency_line = (
+            "\n🚨 If this is a medical emergency, please call 108 or 080-4112-0911 immediately or go to Emergency Gate 1."
+            if urgency == "CRITICAL"
+            else ""
+        )
+        text = (
+            f"🔔 *Care Team Escalation Alert ({esc_id})*\n"
+            f"Priority: *{urgency}*\n"
+            f"Reason: {reason}\n\n"
+            f"Our human triage nurse / front-desk team has been alerted and will contact you shortly.{emergency_line}"
+        )
+    elif event_label in {"claimed", "takeover"}:
+        text = (
+            f"👩‍⚕️ *Escalation Update ({esc_id})*\n"
+            f"*{staff}* has picked up your request and will reach out to you shortly."
+        )
+    elif event_label == "deescalated":
+        text = (
+            f"🔄 *Escalation De-escalated ({esc_id})*\n"
+            f"*{staff}* has cleared your case to continue with Asha. Speak or reply anytime if you need help."
+        )
+    elif event_label == "resolved":
+        text = (
+            f"✅ *Escalation Resolved ({esc_id})*\n"
+            f"Your request has been marked resolved by *{staff}*. Reply here anytime if you still need help."
+        )
+    else:
+        text = f"🔔 *Escalation Update ({esc_id})*\nStatus: {event_label}"
+
+    delivered = await telegram_bot.notify_linked_patient(str(patient_id), text)
+    if delivered > 0:
+        log_audit(
+            jid,
+            "TELEGRAM_ESCALATION_NOTIFIED",
+            "telegram_bot",
+            "INFO",
+            {"escalation_id": esc_id, "patient_id": patient_id, "event": event_label, "delivered": delivered},
+        )
+    return delivered
+
+
 @app.post("/api/escalations/{escalation_id}/action")
 async def update_escalation(escalation_id: str, req: EscalationActionReq) -> dict[str, Any]:
-    new_status = "CLAIMED" if req.action == "claim" else "RESOLVED"
+    action_norm = (req.action or "").strip().lower()
+    if action_norm == "claim":
+        new_status = "CLAIMED"
+        tg_event = "claimed"
+    elif action_norm in {"deescalate", "de-escalate"}:
+        new_status = "DEESCALATED"
+        tg_event = "deescalated"
+    else:
+        new_status = "RESOLVED"
+        tg_event = "resolved"
+
+    now = utc_now_iso()
+    sibling_jids: list[str] = []
+    from_state = JourneyState.ESCALATED_TO_HUMAN.value
     with db_session() as conn:
         row = conn.execute("SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Escalation not found")
         conn.execute(
             "UPDATE escalations SET status = ?, assigned_staff = ?, staff_notes = ?, updated_at = ? WHERE escalation_id = ?",
-            (new_status, req.staff_name, req.notes, utc_now_iso(), escalation_id),
+            (new_status, req.staff_name, req.notes, now, escalation_id),
         )
+        if new_status in {"RESOLVED", "DEESCALATED"}:
+            conn.execute(
+                "UPDATE desk_handoff_queue SET status = 'COMPLETED', assigned_to = ?, updated_at = ? "
+                "WHERE escalation_id = ? AND status IN ('WAITING', 'IN_PROGRESS')",
+                (req.staff_name, now, escalation_id),
+            )
         updated = dict(conn.execute("SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)).fetchone())
+        jrow = conn.execute(
+            "SELECT current_state, patient_id FROM journeys WHERE journey_id = ?",
+            (updated["journey_id"],),
+        ).fetchone()
+        if jrow:
+            from_state = jrow["current_state"] or from_state
+            if jrow["patient_id"]:
+                sibs = conn.execute(
+                    "SELECT journey_id FROM journeys WHERE patient_id = ? ORDER BY updated_at DESC LIMIT 8",
+                    (jrow["patient_id"],),
+                ).fetchall()
+                sibling_jids = [s["journey_id"] for s in sibs]
 
-    if new_status == "RESOLVED":
-        transition_state(updated["journey_id"], JourneyState.ESCALATED_TO_HUMAN.value, JourneyState.COMPLETED, f"Resolved by {req.staff_name}")
+    if new_status == "DEESCALATED":
+        transition_state(
+            updated["journey_id"],
+            from_state,
+            JourneyState.INTENT_CLASSIFIED,
+            f"De-escalated by {req.staff_name}: {req.notes}",
+        )
+    elif new_status == "RESOLVED":
+        transition_state(
+            updated["journey_id"],
+            from_state,
+            JourneyState.COMPLETED,
+            f"Resolved by {req.staff_name}",
+        )
 
+    updated_j = orchestrator.get_journey(updated["journey_id"])
     log_audit(updated["journey_id"], f"ESCALATION_{new_status}", req.staff_name, "INFO", {"escalation_id": escalation_id, "notes": req.notes})
     await ws_hub.broadcast_supervisor("escalation_updated", updated)
-    return {"ok": True, "escalation": updated}
+    if updated_j:
+        await ws_hub.broadcast_supervisor("journey_updated", updated_j)
+    targets = list(dict.fromkeys([updated["journey_id"], *sibling_jids]))
+    for target_jid in targets:
+        await ws_hub.send_voice(
+            target_jid,
+            "escalation_updated",
+            {"escalation": updated, "journey": updated_j, "action": action_norm, "by": req.staff_name, "notes": req.notes},
+        )
+    await _notify_patient_escalation_telegram(updated, tg_event)
+    return {"ok": True, "escalation": updated, "journey": updated_j}
 
 
 class DeskTakeoverReq(BaseModel):
@@ -727,6 +851,7 @@ async def takeover_in_desk(escalation_id: str, req: DeskTakeoverReq) -> dict[str
     payload_with_pos = {**queue_item, "desk_busy": desk_busy, "queue_position": queue_position}
     await ws_hub.broadcast_supervisor("escalation_updated", updated_esc)
     await ws_hub.broadcast_supervisor("desk_takeover_queued", payload_with_pos)
+    await _notify_patient_escalation_telegram(updated_esc, "takeover")
     return {"ok": True, "escalation": updated_esc, "queue_item": queue_item, "desk_busy": desk_busy, "queue_position": queue_position}
 
 
@@ -1198,6 +1323,7 @@ async def voice_ws(ws: WebSocket, journey_id: str) -> None:
                 await ws_hub.broadcast_supervisor("turn_complete", res)
                 if res.get("escalation"):
                     await ws_hub.broadcast_supervisor("escalation_alert", res["escalation"])
+                    await _notify_patient_escalation_telegram(res["escalation"], "created", journey_id=journey_id)
     except WebSocketDisconnect:
         ws_hub.disconnect_voice(journey_id, ws)
 

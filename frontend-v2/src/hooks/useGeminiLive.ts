@@ -15,6 +15,7 @@ interface LiveCallbacks {
   }) => void
   onToolEvent?: (payload: Record<string, unknown>) => void
   onEscalation?: (payload: Record<string, unknown>) => void
+  onEscalationUpdated?: (payload: Record<string, unknown>) => void
   onJourneyUpdate?: (journey: Record<string, unknown>) => void
   onRtcIncomingCall?: (payload: { journey_id?: string; staff_name?: string }) => void
   onRtcCallEnded?: () => void
@@ -511,6 +512,8 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
               cbRef.current.onToolEvent?.(msg.payload || {})
             } else if (msg.type === 'escalation_alert') {
               cbRef.current.onEscalation?.(msg.payload || {})
+            } else if (msg.type === 'escalation_updated') {
+              cbRef.current.onEscalationUpdated?.(msg.payload || {})
             } else if (msg.type === 'journey_update') {
               cbRef.current.onJourneyUpdate?.(msg.payload || {})
             } else if (msg.type === 'rtc_incoming_call') {

@@ -532,6 +532,30 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           } else if (msg.type === 'rtc_call_ended') {
             setIncomingStaffCall(null)
             patientCall.endCall()
+          } else if (msg.type === 'escalation_updated') {
+            const p = msg.payload as { action?: string; by?: string; journey?: { current_state?: string } } | undefined
+            if (p?.action === 'deescalate' || p?.action === 'de-escalate' || p?.action === 'resolve') {
+              setIsSafetyDrawerOpen(false)
+              setJourneyData((prev) => ({
+                ...prev,
+                activeStageId: p?.journey?.current_state ? mapBackendStateToCoveStage(p.journey.current_state) : 'INTENT_CLASSIFICATION',
+                turnStatus: 'idle',
+                escalation: { ...prev.escalation, isActive: false },
+                dialogue: [
+                  ...prev.dialogue,
+                  {
+                    id: `deesc-${Date.now()}`,
+                    speaker: 'system',
+                    speakerName: p?.by || 'Supervisor',
+                    text:
+                      p?.action === 'resolve'
+                        ? 'Escalation marked resolved by supervisor.'
+                        : 'Escalation de-escalated by supervisor — Asha is ready to resume assisting you.',
+                    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+                  },
+                ],
+              }))
+            }
           } else if (msg.type === 'tool_event') {
             const tc = msg.payload
             if (tc?.tool_name === 'send_patient_notification' || tc?.tool === 'send_patient_notification' || tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification') {
@@ -1100,6 +1124,20 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           triggerCategory: 'Deterministic Safety Gate',
         },
       }))
+    },
+    onEscalationUpdated: (payload) => {
+      const act = String((payload as { action?: string })?.action || '')
+      if (act === 'deescalate' || act === 'de-escalate' || act === 'resolve') {
+        setIsSafetyDrawerOpen(false)
+        const jState = (payload as { journey?: { current_state?: string } })?.journey?.current_state
+        setJourneyData((prev) => ({
+          ...prev,
+          activeStageId: jState ? mapBackendStateToCoveStage(jState) : 'INTENT_CLASSIFICATION',
+          turnStatus: 'idle',
+          escalation: { ...prev.escalation, isActive: false },
+        }))
+        geminiLive.syncContext(`Supervisor ${act === 'resolve' ? 'resolved' : 'de-escalated'} the escalation; resume normal concierge support.`)
+      }
     },
     onJourneyUpdate: (j) => {
       const jState = (j as { current_state?: string } | undefined)?.current_state

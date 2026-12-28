@@ -148,7 +148,7 @@ export interface Escalation {
   urgency: EscalationUrgency
   trigger_reason?: string
   reason?: string
-  status: 'OPEN' | 'CLAIMED' | 'RESOLVED'
+  status: 'OPEN' | 'CLAIMED' | 'RESOLVED' | 'DEESCALATED'
   assigned_staff?: string
   staff_notes?: string
   matched_triggers_json?: string

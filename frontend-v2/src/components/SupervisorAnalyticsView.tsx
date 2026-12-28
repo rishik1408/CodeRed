@@ -249,7 +249,7 @@ export default function SupervisorAnalyticsView({
   const [inspectedCall, setInspectedCall] = useState<JourneyDetailModalData | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
 
-  const [actionModal, setActionModal] = useState<{ escId: string; action: 'claim' | 'resolve' } | null>(null)
+  const [actionModal, setActionModal] = useState<{ escId: string; action: 'claim' | 'resolve' | 'deescalate' } | null>(null)
   const [staffName, setStaffName] = useState(
     userRole === 'nurse' ? 'Nurse Priya Nair (Triage)' : 'Ananya Sharma (Front Desk)'
   )
@@ -415,17 +415,34 @@ export default function SupervisorAnalyticsView({
 
   const handleSubmitAction = async () => {
     if (!actionModal) return
+    const defaultStaff = userRole === 'nurse' ? 'Nurse Priya Nair' : 'Shift Supervisor'
+    const defaultNote =
+      actionModal.action === 'deescalate'
+        ? 'De-escalated by supervisor — restored to active AI concierge care.'
+        : actionModal.action === 'claim'
+        ? 'Escalation claimed by supervisor.'
+        : `Clinical triage ${actionModal.action} logged.`
     try {
       await api(`/api/escalations/${actionModal.escId}/action`, {
         method: 'POST',
         body: JSON.stringify({
           action: actionModal.action,
-          staff_name: staffName.trim() || 'Nurse Priya Nair',
-          notes: staffNotes.trim() || `Clinical triage ${actionModal.action} logged.`,
+          staff_name: staffName.trim() || defaultStaff,
+          notes: staffNotes.trim() || defaultNote,
         }),
       })
+      const doneId = actionModal.escId
+      const doneAction = actionModal.action
       setActionModal(null)
       setStaffNotes('')
+      setTakeoverNotice(
+        doneAction === 'deescalate'
+          ? `✓ De-escalated ${doneId} — returned to active AI concierge care`
+          : doneAction === 'claim'
+          ? `✓ Claimed escalation ${doneId}`
+          : `✓ Resolved escalation ${doneId}`
+      )
+      window.setTimeout(() => setTakeoverNotice(null), 5000)
       loadAllData()
     } catch {}
   }
@@ -737,7 +754,7 @@ export default function SupervisorAnalyticsView({
                             <UserCheck size={13} /> Claim Handoff
                           </button>
                         )}
-                        {esc.status !== 'RESOLVED' && (
+                        {esc.status !== 'RESOLVED' && esc.status !== 'DEESCALATED' && (
                           <button
                             onClick={() => handleTakeOverInDesk(esc.escalation_id)}
                             className="btn-cove-sand !rounded-full text-xs"
@@ -745,7 +762,7 @@ export default function SupervisorAnalyticsView({
                             Take Over in Desk
                           </button>
                         )}
-                        {esc.status !== 'RESOLVED' && (
+                        {esc.status !== 'RESOLVED' && esc.status !== 'DEESCALATED' && (
                           <button
                             onClick={() => staffCall.startCall(esc.journey_id, staffName)}
                             disabled={staffCall.callState !== 'idle'}
@@ -754,7 +771,15 @@ export default function SupervisorAnalyticsView({
                             <PhoneCall size={13} /> Call Patient
                           </button>
                         )}
-                        {esc.status !== 'RESOLVED' && (
+                        {esc.status !== 'RESOLVED' && esc.status !== 'DEESCALATED' && (
+                          <button
+                            onClick={() => setActionModal({ escId: esc.escalation_id, action: 'deescalate' })}
+                            className="btn-cove-ghost !rounded-full text-xs border border-emerald-500/35 text-emerald-700 hover:bg-emerald-500/10"
+                          >
+                            <Check size={13} /> De-escalate
+                          </button>
+                        )}
+                        {esc.status !== 'RESOLVED' && esc.status !== 'DEESCALATED' && (
                           <button
                             onClick={() => setActionModal({ escId: esc.escalation_id, action: 'resolve' })}
                             className="btn-cove-sand !rounded-full text-xs"
@@ -1000,7 +1025,15 @@ export default function SupervisorAnalyticsView({
                     <p className="text-xs font-semibold text-cove-noir">{esc.reason}</p>
                     <p className="text-[11px] text-cove-plum line-clamp-2">{esc.staff_notes || `Journey ${esc.journey_id}`}</p>
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {esc.status !== 'RESOLVED' && (
+                      {esc.status === 'OPEN' && (
+                        <button
+                          onClick={() => setActionModal({ escId: esc.escalation_id, action: 'claim' })}
+                          className="btn-cove-ghost !rounded-full !py-1 !px-3 text-xs border border-cove-plum/25"
+                        >
+                          <UserCheck size={12} /> Claim
+                        </button>
+                      )}
+                      {esc.status !== 'RESOLVED' && esc.status !== 'DEESCALATED' && (
                         <button
                           onClick={() => handleTakeOverInDesk(esc.escalation_id)}
                           className="btn-cove-plum !rounded-full !py-1 !px-3 text-xs"
@@ -1008,13 +1041,29 @@ export default function SupervisorAnalyticsView({
                           Take Over in Desk
                         </button>
                       )}
-                      {esc.status !== 'RESOLVED' && (
+                      {esc.status !== 'RESOLVED' && esc.status !== 'DEESCALATED' && (
                         <button
                           onClick={() => staffCall.startCall(esc.journey_id, staffName)}
                           disabled={staffCall.callState !== 'idle'}
                           className="btn-cove-sand !rounded-full !py-1 !px-3 text-xs disabled:opacity-50"
                         >
                           <PhoneCall size={12} /> Call Patient
+                        </button>
+                      )}
+                      {esc.status !== 'RESOLVED' && esc.status !== 'DEESCALATED' && (
+                        <button
+                          onClick={() => setActionModal({ escId: esc.escalation_id, action: 'deescalate' })}
+                          className="btn-cove-ghost !rounded-full !py-1 !px-3 text-xs border border-emerald-500/35 text-emerald-700 hover:bg-emerald-500/10"
+                        >
+                          <Check size={12} /> De-escalate
+                        </button>
+                      )}
+                      {esc.status !== 'RESOLVED' && esc.status !== 'DEESCALATED' && (
+                        <button
+                          onClick={() => setActionModal({ escId: esc.escalation_id, action: 'resolve' })}
+                          className="btn-cove-ghost !rounded-full !py-1 !px-3 text-xs border border-cove-mauve/30"
+                        >
+                          <Check size={12} /> Resolve
                         </button>
                       )}
                       {userRole === 'staff' && onSelectJourney && (
@@ -1369,16 +1418,22 @@ export default function SupervisorAnalyticsView({
           <div className="cove-card w-full max-w-md p-6 space-y-4 shadow-cove-deep">
             <div className="flex items-center justify-between pb-3 border-b border-cove-mauve/20">
               <h3 className="font-display font-semibold text-cove-noir text-base capitalize">
-                {actionModal.action} Escalation ({actionModal.escId})
+                {actionModal.action === 'deescalate' ? 'De-escalate' : actionModal.action} Escalation ({actionModal.escId})
               </h3>
               <button onClick={() => setActionModal(null)} className="text-cove-mauve hover:text-cove-noir text-xs">
                 ✕
               </button>
             </div>
 
+            {actionModal.action === 'deescalate' && (
+              <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                Marks this escalation as de-escalated, clears active alerts, and hands the patient journey back to active AI concierge care.
+              </p>
+            )}
+
             <div className="space-y-3 text-xs">
               <div>
-                <label className="cove-kicker block mb-1">Clinician / Staff Name</label>
+                <label className="cove-kicker block mb-1">Supervisor / Clinician Name</label>
                 <input
                   type="text"
                   value={staffName}
