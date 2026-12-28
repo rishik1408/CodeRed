@@ -22,6 +22,7 @@ import {
 import type { TurnDialogue } from '../data/coveJourneys'
 import type { DemoScenario } from '../lib/api'
 import type { SttMode } from '../hooks/useVoice'
+import SignalOrb, { type SignalOrbState } from './SignalOrb'
 
 interface ConversationPanelProps {
   dialogue: TurnDialogue[]
@@ -45,6 +46,8 @@ interface ConversationPanelProps {
   ttsEnabled?: boolean
   onToggleTts?: () => void
   isSending?: boolean
+  turnStatus?: string
+  micEnergy?: number
 }
 
 export default function ConversationPanel({
@@ -68,6 +71,8 @@ export default function ConversationPanel({
   ttsEnabled = true,
   onToggleTts,
   isSending = false,
+  turnStatus = 'idle',
+  micEnergy = 0,
 }: ConversationPanelProps) {
   const [inputText, setInputText] = useState('')
   const [showDemos, setShowDemos] = useState(false)
@@ -98,8 +103,28 @@ export default function ConversationPanel({
         {/* Clean Panel Header */}
         <div className="flex items-center justify-between pb-3.5 border-b border-cove-mauve/15">
           <div className="flex items-center gap-2.5">
-            <MessageSquare size={18} className="text-cove-plum" />
-            <h2 className="font-serif font-semibold text-base text-cove-noir">Live Conversation</h2>
+            <SignalOrb
+              size={34}
+              state={
+                (isTranscribing || isSending || turnStatus === 'thinking'
+                  ? 'thinking'
+                  : turnStatus === 'speaking'
+                  ? 'speaking'
+                  : isLiveMicActive || isListening || turnStatus === 'listening'
+                  ? 'listening'
+                  : 'idle') as SignalOrbState
+              }
+              color="#4C324B"
+              highlight="#E6C8B2"
+              level={isLiveMicActive ? Math.min(1, micEnergy * 4) : undefined}
+              onClick={onToggleLiveMic}
+              ariaLabel={isLiveMicActive ? 'Turn Microphone Off' : 'Tap to Speak with Asha'}
+              className="ring-1 ring-cove-mauve/25 shadow-sm shrink-0"
+            />
+            <div className="flex items-center gap-2">
+              <MessageSquare size={16} className="text-cove-plum" />
+              <h2 className="font-serif font-semibold text-base text-cove-noir">Live Conversation</h2>
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -315,19 +340,6 @@ export default function ConversationPanel({
               <div className="bg-cove-ivory/90 text-cove-plum border border-cove-mauve/25 rounded-2xl px-3.5 py-2.5 rounded-tl-sm flex items-center gap-2 font-mono text-[11px]">
                 <span className="w-2 h-2 rounded-full bg-cove-plum animate-ping" />
                 <span>Cove is processing your request…</span>
-              </div>
-            </div>
-          )}
-
-          {/* AI Thinking / Orchestrating Indicator */}
-          {isThinking && (
-            <div className="flex gap-3 text-xs">
-              <div className="w-7 h-7 rounded-xl bg-cove-noir text-cove-sand flex items-center justify-center flex-shrink-0">
-                <Bot size={13} />
-              </div>
-              <div className="bg-cove-ivory/90 text-cove-plum border border-cove-mauve/25 rounded-2xl rounded-tl-sm px-3.5 py-2.5 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-cove-plum animate-ping" />
-                <span className="font-mono text-[11px]">Cove is orchestrating response…</span>
               </div>
             </div>
           )}

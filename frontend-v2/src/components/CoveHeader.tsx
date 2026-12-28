@@ -4,12 +4,14 @@ import {
   BarChart3,
   Building2,
   LogOut,
+  RefreshCw,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Stethoscope,
 } from 'lucide-react'
 import CoveLogo from './CoveLogo'
+import { SmoothTabBar, type SmoothTabItem } from './SmoothTabNavigation'
 import { DsTag } from './ds'
 import { useAuth } from '../context/AuthContext'
 
@@ -30,18 +32,14 @@ interface CoveHeaderProps {
   onToggleLiveMic: () => void
   hasCriticalAlert?: boolean
   onOpenVoiceSettings?: () => void
+  onSimulateReload?: () => void
+  isTabLoading?: boolean
 }
 
 const ROLE_TAG: Record<string, { label: string; variant: 'primary' | 'danger' | 'sand' }> = {
   staff: { label: 'Front Desk', variant: 'sand' },
   nurse: { label: 'Triage Nurse', variant: 'danger' },
   admin: { label: 'Hospital Admin', variant: 'primary' },
-}
-
-const ROLE_TAG: Record<string, { label: string; variant: 'primary' | 'danger' | 'sand' }> = {
-  staff: { label: 'Front Desk', variant: 'sand' },
-  nurse: { label: 'Triage Nurse', variant: 'danger' },
-  admin: { label: 'Admin', variant: 'primary' },
 }
 
 export default function CoveHeader({
@@ -51,10 +49,39 @@ export default function CoveHeader({
   onJourneyChange,
   hasCriticalAlert,
   onOpenVoiceSettings,
+  onSimulateReload,
+  isTabLoading = false,
 }: CoveHeaderProps) {
   const { user, logout } = useAuth()
   const role = user?.role ?? 'staff'
   const roleMeta = ROLE_TAG[role] ?? ROLE_TAG.staff
+
+  const roleTabs: SmoothTabItem[] =
+    role === 'staff'
+      ? [
+          { id: 'operations', label: 'Reception Console', icon: <Activity size={15} /> },
+          { id: 'supervisor', label: 'Supervisor Portal', icon: <BarChart3 size={15} /> },
+        ]
+      : role === 'nurse'
+      ? [
+          {
+            id: 'triage',
+            label: 'Triage Queue',
+            icon: (
+              <span className="relative inline-flex items-center">
+                <Stethoscope size={15} />
+                {hasCriticalAlert && (
+                  <span className="ml-1.5 w-2 h-2 rounded-full bg-cove-alert animate-ping" />
+                )}
+              </span>
+            ),
+          },
+          { id: 'safety', label: 'Safety & Protocols', icon: <ShieldCheck size={15} /> },
+        ]
+      : [
+          { id: 'admin_ops', label: 'Operations & Evals', icon: <BarChart3 size={15} /> },
+          { id: 'admin_gov', label: 'Governance & Faults', icon: <Building2 size={15} /> },
+        ]
 
   return (
     <header className="sticky top-0 z-40 w-full bg-cove-noir text-cove-ivory border-b border-cove-plum/45 shadow-cove-deep flex-shrink-0">
@@ -65,92 +92,24 @@ export default function CoveHeader({
 
           <div className="h-6 w-px bg-cove-plum/50 hidden sm:block" />
 
-          <div className="flex items-center bg-cove-noir-subtle p-1 rounded-full border border-cove-plum/50">
-            {role === 'staff' && (
-              <>
-                <button
-                  onClick={() => onTabChange('operations')}
-                  className={`text-[13px] px-4 py-1.5 rounded-full transition-all flex items-center gap-2 ${
-                    currentTab === 'operations'
-                      ? 'bg-cove-sand text-cove-noir font-semibold shadow-sm'
-                      : 'text-cove-ivory/75 hover:text-cove-ivory'
-                  }`}
-                >
-                  <Activity size={15} />
-                  Reception Console
-                </button>
-
-                <button
-                  onClick={() => onTabChange('supervisor')}
-                  className={`text-[13px] px-4 py-1.5 rounded-full transition-all flex items-center gap-2 relative ${
-                    currentTab === 'supervisor'
-                      ? 'bg-cove-sand text-cove-noir font-semibold shadow-sm'
-                      : 'text-cove-ivory/75 hover:text-cove-ivory'
-                  }`}
-                >
-                  <BarChart3 size={15} />
-                  Supervisor Portal
-                </button>
-              </>
-            )}
-
-            {role === 'nurse' && (
-              <>
-                <button
-                  onClick={() => onTabChange('triage')}
-                  className={`text-[13px] px-4 py-1.5 rounded-full transition-all flex items-center gap-2 relative ${
-                    currentTab === 'triage'
-                      ? 'bg-cove-sand text-cove-noir font-semibold shadow-sm'
-                      : 'text-cove-ivory/75 hover:text-cove-ivory'
-                  }`}
-                >
-                  <Stethoscope size={15} />
-                  Triage Queue
-                  {hasCriticalAlert && (
-                    <span className="w-2 h-2 rounded-full bg-cove-alert animate-ping" />
-                  )}
-                </button>
-
-                <button
-                  onClick={() => onTabChange('safety')}
-                  className={`text-[13px] px-4 py-1.5 rounded-full transition-all flex items-center gap-2 ${
-                    currentTab === 'safety'
-                      ? 'bg-cove-sand text-cove-noir font-semibold shadow-sm'
-                      : 'text-cove-ivory/75 hover:text-cove-ivory'
-                  }`}
-                >
-                  <ShieldCheck size={15} />
-                  Safety &amp; Protocols
-                </button>
-              </>
-            )}
-
-            {role === 'admin' && (
-              <>
-                <button
-                  onClick={() => onTabChange('admin_ops')}
-                  className={`text-[13px] px-4 py-1.5 rounded-full transition-all flex items-center gap-2 ${
-                    currentTab === 'admin_ops'
-                      ? 'bg-cove-sand text-cove-noir font-semibold shadow-sm'
-                      : 'text-cove-ivory/75 hover:text-cove-ivory'
-                  }`}
-                >
-                  <BarChart3 size={15} />
-                  Operations &amp; Evals
-                </button>
-
-                <button
-                  onClick={() => onTabChange('admin_gov')}
-                  className={`text-[13px] px-4 py-1.5 rounded-full transition-all flex items-center gap-2 ${
-                    currentTab === 'admin_gov'
-                      ? 'bg-cove-sand text-cove-noir font-semibold shadow-sm'
-                      : 'text-cove-ivory/75 hover:text-cove-ivory'
-                  }`}
-                >
-                  <Building2 size={15} />
-                  Governance &amp; Faults
-                </button>
-              </>
+          <div className="flex items-center gap-2">
+            <SmoothTabBar
+              tabs={roleTabs}
+              activeTab={currentTab}
+              onChange={(id) => onTabChange(id as ConsoleTab)}
+              theme="dark"
+              layoutId="activeTabShadow"
+            />
+            {onSimulateReload && (
+              <button
+                type="button"
+                onClick={onSimulateReload}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-cove-noir-subtle border border-cove-plum/50 text-cove-sand/90 hover:text-cove-ivory hover:bg-cove-plum/40 transition-colors"
+                title="Simulate Reload"
+              >
+                <RefreshCw size={12} className={isTabLoading ? 'animate-spin' : ''} />
+                <span>Simulate Reload</span>
+              </button>
             )}
           </div>
         </div>

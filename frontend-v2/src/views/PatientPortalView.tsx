@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import CoveLogo from '../components/CoveLogo'
 import ShapeGrid from '../components/ShapeGrid'
+import SignalOrb, { type SignalOrbState } from '../components/SignalOrb'
 import { DsTag } from '../components/ds'
 import type { CoveJourneyData, TurnDialogue } from '../data/coveJourneys'
 import type { SttMode } from '../hooks/useVoice'
@@ -333,43 +334,43 @@ export default function PatientPortalView({
               </div>
 
               {/* Reactive Voice Orb */}
-              <div className="relative my-2 flex items-center justify-center">
-                <div
-                  className="absolute rounded-full bg-cove-sand/20 transition-transform duration-100 pointer-events-none"
-                  style={{
-                    width: '110px',
-                    height: '110px',
-                    transform: isLiveMicActive
-                      ? `scale(${1 + Math.min(0.65, micEnergy * 4.5)})`
+              <div className="relative my-2 flex flex-col items-center justify-center gap-2">
+                {(() => {
+                  const orbState: SignalOrbState =
+                    isTranscribing || isThinking
+                      ? 'thinking'
                       : isSpeaking
-                      ? 'scale(1.18)'
-                      : 'scale(1)',
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={onToggleLiveMic}
-                  className={`relative z-10 w-[86px] h-[86px] rounded-full flex flex-col items-center justify-center gap-1 font-semibold shadow-cove-deep transition-all ${
-                    isLiveMicActive
-                      ? 'bg-cove-alert text-white ring-4 ring-white/25'
-                      : isSpeaking
-                      ? 'bg-cove-sand text-cove-noir ring-4 ring-cove-sand/30'
-                      : 'bg-white text-cove-plum hover:scale-105'
-                  }`}
-                  title={isLiveMicActive ? 'Turn Microphone Off' : 'Tap to Speak with Asha'}
-                >
-                  {isLiveMicActive ? (
-                    <>
-                      <Mic size={26} className="animate-pulse" />
-                      <span className="text-[9px] uppercase tracking-wider">Listening</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic size={24} />
-                      <span className="text-[9px] uppercase tracking-wider">Tap to Speak</span>
-                    </>
-                  )}
-                </button>
+                      ? 'speaking'
+                      : isLiveMicActive
+                      ? 'listening'
+                      : 'idle'
+                  return (
+                    <div className="relative flex items-center justify-center">
+                      <SignalOrb
+                        state={orbState}
+                        size={118}
+                        color="#4C324B"
+                        highlight="#E6C8B2"
+                        level={isLiveMicActive ? Math.min(1, micEnergy * 4) : undefined}
+                        onClick={onToggleLiveMic}
+                        ariaLabel={isLiveMicActive ? 'Turn Microphone Off' : 'Tap to Speak with Asha'}
+                        className="shadow-cove-deep ring-2 ring-cove-sand/25"
+                      />
+                      <span
+                        className={`pointer-events-none absolute -bottom-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wider shadow-sm flex items-center gap-1 ${
+                          isLiveMicActive
+                            ? 'bg-cove-alert text-white'
+                            : isSpeaking
+                            ? 'bg-cove-sand text-cove-noir'
+                            : 'bg-white text-cove-plum'
+                        }`}
+                      >
+                        <Mic size={10} className={isLiveMicActive ? 'animate-pulse' : ''} />
+                        {isLiveMicActive ? 'Listening' : isSpeaking ? 'Speaking' : isThinking ? 'Thinking' : 'Tap to Speak'}
+                      </span>
+                    </div>
+                  )
+                })()}
               </div>
 
               <h1 className="font-serif text-lg sm:text-xl font-bold text-white mt-1">

@@ -1,5 +1,7 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import CoveHeader, { type ConsoleTab } from './components/CoveHeader'
+import { TabContentSkeleton } from './components/SmoothTabNavigation'
 import ActiveCallBar from './components/ActiveCallBar'
 import JourneyStepper from './components/JourneyStepper'
 import ConversationPanel from './components/ConversationPanel'
@@ -101,6 +103,24 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const isPatient = user.role === 'patient'
   const isAdmin = user.role === 'admin'
   const [currentTab, setCurrentTab] = useState<ConsoleTab>(defaultTabForRole(user.role))
+  const [isTabLoading, setIsTabLoading] = useState(false)
+  const [tabReloadNonce, setTabReloadNonce] = useState(0)
+
+  const handleTabChange = useCallback((nextTab: ConsoleTab) => {
+    setCurrentTab(nextTab)
+    setIsTabLoading(true)
+  }, [])
+
+  const handleSimulateReload = useCallback(() => {
+    setTabReloadNonce((n) => n + 1)
+    setIsTabLoading(true)
+  }, [])
+
+  useEffect(() => {
+    if (!isTabLoading) return
+    const timer = window.setTimeout(() => setIsTabLoading(false), 480)
+    return () => window.clearTimeout(timer)
+  }, [isTabLoading, currentTab, tabReloadNonce])
 
   useEffect(() => {
     setCurrentTab(defaultTabForRole(user.role))
@@ -788,7 +808,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     try {
       let activeId = journeyData.id
       if (!activeId || activeId.startsWith('JRN-2026')) {
-        const createdId = await startNewBackendJourney(undefined, true)
+        const createdId = await startNewBackendJourney(undefined)
         if (!createdId) {
           throw new Error('Could not initialize live backend session')
         }
@@ -1060,13 +1080,15 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         {/* 1. Clean Floating Brand Top Header */}
         <CoveHeader
           currentTab={currentTab}
-          onTabChange={setCurrentTab}
+          onTabChange={handleTabChange}
           selectedJourneyKey={selectedJourneyKey}
           onJourneyChange={handleSelectJourney}
           isLiveMicActive={isLiveMicActive}
           onToggleLiveMic={toggleLiveMic}
           hasCriticalAlert={journeyData.escalation.isActive}
           onOpenVoiceSettings={isAdmin ? () => setIsVoiceModalOpen(true) : undefined}
+          onSimulateReload={handleSimulateReload}
+          isTabLoading={isTabLoading}
         />
 
         {/* 2. Sleek Active Voice Call Monitor Bar (Front Desk Reception Console only) */}
@@ -1115,61 +1137,90 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             user.role === 'staff' && currentTab === 'operations' ? 'py-3.5 min-h-0 lg:overflow-hidden' : 'py-6'
           }`}
         >
-        {user.role === 'staff' && currentTab === 'operations' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-full lg:min-h-0">
-            {/* Left Column: Live Conversation & Voice Stream (6 cols) */}
-            <div className="lg:col-span-6 lg:h-full lg:min-h-0">
-              <ConversationPanel
-                dialogue={journeyData.dialogue}
-                onSendTextTurn={(text) => handleSendTextTurn(text, 'voice')}
-                interimTranscript={interimTranscript}
-                isListening={isLiveMicActive || journeyData.turnStatus === 'listening'}
-                isLiveMicActive={isLiveMicActive}
-                onToggleLiveMic={toggleLiveMic}
-                onCommitRecordedTurn={commitRecordedTurn}
-                sttMode={sttMode}
-                isTranscribing={isTranscribing}
-                micError={sttCustomError || micError}
-                onClearMicError={() => {
-                  setSttCustomError(null)
-                  clearMicError()
-                }}
-                elevenLabsConfigured={elevenLabsConfigured}
-                onToggleWhatsApp={() => setIsWhatsAppOpen(!isWhatsAppOpen)}
-                isWhatsAppOpen={isWhatsAppOpen}
-                demoScenarios={demoScenarios}
-                onRunScenario={handleRunDemoScenario}
-                runningScenarioId={runningScenarioId}
-                onResetJourney={() => {
-                  stopAllSpeech()
-                  startNewBackendJourney()
-                }}
-                ttsEnabled={ttsEnabled}
-                onToggleTts={() => {
-                  if (ttsEnabled) stopAllSpeech()
-                  setTtsEnabled(!ttsEnabled)
-                }}
+        <AnimatePresence mode="wait">
+          {isTabLoading ? (
+            <motion.div
+              key={`skeleton-${currentTab}-${tabReloadNonce}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="h-full"
+            >
+              <TabContentSkeleton
+                variant={user.role === 'staff' && currentTab === 'operations' ? 'console' : 'analytics'}
+                theme="light"
               />
-            </div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key={`panel-${currentTab}-${tabReloadNonce}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="h-full"
+            >
+              {user.role === 'staff' && currentTab === 'operations' ? (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-full lg:min-h-0">
+                  {/* Left Column: Live Conversation & Voice Stream (6 cols) */}
+                  <div className="lg:col-span-6 lg:h-full lg:min-h-0">
+                    <ConversationPanel
+                      dialogue={journeyData.dialogue}
+                      onSendTextTurn={(text) => handleSendTextTurn(text, 'voice')}
+                      interimTranscript={interimTranscript}
+                      isListening={isLiveMicActive || journeyData.turnStatus === 'listening'}
+                      isLiveMicActive={isLiveMicActive}
+                      onToggleLiveMic={toggleLiveMic}
+                      onCommitRecordedTurn={commitRecordedTurn}
+                      sttMode={sttMode}
+                      isTranscribing={isTranscribing}
+                      micError={sttCustomError || micError}
+                      onClearMicError={() => {
+                        setSttCustomError(null)
+                        clearMicError()
+                      }}
+                      elevenLabsConfigured={elevenLabsConfigured}
+                      onToggleWhatsApp={() => setIsWhatsAppOpen(!isWhatsAppOpen)}
+                      isWhatsAppOpen={isWhatsAppOpen}
+                      demoScenarios={demoScenarios}
+                      onRunScenario={handleRunDemoScenario}
+                      runningScenarioId={runningScenarioId}
+                      onResetJourney={() => {
+                        stopAllSpeech()
+                        startNewBackendJourney()
+                      }}
+                      ttsEnabled={ttsEnabled}
+                      onToggleTts={() => {
+                        if (ttsEnabled) stopAllSpeech()
+                        setTtsEnabled(!ttsEnabled)
+                      }}
+                      turnStatus={journeyData.turnStatus}
+                      micEnergy={energy}
+                    />
+                  </div>
 
-            {/* Right Column: Extracted Context & Hospital Tool Actions (6 cols) */}
-            <div className="lg:col-span-6 lg:h-full lg:min-h-0">
-              <ExtractedContextPanel journey={journeyData} />
-            </div>
-          </div>
-        ) : (
-          /* Role-Differentiated Staff / Nurse / Admin Operations Workspace */
-          <SupervisorAnalyticsView
-            userRole={user.role as 'staff' | 'nurse' | 'admin'}
-            activeTab={currentTab}
-            onSelectJourney={(key, liveId) => {
-              if (user.role === 'staff') {
-                handleSelectJourney(key, liveId)
-                setCurrentTab('operations')
-              }
-            }}
-          />
-        )}
+                  {/* Right Column: Extracted Context & Hospital Tool Actions (6 cols) */}
+                  <div className="lg:col-span-6 lg:h-full lg:min-h-0">
+                    <ExtractedContextPanel journey={journeyData} />
+                  </div>
+                </div>
+              ) : (
+                /* Role-Differentiated Staff / Nurse / Admin Operations Workspace */
+                <SupervisorAnalyticsView
+                  userRole={user.role as 'staff' | 'nurse' | 'admin'}
+                  activeTab={currentTab}
+                  onSelectJourney={(key, liveId) => {
+                    if (user.role === 'staff') {
+                      handleSelectJourney(key, liveId)
+                      handleTabChange('operations')
+                    }
+                  }}
+                />
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
       {/* 5. Synced WhatsApp Companion Drawer */}

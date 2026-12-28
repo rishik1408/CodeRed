@@ -1,16 +1,177 @@
 import React, { useState } from 'react'
 import {
+  Activity,
   ArrowUpRight,
+  Building2,
+  Calendar,
   Check,
   ChevronDown,
+  FileText,
+  HeartPulse,
   Menu,
+  MessageSquare,
   Phone,
+  PhoneCall,
+  ShieldAlert,
+  Stethoscope,
   X,
 } from 'lucide-react'
 import AgentRelay, { type RelayAgent } from '../components/AgentRelay'
 import { AuthModal } from '../components/AuthModal'
 import CoveLogo from '../components/CoveLogo'
 import StrokeText from '../components/StrokeText'
+import RevopsPipelineHero, {
+  type PipelineNode,
+  type QueryPreset,
+} from '../components/ui/revops-pipeline-hero'
+
+const HEALTHCARE_SOURCES: PipelineNode[] = [
+  {
+    id: 'voice-line',
+    name: 'Inbound Voice',
+    role: 'source',
+    status: 'Live 24x7',
+    category: 'Patient calls',
+    icon: <PhoneCall className="h-5 w-5 text-cove-plum" strokeWidth={2.2} />,
+  },
+  {
+    id: 'opd-ehr',
+    name: 'Hospital EHR',
+    role: 'source',
+    status: 'Synced 1m ago',
+    category: 'Patient records',
+    icon: <Stethoscope className="h-5 w-5 text-cove-plum" strokeWidth={2.2} />,
+  },
+  {
+    id: 'vitals-triage',
+    name: 'Triage Intake',
+    role: 'source',
+    status: '<15 ms gate',
+    category: 'Symptom check',
+    icon: <HeartPulse className="h-5 w-5 text-cove-alert" strokeWidth={2.2} />,
+  },
+  {
+    id: 'lab-lis',
+    name: 'Diagnostics LIS',
+    role: 'source',
+    status: 'Live reports',
+    category: 'Pathology & MRI',
+    icon: <FileText className="h-5 w-5 text-cove-plum" strokeWidth={2.2} />,
+  },
+  {
+    id: 'opd-schedule',
+    name: 'OPD Rosters',
+    role: 'source',
+    status: '7 departments',
+    category: 'Doctor slots',
+    icon: <Calendar className="h-5 w-5 text-cove-plum" strokeWidth={2.2} />,
+  },
+]
+
+const HEALTHCARE_DESTINATIONS: PipelineNode[] = [
+  {
+    id: 'nurse-station',
+    name: 'Triage Nurse',
+    role: 'destination',
+    status: 'Priority alerts',
+    category: 'Red-flag handoff',
+    icon: <ShieldAlert className="h-5 w-5 text-cove-alert" strokeWidth={2.2} />,
+  },
+  {
+    id: 'whatsapp-prep',
+    name: 'WhatsApp Prep',
+    role: 'destination',
+    status: 'Auto-reminders',
+    category: 'Patient prep',
+    icon: <MessageSquare className="h-5 w-5 text-cove-success" strokeWidth={2.2} />,
+  },
+  {
+    id: 'opd-queue',
+    name: 'OPD Queue',
+    role: 'destination',
+    status: 'Live tokens',
+    category: 'Check-in desk',
+    icon: <Activity className="h-5 w-5 text-cove-plum" strokeWidth={2.2} />,
+  },
+  {
+    id: 'billing-tpa',
+    name: 'Billing & TPA',
+    role: 'destination',
+    status: 'Cashless sync',
+    category: 'Pre-approvals',
+    icon: <Building2 className="h-5 w-5 text-cove-plum" strokeWidth={2.2} />,
+  },
+]
+
+function PatientBadge({ initials }: { initials: string }) {
+  return (
+    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cove-plum/15 font-mono text-[9px] font-semibold text-cove-noir">
+      {initials}
+    </span>
+  )
+}
+
+const HEALTHCARE_PRESETS: QueryPreset[] = [
+  {
+    id: 'cardio-followups',
+    label: 'Cardiology follow-ups',
+    segments: [
+      { text: 'Show ' },
+      { text: 'cardiology patients', bold: true },
+      { text: ' needing ' },
+      { text: 'fasting lipid prep', bold: true },
+      { text: ' before tomorrow’s OPD' },
+    ],
+    activeSourceIds: ['voice-line', 'opd-ehr', 'lab-lis', 'opd-schedule'],
+    activeDestinationIds: ['whatsapp-prep', 'opd-queue'],
+    contacts: [
+      { id: 'p1', name: 'Rohan V.', company: 'Cardiology', lastSeen: '10:30 AM', avatar: <PatientBadge initials="RV" /> },
+      { id: 'p2', name: 'Lakshmi N.', company: 'Orthopedics', lastSeen: '02:30 PM', avatar: <PatientBadge initials="LN" /> },
+      { id: 'p3', name: 'Fatima S.', company: 'Gynecology', lastSeen: '11:30 AM', avatar: <PatientBadge initials="FS" /> },
+      { id: 'p4', name: 'Amitabh J.', company: 'Gastro', lastSeen: '09:30 AM', dimmed: true, avatar: <PatientBadge initials="AJ" /> },
+      { id: 'p5', name: 'Meera K.', company: 'Radiology', lastSeen: '04:00 PM', dimmed: true, avatar: <PatientBadge initials="MK" /> },
+    ],
+  },
+  {
+    id: 'urgent-triage',
+    label: 'Urgent triage handoffs',
+    segments: [
+      { text: 'Route callers reporting ' },
+      { text: 'chest tightness', bold: true },
+      { text: ' straight to ' },
+      { text: 'triage nurse line', bold: true },
+      { text: ' with summary' },
+    ],
+    activeSourceIds: ['voice-line', 'vitals-triage', 'opd-ehr'],
+    activeDestinationIds: ['nurse-station', 'opd-queue'],
+    contacts: [
+      { id: 'u1', name: 'Anita S.', company: 'Critical', lastSeen: '<1s gate', avatar: <PatientBadge initials="AS" /> },
+      { id: 'u2', name: 'Vikram D.', company: 'Urgent', lastSeen: 'Transferred', avatar: <PatientBadge initials="VD" /> },
+      { id: 'u3', name: 'Priya R.', company: 'Triage', lastSeen: 'Nurse Priya', avatar: <PatientBadge initials="PR" /> },
+      { id: 'u4', name: 'Suresh M.', company: 'ER Desk', lastSeen: 'Claimed', dimmed: true, avatar: <PatientBadge initials="SM" /> },
+      { id: 'u5', name: 'Kavita B.', company: 'Ward 3', lastSeen: 'Resolved', dimmed: true, avatar: <PatientBadge initials="KB" /> },
+    ],
+  },
+  {
+    id: 'missed-slots',
+    label: 'No-show recovery',
+    segments: [
+      { text: 'Surface ' },
+      { text: 'missed morning slots', bold: true },
+      { text: ' for automated ' },
+      { text: 'WhatsApp rebooking', bold: true },
+    ],
+    activeSourceIds: ['opd-schedule', 'opd-ehr', 'lab-lis'],
+    activeDestinationIds: ['whatsapp-prep', 'billing-tpa', 'opd-queue'],
+    contacts: [
+      { id: 'm1', name: 'Amitabh J.', company: 'Gastro', lastSeen: 'No-show', avatar: <PatientBadge initials="AJ" /> },
+      { id: 'm2', name: 'Ravi K.', company: 'MRI Desk', lastSeen: 'Pre-auth', avatar: <PatientBadge initials="RK" /> },
+      { id: 'm3', name: 'Joseph D.', company: 'Billing', lastSeen: 'Refund', avatar: <PatientBadge initials="JD" /> },
+      { id: 'm4', name: 'Arjun P.', company: 'OPD', lastSeen: 'Rebooked', dimmed: true, avatar: <PatientBadge initials="AP" /> },
+      { id: 'm5', name: 'Neha T.', company: 'Physio', lastSeen: 'Confirmed', dimmed: true, avatar: <PatientBadge initials="NT" /> },
+    ],
+  },
+]
 
 const HOW_STEPS = [
   {
@@ -164,7 +325,7 @@ export const LandingPage: React.FC = () => {
             <button
               type="button"
               onClick={() => openAuth('staff')}
-              className="bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum px-4 py-2 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
+              className="bg-[#3A223B] hover:bg-cove-plum text-cove-ivory border border-[#3A223B] px-4 py-2 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
             >
               Sign in
             </button>
@@ -206,7 +367,7 @@ export const LandingPage: React.FC = () => {
         )}
       </header>
 
-      {/* 2. Centered Hero with Cove StrokeText + Subtle Grid */}
+      {/* 2. Centered Hero with Cove StrokeText + Behind-Hero Healthcare Pipeline */}
       <section id="top" className="relative border-b border-cove-mauve/25 overflow-hidden">
         <div
           className="absolute inset-0 editorial-grid-bg pointer-events-none"
@@ -216,8 +377,38 @@ export const LandingPage: React.FC = () => {
           }}
         />
 
-        <div className="relative max-w-[920px] mx-auto px-4 sm:px-8 py-20 sm:py-28 text-center">
-          <div className="flex items-center justify-center gap-4 sm:gap-5 max-w-[460px] mx-auto">
+        {/* Healthcare Pipeline behind Logo -> Sign in / Patient portal, synced at 0.75x */}
+        <div className="hidden lg:flex absolute inset-0 items-stretch justify-center z-0 pointer-events-none">
+          <div className="w-full h-full pointer-events-auto">
+            <RevopsPipelineHero
+              showNavbar={false}
+              showPartnerStrip={false}
+              showHeaderCopy={false}
+              showCenterCard={false}
+              syncEntrance={true}
+              pipelineHeightClass="h-full min-h-[520px]"
+              connectLabel="Triage & Verify"
+              syncLabel="Route & Sync"
+              sources={HEALTHCARE_SOURCES}
+              destinations={HEALTHCARE_DESTINATIONS}
+              presets={HEALTHCARE_PRESETS}
+              defaultPresetId="cardio-followups"
+              className="h-full"
+            />
+          </div>
+        </div>
+
+        {/* Soft center ivory halo so hero typography remains crisp over the bridge line */}
+        <div
+          className="pointer-events-none absolute inset-0 z-[5]"
+          style={{
+            background:
+              'radial-gradient(ellipse 36% 62% at 50% 50%, rgba(250, 244, 236, 0.92) 45%, rgba(250, 244, 236, 0) 100%)',
+          }}
+        />
+
+        <div className="relative z-10 pointer-events-none max-w-[680px] mx-auto px-4 sm:px-8 py-24 sm:py-32 text-center">
+          <div className="flex items-center justify-center gap-4 sm:gap-5 max-w-[460px] mx-auto pointer-events-auto">
             {/* Synced Cove Shelter Crest Logo */}
             <svg
               viewBox="0 0 120 96"
@@ -278,15 +469,15 @@ export const LandingPage: React.FC = () => {
             your AI receptionist
           </p>
 
-          <p className="mt-7 max-w-[540px] mx-auto text-base sm:text-[18px] font-light text-cove-noir/75 leading-[1.6]">
+          <p className="mt-7 max-w-[500px] mx-auto text-base sm:text-[17px] font-light text-cove-noir/75 leading-[1.6]">
             Cove answers every call to your hospital on the first ring, books and reschedules appointments, and hands patients to your staff with the full context.
           </p>
 
-          <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5">
+          <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5 pointer-events-auto">
             <button
               type="button"
               onClick={() => openAuth('staff')}
-              className="bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
+              className="bg-[#3A223B] hover:bg-cove-plum text-cove-ivory border border-[#3A223B] px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
             >
               Sign in
             </button>
@@ -301,8 +492,8 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 3. Use Cases Intro (Purple Background + Cream Typography) */}
-      <section id="use-cases" className="border-b border-cove-noir/30 bg-cove-plum text-cove-ivory">
+      {/* 3. Use Cases Intro (Deep Plum-Noir Background + Cream Typography) */}
+      <section id="use-cases" className="border-b border-cove-noir bg-cove-noir-subtle text-cove-ivory">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-20 sm:py-24">
           <div className="max-w-[660px]">
             <p className="font-mono text-[11px] text-cove-sand tracking-wide">
@@ -461,8 +652,8 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 5. Grounded in Your Hospital's Own Rules + After Hours (Purple Background + Cream Typography) */}
-      <section className="border-b border-cove-noir/30 bg-cove-plum text-cove-ivory">
+      {/* 5. Grounded in Your Hospital's Own Rules + After Hours (Deep Plum-Noir Background + Cream Typography) */}
+      <section className="border-b border-cove-noir bg-cove-noir-subtle text-cove-ivory">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-20 sm:py-28 space-y-24">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
             {/* Left: Rules Adapter UI Mockup */}
@@ -671,8 +862,8 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 7. Three Blog / Resource Cards (Purple Background + Cream Headings) */}
-      <section id="lab-notes" className="border-b border-cove-noir/30 bg-cove-plum text-cove-ivory">
+      {/* 7. Three Blog / Resource Cards (Deep Plum-Noir Background + Cream Headings) */}
+      <section id="lab-notes" className="border-b border-cove-noir bg-cove-noir-subtle text-cove-ivory">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-8 py-20 sm:py-28">
           <p className="font-mono text-[11px] text-cove-sand">Lab notes</p>
           <h2 className="mt-3 font-display text-3xl sm:text-[40px] font-bold tracking-[-0.025em] text-cove-ivory">
@@ -759,7 +950,7 @@ export const LandingPage: React.FC = () => {
             <button
               type="button"
               onClick={() => openAuth('staff')}
-              className="bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
+              className="bg-[#3A223B] hover:bg-cove-plum text-cove-ivory border border-[#3A223B] px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors shadow-xs"
             >
               Sign in
             </button>
