@@ -661,9 +661,32 @@ def test_supervisor_desk_takeover_queue_and_domain_accounts():
         assert started.status_code == 200
         assert started.json()["queue_item"]["status"] == "IN_PROGRESS"
 
+        # Second escalated call while front desk is already on a call must stay queued (409 if started early)
+        j_id2 = client.post("/api/journeys", json={"channel": "voice", "language": "en"}).json()["journey_id"]
+        turn2 = client.post(
+            f"/api/journeys/{j_id2}/turn",
+            json={"text": "I have high fever and dizziness", "channel": "voice", "language": "en"},
+        ).json()
+        esc_id2 = turn2["escalation"]["escalation_id"]
+        takeover2 = client.post(
+            f"/api/escalations/{esc_id2}/takeover-desk",
+            json={"staff_name": "Cove Shift Supervisor", "notes": "Next in queue"},
+        )
+        assert takeover2.status_code == 200
+        assert takeover2.json()["desk_busy"] is True
+        assert takeover2.json()["queue_position"] == 1
+        q_id2 = takeover2.json()["queue_item"]["queue_id"]
+
+        blocked_start = client.post(f"/api/desk-queue/{q_id2}/action", json={"action": "start", "staff_name": "Front Desk"})
+        assert blocked_start.status_code == 409
+
         completed = client.post(f"/api/desk-queue/{q_id}/action", json={"action": "complete", "staff_name": "Front Desk"})
         assert completed.status_code == 200
         assert completed.json()["queue_item"]["status"] == "COMPLETED"
+
+        started2 = client.post(f"/api/desk-queue/{q_id2}/action", json={"action": "start", "staff_name": "Front Desk"})
+        assert started2.status_code == 200
+        assert started2.json()["queue_item"]["status"] == "IN_PROGRESS"
 
 
 def test_register_patient_formats_medicore_allergies_as_list(monkeypatch):
@@ -701,6 +724,136 @@ def test_cardiologist_keyword_resolves_cardiology_and_medicore_doctor():
         assert res["state"] == "APPOINTMENT_ORCHESTRATION"
         assert "which department" not in res["reply"].lower()
         assert "cardiology" in res["reply"].lower()
+
+
+def test_cove_sequential_and_multi_department_booking_no_stale_dept():
+    from backend.orchestrator import orchestrator
+
+    with TestClient(app):
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        r1 = orchestrator.process_turn(j["journey_id"], "Book an appointment with the cardiologist tomorrow at 9:00 AM")
+        assert r1["state"] == "CONFIRMATION_AND_PREP"
+        assert "cardiology" in r1["reply"].lower()
+
+        # Sequential booking for Orthopedics must book Orthopedics, NOT repeat Cardiology
+        r2 = orchestrator.process_turn(j["journey_id"], "Now book an orthopedic appointment tomorrow at 11:00 AM")
+        assert r2["state"] == "CONFIRMATION_AND_PREP"
+        assert "orthopedics" in r2["reply"].lower()
+
+        # Two departments in one turn ("Book Orthopedics and General Medicine")
+        j2 = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        r3 = orchestrator.process_turn(j2["journey_id"], "Book Orthopedics and General Medicine tomorrow at 10:30 AM")
+        assert r3["state"] == "CONFIRMATION_AND_PREP"
+        low = r3["reply"].lower()
+        assert "orthopedics" in low
+        assert ("general medicine" in low or "internal medicine" in low)
+
+
+def test_cove_targeted_cancellation_matches_requested_department():
+    from backend.orchestrator import orchestrator
+
+    with TestClient(app):
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        b1 = orchestrator.process_turn(j["journey_id"], "Book Cardiology tomorrow at 9:00 AM")
+        assert "cardiology" in b1["reply"].lower()
+        b2 = orchestrator.process_turn(j["journey_id"], "Now book Orthopedics tomorrow at 11:00 AM")
+        assert "orthopedics" in b2["reply"].lower()
+
+        # Ask to cancel Orthopedics specifically -> must cancel Orthopedics, NOT Cardiology
+        c1 = orchestrator.process_turn(j["journey_id"], "Cancel my orthopedic appointment")
+        assert "orthopedics" in c1["reply"].lower()
+        assert "cardiology" not in c1["reply"].lower()
+
+        # Verify Orthopedics is cancelled and Cardiology remains active before cancelling Cardiology
+        v1 = orchestrator.process_turn(j["journey_id"], "What are my active appointments?")
+        assert "cardiology" in v1["reply"].lower()
+
+        # Now book another Orthopedics, then ask specifically to cancel Cardiology -> must cancel Cardiology
+        orchestrator.process_turn(j["journey_id"], "Book Orthopedics tomorrow at 14:00")
+        c2 = orchestrator.process_turn(j["journey_id"], "Cancel my cardiology appointment")
+        assert "cardiology" in c2["reply"].lower()
+        assert "orthopedics" not in c2["reply"].lower()
+
+        # Asking to cancel an absent department must NOT cancel Orthopedics silently
+        c3 = orchestrator.process_turn(j["journey_id"], "Cancel my cardiology appointment")
+        assert "couldn't find" in c3["reply"].lower() or "active" in c3["reply"].lower()
+        v2 = orchestrator.process_turn(j["journey_id"], "Show my appointments")
+        assert "orthopedics" in v2["reply"].lower()
+
+
+def test_cove_doctor_timings_and_availability_shows_open_slots():
+    from backend.orchestrator import orchestrator
+
+    with TestClient(app):
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        r1 = orchestrator.process_turn(j["journey_id"], "Check doctor availability in Cardiology tomorrow")
+        assert r1["state"] != "EMERGENCY_ESCALATION"
+        assert any(tok in r1["reply"].lower() for tok in ("09:00", "10:00", "10:30", "14:00", "16:30", "available"))
+        assert "don't have" not in r1["reply"].lower()
+
+        # Asking again / follow-up for free slots must still return slots, never "don't have info"
+        r2 = orchestrator.process_turn(j["journey_id"], "What free slots are available?")
+        assert any(tok in r2["reply"].lower() for tok in ("09:00", "10:00", "10:30", "14:00", "16:30", "available"))
+
+
+def test_cove_does_not_repeat_previous_answer_on_unknown_question():
+    from backend.orchestrator import orchestrator
+
+    with TestClient(app):
+        j = orchestrator.create_journey(channel="voice", language="en", patient_id="PAT-01001", pre_verified=True)
+        r1 = orchestrator.process_turn(j["journey_id"], "When is my appointment?")
+        # Ask an unrelated question not in KB
+        r2 = orchestrator.process_turn(j["journey_id"], "Do you have a helicopter landing pad on the roof?")
+        assert r2["reply"] != r1["reply"]
+        assert "appointment" not in r2["reply"].lower() or "hospital" in r2["reply"].lower()
+        assert "don't have verified information" in r2["reply"].lower() or "escalate" in r2["reply"].lower()
+
+
+def test_registered_user_relogin_restores_patient_without_dob_prompt():
+    from backend.db import db_session, sync_medicore_to_db
+
+    with TestClient(app) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "email": "relogin.test@cove.in",
+                "password": "password123",
+                "full_name": "Test Relogin User",
+                "phone": "9606041980",
+                "dob": "1998-06-15",
+                "preferred_language": "en",
+            },
+        )
+        assert reg.status_code == 200
+        pid = reg.json()["user"]["patient_id"]
+
+        # Simulate MediCore force sync (previously wiped non-snapshot patients)
+        with db_session() as conn:
+            sync_medicore_to_db(conn, {"doctors": [], "patients": []}, force_replace=True)
+
+        # Relogin should preserve/restore patient record and keep journey pre-verified without asking DOB
+        login = client.post(
+            "/api/auth/login",
+            json={"email": "relogin.test@cove.in", "password": "password123"},
+        )
+        assert login.status_code == 200
+        token = login.json()["token"]
+        journey = client.post(
+            "/api/journeys",
+            json={"channel": "voice", "language": "en", "patient_id": pid},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert journey.status_code == 200
+        jid = journey.json()["journey_id"]
+        turn = client.post(
+            f"/api/journeys/{jid}/turn",
+            json={"text": "Book Cardiology tomorrow at 9:00 AM", "channel": "voice", "language": "en"},
+        )
+        assert turn.status_code == 200
+        data = turn.json()
+        assert data["patient_id"] == pid
+        assert "date of birth" not in data["reply"].lower()
+        assert data["state"] == "CONFIRMATION_AND_PREP"
 
 
 def test_55_scenario_evaluation_suite():

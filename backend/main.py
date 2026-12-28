@@ -190,6 +190,12 @@ async def create_journey(req: CreateJourneyReq, authorization: str | None = Head
             if claims.get("role") == "patient" and claims.get("patient_id"):
                 patient_id = patient_id or claims["patient_id"]
                 pre_verified = True
+                with db_session() as conn:
+                    urow = conn.execute("SELECT * FROM users WHERE user_id = ?", (claims["sub"],)).fetchone()
+                if urow:
+                    ud = dict(urow)
+                    _ensure_user_patient_record(ud)
+                    patient_id = ud.get("patient_id") or patient_id
         except HTTPException:
             pass
 
@@ -670,16 +676,27 @@ async def takeover_in_desk(escalation_id: str, req: DeskTakeoverReq) -> dict[str
             )
             queue_item = dict(conn.execute("SELECT * FROM desk_handoff_queue WHERE queue_id = ?", (queue_id,)).fetchone())
 
+        in_progress_count = conn.execute(
+            "SELECT COUNT(*) FROM desk_handoff_queue WHERE status = 'IN_PROGRESS'"
+        ).fetchone()[0]
+        waiting_rows = conn.execute(
+            "SELECT queue_id FROM desk_handoff_queue WHERE status = 'WAITING' ORDER BY created_at ASC"
+        ).fetchall()
+        waiting_ids = [r[0] for r in waiting_rows]
+        queue_position = (waiting_ids.index(queue_item["queue_id"]) + 1) if queue_item["queue_id"] in waiting_ids else 1
+        desk_busy = bool(in_progress_count > 0 or len(ws_hub.rtc_sessions) > 0)
+
     log_audit(
         esc["journey_id"],
         "ESCALATION_DESK_TAKEOVER",
         req.staff_name,
         "INFO",
-        {"escalation_id": escalation_id, "queue_id": queue_item["queue_id"]},
+        {"escalation_id": escalation_id, "queue_id": queue_item["queue_id"], "desk_busy": desk_busy, "queue_position": queue_position},
     )
+    payload_with_pos = {**queue_item, "desk_busy": desk_busy, "queue_position": queue_position}
     await ws_hub.broadcast_supervisor("escalation_updated", updated_esc)
-    await ws_hub.broadcast_supervisor("desk_takeover_queued", queue_item)
-    return {"ok": True, "escalation": updated_esc, "queue_item": queue_item}
+    await ws_hub.broadcast_supervisor("desk_takeover_queued", payload_with_pos)
+    return {"ok": True, "escalation": updated_esc, "queue_item": queue_item, "desk_busy": desk_busy, "queue_position": queue_position}
 
 
 @app.post("/api/desk-queue/{queue_id}/action")
@@ -690,6 +707,16 @@ async def update_desk_queue_item(queue_id: str, req: DeskQueueActionReq) -> dict
         row = conn.execute("SELECT * FROM desk_handoff_queue WHERE queue_id = ?", (queue_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Desk queue item not found")
+        if new_status == "IN_PROGRESS":
+            active_other = conn.execute(
+                "SELECT queue_id FROM desk_handoff_queue WHERE status = 'IN_PROGRESS' AND queue_id != ?",
+                (queue_id,),
+            ).fetchone()
+            if active_other:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Front desk is already on an active call. Complete the current call before taking the next one.",
+                )
         conn.execute(
             "UPDATE desk_handoff_queue SET status = ?, assigned_to = ?, notes = CASE WHEN ? != '' THEN ? ELSE notes END, updated_at = ? WHERE queue_id = ?",
             (new_status, req.staff_name, req.notes, req.notes, now, queue_id),
@@ -1127,6 +1154,37 @@ def list_demo_accounts() -> dict[str, Any]:
     return {"accounts": [dict(r) for r in rows]}
 
 
+def _ensure_user_patient_record(user_row: dict[str, Any]) -> None:
+    """Guarantee a logged-in portal patient has a corresponding patients row (survives DB/MediCore syncs)."""
+    if user_row.get("role") != "patient":
+        return
+    pid = user_row.get("patient_id")
+    phone = (user_row.get("phone") or "").strip()
+    if not pid and not phone:
+        return
+    with db_session() as conn:
+        existing = None
+        if pid:
+            existing = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (pid,)).fetchone()
+        if not existing and phone:
+            existing = conn.execute("SELECT * FROM patients WHERE phone = ?", (phone,)).fetchone()
+            if existing and existing["patient_id"] != pid:
+                conn.execute("UPDATE users SET patient_id = ? WHERE user_id = ?", (existing["patient_id"], user_row["user_id"]))
+                user_row["patient_id"] = existing["patient_id"]
+        if not existing:
+            new_pid = pid or f"PAT-{uuid.uuid4().hex[:6].upper()}"
+            dob_val = (user_row.get("dob") or "").strip() or "1990-01-01"
+            conn.execute(
+                "INSERT INTO patients (patient_id, full_name, phone, dob, gender, preferred_language, "
+                "aadhaar_last4, insurance_tpa, emergency_contact_name, emergency_contact_phone, allergies, created_at) "
+                "VALUES (?, ?, ?, ?, 'Unspecified', 'en', '', 'Self-Pay', '', '', 'None reported', ?)",
+                (new_pid, user_row["full_name"], phone or new_pid, dob_val, utc_now_iso()),
+            )
+            if not pid:
+                conn.execute("UPDATE users SET patient_id = ? WHERE user_id = ?", (new_pid, user_row["user_id"]))
+                user_row["patient_id"] = new_pid
+
+
 @app.post("/api/auth/register")
 def register_user(req: RegisterReq) -> dict[str, Any]:
     email = req.email.strip().lower()
@@ -1163,9 +1221,9 @@ def register_user(req: RegisterReq) -> dict[str, Any]:
     try:
         with db_session() as conn:
             conn.execute(
-                "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, hashed_password, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (uid, email, req.full_name.strip(), role, dept, patient_id, digits, hashed, utc_now_iso()),
+                "INSERT INTO users (user_id, email, full_name, role, department, patient_id, phone, dob, hashed_password, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (uid, email, req.full_name.strip(), role, dept, patient_id, digits, dob_iso, hashed, utc_now_iso()),
             )
             row = dict(conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone())
     except DB_INTEGRITY_ERRORS:
@@ -1189,6 +1247,7 @@ def login(req: LoginReq) -> dict[str, Any]:
     if not bcrypt.checkpw(req.password.encode("utf-8"), user_row["hashed_password"].encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
+    _ensure_user_patient_record(user_row)
     user_public = _user_public_dict(user_row)
     token = _create_access_token(user_public)
     log_audit(None, "USER_LOGIN", user_public["full_name"], "INFO", {"role": user_public["role"], "email": user_public["email"]})

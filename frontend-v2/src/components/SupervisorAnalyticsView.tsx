@@ -310,7 +310,12 @@ export default function SupervisorAnalyticsView({
 
   const handleTakeOverInDesk = async (escId: string) => {
     try {
-      const res = await api<{ ok: boolean; queue_item?: { queue_id: string; patient_name: string } }>(
+      const res = await api<{
+        ok: boolean
+        desk_busy?: boolean
+        queue_position?: number
+        queue_item?: { queue_id: string; patient_name: string }
+      }>(
         `/api/escalations/${escId}/takeover-desk`,
         {
           method: 'POST',
@@ -321,7 +326,11 @@ export default function SupervisorAnalyticsView({
         }
       )
       const qid = res.queue_item?.queue_id || escId
-      setTakeoverNotice(`✓ Sent ${escId} to Reception Desk Queue (${qid})`)
+      setTakeoverNotice(
+        res.desk_busy
+          ? `✓ Front desk is on a call — ${escId} queued (#${res.queue_position ?? 1} in queue)`
+          : `✓ Sent ${escId} to Reception Desk Queue (${qid})`
+      )
       window.setTimeout(() => setTakeoverNotice(null), 5000)
       loadAllData()
     } catch {}
