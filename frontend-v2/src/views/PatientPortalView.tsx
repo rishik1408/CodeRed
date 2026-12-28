@@ -1,12 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertTriangle,
+  Bell,
   Calendar,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   CornerDownLeft,
+  CreditCard,
   FileText,
-  Globe,
   LogOut,
   MessageCircle,
   Mic,
@@ -24,7 +27,6 @@ import {
   Zap,
 } from 'lucide-react'
 import CoveLogo from '../components/CoveLogo'
-import JourneyStepper from '../components/JourneyStepper'
 import ShapeGrid from '../components/ShapeGrid'
 import SignalOrb, { type SignalOrbState } from '../components/SignalOrb'
 import { DsTag } from '../components/ds'
@@ -179,6 +181,19 @@ export default function PatientPortalView({
   const [manageStatus, setManageStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
   const [manageBusy, setManageBusy] = useState(false)
   const [summary, setSummary] = useState<PatientSummaryResponse | null>(null)
+  const [notifBarExpanded, setNotifBarExpanded] = useState(false)
+  const [notifFilter, setNotifFilter] = useState<'all' | 'lab' | 'billing' | 'appointment'>('all')
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<string[]>([])
+  const [liveLocalNotifs, setLiveLocalNotifs] = useState<
+    {
+      id: string
+      category: 'lab' | 'billing' | 'appointment' | 'general'
+      title: string
+      detail: string
+      badge: string
+      time: string
+    }[]
+  >([])
   const chatScrollRef = useRef<HTMLDivElement>(null)
 
   const refreshSummary = () => {
@@ -219,6 +234,17 @@ export default function PatientPortalView({
         body: JSON.stringify({ new_date: rescheduleDate, new_time: rescheduleTime }),
       })
       setManageStatus({ type: 'ok', text: `Rescheduled ${targetId} to ${rescheduleDate} at ${rescheduleTime}.` })
+      setLiveLocalNotifs((prev) => [
+        {
+          id: `local-resched-${Date.now()}`,
+          category: 'appointment',
+          title: `Reschedule Confirmed (${targetId})`,
+          detail: `Your appointment has been moved to ${rescheduleDate} at ${rescheduleTime}.`,
+          badge: 'Rescheduled',
+          time: 'Just now',
+        },
+        ...prev,
+      ])
       refreshSummary()
     } catch (err) {
       setManageStatus({ type: 'err', text: err instanceof Error ? err.message : 'Could not reschedule appointment.' })
@@ -238,6 +264,17 @@ export default function PatientPortalView({
         body: JSON.stringify({ reason: cancelReason }),
       })
       setManageStatus({ type: 'ok', text: `Cancelled appointment ${targetId}.` })
+      setLiveLocalNotifs((prev) => [
+        {
+          id: `local-cancel-${Date.now()}`,
+          category: 'appointment',
+          title: `Appointment Cancelled (${targetId})`,
+          detail: `Reason: ${cancelReason}. You can rebook anytime with ${assistantName}.`,
+          badge: 'Cancelled',
+          time: 'Just now',
+        },
+        ...prev,
+      ])
       setSelectedApptId('')
       refreshSummary()
     } catch (err) {
@@ -265,6 +302,67 @@ export default function PatientPortalView({
   const isEscalated = journey.escalation.isActive || journey.turnStatus === 'escalated'
   const firstName = user.full_name.split(' ')[0] || user.full_name
   const maskedPhone = user.phone ? `••••••${user.phone.slice(-4)}` : 'Profile Linked'
+
+  const allNotifications = useMemo(() => {
+    const items: {
+      id: string
+      category: 'lab' | 'billing' | 'appointment' | 'general'
+      title: string
+      detail: string
+      badge: string
+      time: string
+    }[] = [...liveLocalNotifs]
+
+    ;(summary?.notifications || []).forEach((n, idx) => {
+      const mType = String(n.message_type || n.channel || 'Update')
+      const lower = `${mType} ${n.body || ''}`.toLowerCase()
+      const category = lower.includes('bill') || lower.includes('invoice') || lower.includes('payment')
+        ? 'billing'
+        : lower.includes('lab') || lower.includes('report') || lower.includes('test')
+        ? 'lab'
+        : lower.includes('appoint') || lower.includes('resched') || lower.includes('cancel') || lower.includes('book')
+        ? 'appointment'
+        : 'general'
+      items.push({
+        id: n.notification_id || `notif-${idx}`,
+        category,
+        title: mType.replace(/_/g, ' '),
+        detail: n.body || '',
+        badge: n.status || 'Sent',
+        time: n.created_at ? new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
+      })
+    })
+
+    ;(summary?.reports_and_billing || []).forEach((r) => {
+      const isBill = r.record_type === 'BILLING'
+      items.push({
+        id: `rec-${r.record_id}`,
+        category: isBill ? 'billing' : 'lab',
+        title: isBill ? `Billing: ${r.title}` : `Lab Report: ${r.title}`,
+        detail: `${r.details}${r.amount_inr > 0 ? ` • ₹${r.amount_inr}` : ''}`,
+        badge: r.status || (isBill ? 'Updated' : 'Ready'),
+        time: 'Updated',
+      })
+    })
+
+    ;(summary?.appointments || []).forEach((a) => {
+      items.push({
+        id: `apt-${a.appointment_id}-${a.status}`,
+        category: 'appointment',
+        title: `${a.status === 'RESCHEDULED' ? 'Rescheduled' : a.status === 'CANCELLED' ? 'Cancelled' : 'Confirmed'}: ${a.doctor_name}`,
+        detail: `${a.department} • ${a.slot_date} at ${a.slot_time}${a.token_number ? ` • Token ${a.token_number}` : ''}`,
+        badge: a.status,
+        time: 'Schedule',
+      })
+    })
+
+    return items.filter((item) => !dismissedNotifIds.includes(item.id))
+  }, [liveLocalNotifs, summary, dismissedNotifIds])
+
+  const filteredNotifications = useMemo(() => {
+    if (notifFilter === 'all') return allNotifications
+    return allNotifications.filter((n) => n.category === notifFilter)
+  }, [allNotifications, notifFilter])
 
   const quickVoicePrompts = [
     { label: 'Book Orthopedics Visit', text: 'I need to book an Orthopedics appointment tomorrow at 10:30 AM.' },
@@ -329,20 +427,21 @@ export default function PatientPortalView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Language selector */}
-            <div className="flex items-center gap-1.5 bg-cove-noir-subtle border border-cove-plum/50 rounded-full px-3.5 py-2 text-xs">
-              <Globe size={14} className="text-cove-sand" />
-              <select
-                value={currentLanguage}
-                onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'kn' | 'auto')}
-                className="bg-transparent text-cove-ivory text-xs font-medium focus:outline-none"
-              >
-                <option value="auto" className="text-cove-noir">Auto (EN/HI/KN)</option>
-                <option value="en" className="text-cove-noir">English</option>
-                <option value="hi" className="text-cove-noir">Hindi</option>
-                <option value="kn" className="text-cove-noir">Kannada (ಕನ್ನಡ)</option>
-              </select>
-            </div>
+            {/* Notifications Bell Toggle */}
+            <button
+              type="button"
+              onClick={() => setNotifBarExpanded((v) => !v)}
+              className="relative p-2.5 rounded-full bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/90 transition-colors border border-cove-plum/50"
+              title="Notifications & Updates"
+              aria-label="Toggle Notifications"
+            >
+              <Bell size={15} />
+              {allNotifications.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-cove-sand text-cove-noir font-mono text-[10px] font-bold flex items-center justify-center shadow-sm">
+                  {allNotifications.length}
+                </span>
+              )}
+            </button>
 
             {voiceOptions.length > 0 && (
               <select
@@ -391,11 +490,156 @@ export default function PatientPortalView({
         </div>
       </header>
 
-      <JourneyStepper
-        activeStageId={journey.activeStageId}
-        verifiedStageIndex={verifiedStageIndex}
-        onSelectStage={onSelectStage}
-      />
+      {/* Patient Updates & Notifications Bar */}
+      <div className="w-full px-4 sm:px-8 pt-2.5 flex-shrink-0">
+        <div className="rounded-2xl bg-white/95 border border-cove-mauve/25 shadow-sm overflow-hidden">
+          <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-cove-ivory/60">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-cove-plum text-cove-ivory flex-shrink-0">
+                <Bell size={12} />
+              </span>
+              <span className="font-mono text-[10px] uppercase tracking-wider font-semibold text-cove-plum flex-shrink-0">
+                Notifications ({allNotifications.length})
+              </span>
+              {allNotifications.length > 0 ? (
+                <>
+                  <span className="text-xs font-medium text-cove-noir truncate">
+                    {allNotifications[0].title}
+                  </span>
+                  <span className="hidden md:inline text-xs text-cove-mauve truncate">
+                    — {allNotifications[0].detail}
+                  </span>
+                  <span className="badge-cove-neutral text-[10px] flex-shrink-0">
+                    {allNotifications[0].badge}
+                  </span>
+                </>
+              ) : (
+                <span className="text-xs text-cove-mauve truncate">
+                  Lab reports, billing updates, and appointment confirmations will appear here automatically.
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setNotifBarExpanded((v) => !v)}
+                className="px-2.5 py-1 rounded-full bg-cove-plum/10 hover:bg-cove-plum/20 text-cove-plum text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+              >
+                <span>{notifBarExpanded ? 'Hide Updates' : `View All (${allNotifications.length})`}</span>
+                <ChevronDown
+                  size={13}
+                  className={`transition-transform duration-200 ${notifBarExpanded ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {allNotifications.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDismissedNotifIds((prev) => [...prev, allNotifications[0].id])}
+                  className="p-1 rounded-full text-cove-mauve hover:text-cove-noir hover:bg-cove-mauve/10 transition-colors"
+                  title="Dismiss latest notification"
+                  aria-label="Dismiss latest notification"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <AnimatePresence initial={false}>
+            {notifBarExpanded && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: 'easeInOut' }}
+                className="overflow-hidden border-t border-cove-mauve/15"
+              >
+                <div className="p-3 space-y-2.5 bg-white max-h-[240px] overflow-y-auto">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {(
+                        [
+                          ['all', 'All Updates'],
+                          ['lab', 'Lab Reports'],
+                          ['billing', 'Billing'],
+                          ['appointment', 'Appointments'],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setNotifFilter(key)}
+                          className={`px-2.5 py-0.5 rounded-full border transition-all ${
+                            notifFilter === key
+                              ? 'bg-cove-noir text-cove-ivory border-cove-noir font-medium'
+                              : 'bg-cove-ivory/80 text-cove-mauve border-cove-mauve/20 hover:text-cove-noir'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {allNotifications.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDismissedNotifIds((prev) => [...prev, ...allNotifications.map((n) => n.id)])
+                          setNotifBarExpanded(false)
+                        }}
+                        className="text-[11px] font-mono text-cove-mauve hover:text-cove-noir"
+                      >
+                        Clear All
+                      </button>
+                    )}
+                  </div>
+
+                  {filteredNotifications.length === 0 ? (
+                    <p className="text-xs text-cove-mauve py-2 px-1">
+                      No {notifFilter === 'all' ? '' : `${notifFilter} `}updates yet. New lab reports, billing receipts, and appointment confirmations will appear here.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {filteredNotifications.map((n) => (
+                        <div
+                          key={n.id}
+                          onClick={() => {
+                            setSideTab('visits')
+                            setNotifBarExpanded(false)
+                          }}
+                          className="p-2.5 rounded-xl bg-cove-ivory/65 hover:bg-cove-ivory border border-cove-mauve/15 flex items-start justify-between gap-2 text-xs cursor-pointer transition-colors"
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            <span className="mt-0.5 text-cove-plum flex-shrink-0">
+                              {n.category === 'lab' ? (
+                                <FileText size={13} />
+                              ) : n.category === 'billing' ? (
+                                <CreditCard size={13} />
+                              ) : n.category === 'appointment' ? (
+                                <CalendarClock size={13} />
+                              ) : (
+                                <Bell size={13} />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-cove-noir truncate">{n.title}</p>
+                              <p className="text-[11px] text-cove-mauve line-clamp-2">{n.detail}</p>
+                            </div>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                            <span className="badge-cove-neutral text-[9px]">{n.badge}</span>
+                            <span className="font-mono text-[9px] text-cove-mauve">{n.time}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
 
       <main className="flex-1 min-h-0 w-full px-4 sm:px-8 py-3 flex flex-col gap-3">
         {/* Incoming or Active 2-Way Live Voice Call from Hospital Staff */}
@@ -563,29 +807,6 @@ export default function PatientPortalView({
                   )
                 })()}
               </div>
-
-              <h1 className="font-display text-lg sm:text-xl font-bold text-white mt-1">
-                {isLiveConnecting
-                  ? 'Connecting Gemini Live Speech Session…'
-                  : isTranscribing
-                  ? 'Understanding what you said…'
-                  : isThinking
-                  ? `${assistantName} is checking hospital records…`
-                  : isSpeaking
-                  ? isLiveDuplex
-                    ? `${assistantName} is speaking (interrupt anytime)…`
-                    : `${assistantName} is speaking…`
-                  : isLiveMicActive
-                  ? isLiveDuplex
-                    ? 'Listening (Main Voice Focused) · Speak naturally'
-                    : 'Listening'
-                  : isLiveReady
-                  ? `Namaste ${firstName}! Tap to speak instantly`
-                  : `Namaste ${firstName}! Tap the orb to start Gemini Live voice`}
-              </h1>
-              <p className="text-[11px] text-cove-ivory/75 max-w-md mt-0.5">
-                Because you are logged in, {assistantName} already knows your name, phone, and profile — just state what you need.
-              </p>
 
               {/* Voice Control Action Row */}
               <div className="flex flex-wrap items-center justify-center gap-2 mt-3">

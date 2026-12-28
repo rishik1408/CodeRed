@@ -345,7 +345,7 @@ export const LandingPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openAuth('patient')}
-                    className="hidden md:inline-flex text-[13px] font-normal text-cove-noir/80 hover:text-cove-noir transition-colors"
+                    className="hidden md:inline-flex items-center px-3.5 py-2 rounded-[6px] bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum text-[13px] font-medium transition-colors"
                   >
                     Patient portal
                   </button>
@@ -382,7 +382,7 @@ export const LandingPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openAuth('patient')}
-                className="flex-1 py-2 rounded-[6px] border border-cove-mauve/40 bg-white text-cove-noir text-xs font-medium"
+                className="flex-1 py-2 rounded-[6px] bg-cove-plum text-cove-ivory border border-cove-plum text-xs font-medium"
               >
                 Patient portal
               </button>
@@ -399,7 +399,11 @@ export const LandingPage: React.FC = () => {
       </header>
 
       {/* 2. Centered Hero with Cove StrokeText + Behind-Hero Healthcare Pipeline */}
-      <section id="top" className="relative border-b border-cove-mauve/25 overflow-hidden">
+      <section
+        id="top"
+        style={{ minHeight: 'calc(100vh - 96px)' }}
+        className="relative border-b border-cove-mauve/25 overflow-hidden flex flex-col justify-center"
+      >
         <div
           className="absolute inset-0 editorial-grid-bg pointer-events-none"
           style={{
@@ -417,7 +421,7 @@ export const LandingPage: React.FC = () => {
               showHeaderCopy={false}
               showCenterCard={false}
               syncEntrance={true}
-              pipelineHeightClass="h-full min-h-[520px]"
+              pipelineHeightClass="h-full min-h-[calc(100svh-96px)]"
               connectLabel="Triage & Verify"
               syncLabel="Route & Sync"
               sources={HEALTHCARE_SOURCES}
@@ -515,7 +519,7 @@ export const LandingPage: React.FC = () => {
             <button
               type="button"
               onClick={() => openAuth('patient')}
-              className="bg-white hover:bg-cove-ivory-dark/60 text-cove-plum border border-cove-plum/30 px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors"
+              className="bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors"
             >
               Patient portal
             </button>
@@ -988,7 +992,7 @@ export const LandingPage: React.FC = () => {
             <button
               type="button"
               onClick={() => openAuth('patient')}
-              className="bg-white hover:bg-cove-ivory text-cove-plum border border-cove-plum/30 px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors"
+              className="bg-cove-plum hover:bg-cove-plum-light text-cove-ivory border border-cove-plum px-6 py-3 rounded-[6px] text-[13px] font-medium transition-colors"
             >
               Patient portal
             </button>
