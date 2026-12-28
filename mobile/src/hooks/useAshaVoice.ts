@@ -192,6 +192,7 @@ export function useAshaVoice() {
   }, []);
 
   const stopPlayback = useCallback(async () => {
+    playbackSessionRef.current += 1;
     try {
       player.pause();
     } catch {
@@ -345,7 +346,11 @@ export function useAshaVoice() {
               void scheduleAutoRelisten();
             }
           },
-          onStopped: () => setOrbStatus('idle'),
+          onStopped: () => {
+            if (playbackSessionRef.current === mySession && orbStatusRef.current === 'speaking') {
+              setOrbStatus('idle');
+            }
+          },
           onError: () => {
             if (playbackSessionRef.current === mySession) {
               void scheduleAutoRelisten();
@@ -789,10 +794,31 @@ export function useAshaVoice() {
     setIsCallActive(true);
     isCallActiveRef.current = true;
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (useGeminiLiveActive && journeyIdRef.current) {
+      try {
+        await stopPlayback();
+        await geminiLive.startLiveMic(
+          journeyIdRef.current,
+          preferredLanguage,
+          geminiLiveVoice
+        );
+        return;
+      } catch {
+        // Fall through to turn-based recording
+      }
+    }
     if (orbStatusRef.current === 'idle') {
       await startRecordingTurn();
     }
-  }, [endVoiceCall, startRecordingTurn]);
+  }, [
+    endVoiceCall,
+    geminiLive,
+    geminiLiveVoice,
+    preferredLanguage,
+    startRecordingTurn,
+    stopPlayback,
+    useGeminiLiveActive,
+  ]);
 
   const handleOrbPress = useCallback(async () => {
     if (useGeminiLiveActive && journeyIdRef.current) {

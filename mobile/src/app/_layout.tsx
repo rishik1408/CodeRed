@@ -1,7 +1,7 @@
 import '../global.css';
 
 import React, { useEffect } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, AppState, View } from 'react-native';
 import {
   PlusJakartaSans_400Regular,
   PlusJakartaSans_500Medium,
@@ -43,8 +43,22 @@ export default function RootLayout() {
 
   useEffect(() => {
     void hydrate();
-    // Pre-warm Render backend immediately on app boot
+    // Pre-warm Render backend immediately on app boot & keep warm while active
     void coveApi.health().catch(() => {});
+    const keepalive = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        void coveApi.health().catch(() => {});
+      }
+    }, 240_000);
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        void coveApi.health().catch(() => {});
+      }
+    });
+    return () => {
+      clearInterval(keepalive);
+      sub.remove();
+    };
   }, [hydrate]);
 
   useEffect(() => {

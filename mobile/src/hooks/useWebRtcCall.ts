@@ -239,6 +239,20 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
         const pc = createPeerConnection(stream, ws, iceServers);
 
         const sendOffer = async () => {
+          if (pc.signalingState === 'have-local-offer' && pc.localDescription) {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'offer',
+                  payload: {
+                    sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+                    staff_name: staffName,
+                  },
+                })
+              );
+            }
+            return;
+          }
           if (pc.signalingState !== 'stable') return;
           const offer = await pc.createOffer({
             offerToReceiveAudio: true,
@@ -274,7 +288,7 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
               role?: string;
               payload?: { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit };
             };
-            if (msg.type === 'peer_joined' && msg.role === 'patient') {
+            if ((msg.type === 'peer_joined' && msg.role === 'patient') || msg.type === 'peer_ready') {
               setCallState('connecting');
               await sendOffer();
             } else if (msg.type === 'answer' && msg.payload?.sdp) {
@@ -331,6 +345,16 @@ export function useWebRtcCall(role: 'staff' | 'patient'): UseWebRtcCallReturn {
         const ws = new WebSocket(getRtcWsUrl(journeyId, 'patient'));
         wsRef.current = ws;
         const pc = createPeerConnection(stream, ws, iceServers);
+
+        const notifyReady = () => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'peer_ready', payload: {} }));
+          }
+        };
+        ws.onopen = notifyReady;
+        if (ws.readyState === WebSocket.OPEN) {
+          notifyReady();
+        }
 
         ws.onmessage = async (ev) => {
           try {
