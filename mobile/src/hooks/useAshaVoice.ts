@@ -380,13 +380,14 @@ export function useAshaVoice() {
         },
       ]);
 
-      // Voice-first experience: auto-speak greeting on login and transition straight into listening
+      setInitializing(false);
+
+      // Voice-first experience: auto-speak greeting in background so UI is interactive immediately
       setIsCallActive(true);
       isCallActiveRef.current = true;
-      await speakReply(welcome, preferredLanguage);
+      void speakReply(welcome, preferredLanguage);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to start session with Asha');
-    } finally {
       setInitializing(false);
     }
   }, [connectVoiceSocket, endVoiceCall, preferredLanguage, speakReply, user?.full_name, user?.patient_id]);
@@ -463,7 +464,7 @@ export function useAshaVoice() {
               } catch (e) {
                 reject(e);
               }
-            }, 6000);
+            }, 25000);
 
             pendingRestResolveRef.current = (wsRes) => {
               clearTimeout(fallbackTimer);

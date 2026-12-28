@@ -57,7 +57,7 @@ export default function SupervisorLiveCallsScreen() {
   const patientsQuery = useQuery({
     queryKey: ['supervisor-patients'],
     queryFn: coveApi.supervisorPatients,
-    refetchInterval: 8000,
+    refetchInterval: 30000,
   });
 
   const patientDetailQuery = useQuery({

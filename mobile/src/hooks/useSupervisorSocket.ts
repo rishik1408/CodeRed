@@ -50,6 +50,7 @@ export function useSupervisorSocket(enabled = true) {
           void queryClient.invalidateQueries({ queryKey: ['supervisor-analytics'] });
           void queryClient.invalidateQueries({ queryKey: ['supervisor-escalations'] });
           void queryClient.invalidateQueries({ queryKey: ['supervisor-journeys'] });
+          void queryClient.invalidateQueries({ queryKey: ['supervisor-patients'] });
           void queryClient.invalidateQueries({ queryKey: ['hospital-overview'] });
           void queryClient.invalidateQueries({ queryKey: ['audit-logs'] });
           if (msg.payload?.journey_id) {
