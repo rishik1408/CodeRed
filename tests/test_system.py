@@ -612,6 +612,19 @@ def test_webrtc_signaling_relay():
                     hang = pat_ws.receive_json()
                     assert hang["type"] == "hangup"
 
+        # Sibling journey + GET /api/rtc/incoming polling fallback for logged-in patients
+        j_old = client.post("/api/journeys", json={"channel": "voice", "language": "en", "patient_id": "PAT-1001"}).json()["journey_id"]
+        j_new = client.post("/api/journeys", json={"channel": "voice", "language": "en", "patient_id": "PAT-1001"}).json()["journey_id"]
+        with client.websocket_connect(f"/ws/voice/{j_new}") as sibling_voice_ws:
+            with client.websocket_connect(f"/ws/rtc/{j_old}?role=staff") as staff_ws2:
+                staff_ws2.send_json({"type": "call_request", "payload": {"staff_name": "Dr. Mehta"}})
+                ring2 = sibling_voice_ws.receive_json()
+                assert ring2["type"] == "rtc_incoming_call"
+                assert ring2["payload"]["journey_id"] == j_old
+                poll = client.get("/api/rtc/incoming?patient_id=PAT-1001").json()
+                assert poll["incoming"]["journey_id"] == j_old
+                assert poll["incoming"]["staff_name"] == "Dr. Mehta"
+
 
 def test_supervisor_desk_takeover_queue_and_domain_accounts():
     with TestClient(app) as client:

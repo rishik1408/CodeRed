@@ -907,6 +907,19 @@ def rtc_ice_servers() -> dict[str, Any]:
     return {"iceServers": servers}
 
 
+@app.get("/api/rtc/incoming")
+def get_incoming_rtc_call(journey_id: str | None = None, patient_id: str | None = None) -> dict[str, Any]:
+    """Allow patient portal/app to poll for active incoming staff calls even after page refresh."""
+    for sess in ws_hub.rtc_sessions.values():
+        if sess.get("status") not in {"ringing", "active"}:
+            continue
+        if journey_id and sess.get("journey_id") == journey_id:
+            return {"incoming": sess}
+        if patient_id and sess.get("patient_id") == patient_id:
+            return {"incoming": sess}
+    return {"incoming": None}
+
+
 @app.websocket("/ws/rtc/{journey_id}")
 async def rtc_ws(ws: WebSocket, journey_id: str, role: str = "patient") -> None:
     norm_role = "staff" if role == "staff" else "patient"
@@ -921,20 +934,42 @@ async def rtc_ws(ws: WebSocket, journey_id: str, role: str = "patient") -> None:
 
             if msg_type in {"call_request", "offer"} and norm_role == "staff":
                 staff_name = payload.get("staff_name") or "Front-Desk Staff"
+                patient_id: str | None = None
+                patient_journey_ids: list[str] = [journey_id]
+                try:
+                    with db_session() as conn:
+                        jrow = conn.execute(
+                            "SELECT patient_id FROM journeys WHERE journey_id = ?",
+                            (journey_id,),
+                        ).fetchone()
+                        if jrow and jrow["patient_id"]:
+                            patient_id = jrow["patient_id"]
+                            sibling_rows = conn.execute(
+                                "SELECT journey_id FROM journeys WHERE patient_id = ? ORDER BY updated_at DESC LIMIT 10",
+                                (patient_id,),
+                            ).fetchall()
+                            for sr in sibling_rows:
+                                if sr["journey_id"] not in patient_journey_ids:
+                                    patient_journey_ids.append(sr["journey_id"])
+                except Exception:
+                    pass
+
                 ws_hub.rtc_sessions[journey_id] = {
                     "journey_id": journey_id,
+                    "patient_id": patient_id,
                     "staff_name": staff_name,
                     "status": "ringing" if msg_type == "call_request" else "active",
                     "started_at": utc_now_iso(),
                 }
-                await ws_hub.send_voice(
-                    journey_id,
-                    "rtc_incoming_call",
-                    {"journey_id": journey_id, "staff_name": staff_name},
-                )
+                for target_jid in patient_journey_ids:
+                    await ws_hub.send_voice(
+                        target_jid,
+                        "rtc_incoming_call",
+                        {"journey_id": journey_id, "patient_id": patient_id, "staff_name": staff_name},
+                    )
                 await ws_hub.broadcast_supervisor(
                     "rtc_call_started",
-                    {"journey_id": journey_id, "staff_name": staff_name},
+                    {"journey_id": journey_id, "patient_id": patient_id, "staff_name": staff_name},
                 )
                 log_audit(journey_id, "RTC_CALL_STARTED", staff_name, "INFO", {"role": norm_role})
 

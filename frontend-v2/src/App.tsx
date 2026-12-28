@@ -671,6 +671,41 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     }
   }, [isPatient, user.user_id])
 
+  // Poll for active incoming staff WebRTC calls (fallback if patient refreshed or joined after supervisor clicked Call)
+  useEffect(() => {
+    if (!isPatient || isStaticPagesHost() || patientCall.callState !== 'idle') return
+    let active = true
+    const checkIncoming = async () => {
+      try {
+        const params = new URLSearchParams()
+        if (user.patient_id) params.set('patient_id', user.patient_id)
+        if (journeyData.id && !journeyData.id.startsWith('JRN-2026')) {
+          params.set('journey_id', journeyData.id)
+        }
+        const res = await api<{ incoming?: { journey_id: string; staff_name?: string } | null }>(
+          `/api/rtc/incoming?${params.toString()}`
+        )
+        if (!active) return
+        if (res?.incoming?.journey_id) {
+          setIncomingStaffCall({
+            journeyId: res.incoming.journey_id,
+            staffName: res.incoming.staff_name || 'Hospital Staff',
+          })
+        } else {
+          setIncomingStaffCall((prev) => (prev ? null : prev))
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }
+    checkIncoming()
+    const id = setInterval(checkIncoming, 3000)
+    return () => {
+      active = false
+      clearInterval(id)
+    }
+  }, [isPatient, user.patient_id, journeyData.id, patientCall.callState])
+
   // Switch between sample journeys or live call
   const handleSelectJourney = (key: string, liveJourneyId?: string) => {
     setSelectedJourneyKey(key)
@@ -1154,6 +1189,24 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           whatsAppMessages={whatsAppMessages}
           verifiedStageIndex={verifiedStageIndex}
           onSelectStage={handleSelectStage}
+          incomingStaffCall={incomingStaffCall}
+          callState={patientCall.callState}
+          callError={patientCall.errorMsg}
+          isCallMuted={patientCall.isMuted}
+          onAnswerIncomingCall={(jid) => {
+            stopAllSpeech()
+            if (isLiveMicActive) {
+              stopListening()
+              setIsLiveMicActive(false)
+            }
+            patientCall.answerCall(jid)
+          }}
+          onDeclineIncomingCall={() => setIncomingStaffCall(null)}
+          onToggleCallMute={patientCall.toggleMute}
+          onEndLiveCall={() => {
+            setIncomingStaffCall(null)
+            patientCall.endCall()
+          }}
         />
         {voiceSettingsModal}
       </>
