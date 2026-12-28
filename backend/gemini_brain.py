@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 _ENV_PATH = BASE_DIR / ".env"
 _LAST_ENV_MTIME: float = _ENV_PATH.stat().st_mtime if _ENV_PATH.exists() else 0.0
-_HTTP_CLIENT = httpx.Client(timeout=2.5)
+_HTTP_CLIENT = httpx.Client(timeout=8.0)
 
 VALID_INTENTS = {
     "book_appointment",
@@ -61,7 +61,7 @@ def _call_gemini(
     user_payload: str,
     response_mime_type: str = "application/json",
     temperature: float = 0.1,
-    timeout: float = 2.5,
+    timeout: float = 6.5,
 ) -> str | None:
     api_key = (settings.gemini_api_key or "").strip()
     if not api_key:
@@ -180,7 +180,7 @@ def plan_turn(
         ensure_ascii=False,
     )
 
-    text = _call_gemini(system_prompt, user_payload, response_mime_type="application/json", temperature=0.05, timeout=2.2)
+    text = _call_gemini(system_prompt, user_payload, response_mime_type="application/json", temperature=0.05, timeout=6.5)
     if not text:
         return None
     try:
@@ -226,5 +226,5 @@ def craft_smart_reply(
         },
         ensure_ascii=False,
     )
-    polished = _call_gemini(system_prompt, payload, response_mime_type="text/plain", temperature=0.25, timeout=1.8)
+    polished = _call_gemini(system_prompt, payload, response_mime_type="text/plain", temperature=0.25, timeout=6.5)
     return polished if polished else draft_reply

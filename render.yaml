@@ -22,4 +22,4 @@ services:
       - key: COVE_JWT_SECRET
         generateValue: true
       - key: AROGYA_ENABLE_LLM
-        value: "0"
+        value: "1"

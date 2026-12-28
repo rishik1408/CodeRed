@@ -16,6 +16,8 @@ interface LiveCallbacks {
   onToolEvent?: (payload: Record<string, unknown>) => void
   onEscalation?: (payload: Record<string, unknown>) => void
   onJourneyUpdate?: (journey: Record<string, unknown>) => void
+  onRtcIncomingCall?: (payload: { journey_id?: string; staff_name?: string }) => void
+  onRtcCallEnded?: () => void
   onInterrupted?: () => void
   onError?: (err: string) => void
 }
@@ -490,8 +492,8 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
               setConnectionState(isMicActiveRef.current ? 'live' : 'ready')
               if (!keepaliveTimerRef.current) {
                 keepaliveTimerRef.current = setInterval(() => {
-                  if (!isMicActiveRef.current && ws.readyState === WebSocket.OPEN) {
-                    ws.send(JSON.stringify({ type: 'keepalive' }))
+                  if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({ type: 'ping' }))
                   }
                 }, 20000)
               }
@@ -511,6 +513,10 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
               cbRef.current.onEscalation?.(msg.payload || {})
             } else if (msg.type === 'journey_update') {
               cbRef.current.onJourneyUpdate?.(msg.payload || {})
+            } else if (msg.type === 'rtc_incoming_call') {
+              cbRef.current.onRtcIncomingCall?.(msg.payload || {})
+            } else if (msg.type === 'rtc_call_ended') {
+              cbRef.current.onRtcCallEnded?.()
             } else if (msg.type === 'live_error') {
               const errStr = msg.error || 'Gemini Live error'
               if (!asStandby) {
@@ -680,6 +686,34 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
     return true
   }, [])
 
+  const syncContext = useCallback((text: string) => {
+    const cleaned = text.trim()
+    if (!cleaned || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      return
+    }
+    wsRef.current.send(JSON.stringify({ type: 'sync_context', text: cleaned }))
+  }, [])
+
+  const refreshStandby = useCallback(
+    async (opts: { journeyId: string; language?: string; voiceName?: string }) => {
+      if (isMicActiveRef.current || connectInFlightRef.current) return
+      if (wsRef.current) {
+        const oldWs = wsRef.current
+        wsRef.current = null
+        warmedMetaRef.current = null
+        try {
+          oldWs.onopen = null
+          oldWs.onmessage = null
+          oldWs.onerror = null
+          oldWs.onclose = null
+          oldWs.close()
+        } catch {}
+      }
+      await prewarmSession(opts)
+    },
+    [prewarmSession]
+  )
+
   const interruptLive = useCallback(() => {
     clearPlayback()
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -710,6 +744,8 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
     pauseMic,
     stopLiveSession,
     sendLiveText,
+    syncContext,
+    refreshStandby,
     interruptLive,
     setMicMuted,
   }

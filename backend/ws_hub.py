@@ -10,6 +10,7 @@ class WebSocketHub:
     def __init__(self) -> None:
         self.supervisor_sockets: set[WebSocket] = set()
         self.voice_sockets: dict[str, set[WebSocket]] = {}
+        self.live_sockets: dict[str, set[WebSocket]] = {}
         self.rtc_peers: dict[str, dict[str, set[WebSocket]]] = {}
         self.rtc_sessions: dict[str, dict[str, Any]] = {}
 
@@ -28,6 +29,15 @@ class WebSocketHub:
         if journey_id in self.voice_sockets:
             self.voice_sockets[journey_id].discard(ws)
 
+    def register_live(self, journey_id: str, ws: WebSocket) -> None:
+        self.live_sockets.setdefault(journey_id, set()).add(ws)
+
+    def unregister_live(self, journey_id: str, ws: WebSocket) -> None:
+        if journey_id in self.live_sockets:
+            self.live_sockets[journey_id].discard(ws)
+            if not self.live_sockets[journey_id]:
+                self.live_sockets.pop(journey_id, None)
+
     async def connect_rtc(self, journey_id: str, role: str, ws: WebSocket) -> None:
         await ws.accept()
         norm_role = "staff" if role == "staff" else "patient"
@@ -35,6 +45,12 @@ class WebSocketHub:
         peers[norm_role].add(ws)
         other_role = "patient" if norm_role == "staff" else "staff"
         await self.send_rtc_to_role(journey_id, other_role, {"type": "peer_joined", "role": norm_role, "journey_id": journey_id})
+        # Symmetrically inform the joining peer if the other role is already waiting in the room
+        if peers.get(other_role):
+            try:
+                await ws.send_json({"type": "peer_joined", "role": other_role, "journey_id": journey_id})
+            except Exception:
+                pass
 
     async def disconnect_rtc(self, journey_id: str, role: str, ws: WebSocket) -> None:
         norm_role = "staff" if role == "staff" else "patient"
@@ -75,18 +91,19 @@ class WebSocketHub:
             self.supervisor_sockets.discard(ws)
 
     async def send_voice(self, journey_id: str, event_type: str, payload: dict[str, Any]) -> None:
-        sockets = self.voice_sockets.get(journey_id, set())
-        if not sockets:
-            return
         msg = {"type": event_type, "payload": payload}
-        dead: list[WebSocket] = []
-        for ws in list(sockets):
-            try:
-                await ws.send_json(msg)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            sockets.discard(ws)
+        for pool in (self.voice_sockets, self.live_sockets):
+            sockets = pool.get(journey_id, set())
+            if not sockets:
+                continue
+            dead: list[WebSocket] = []
+            for ws in list(sockets):
+                try:
+                    await ws.send_json(msg)
+                except Exception:
+                    dead.append(ws)
+            for ws in dead:
+                sockets.discard(ws)
 
 
 ws_hub = WebSocketHub()

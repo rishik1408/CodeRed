@@ -17,6 +17,7 @@ import time
 import uuid
 from typing import Any
 
+import httpx
 import websockets
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -67,6 +68,7 @@ ALLOWED_LIVE_VOICES = {v["voice_id"] for v in GEMINI_LIVE_VOICES}
 _KB_SUMMARY_CACHE: str | None = None
 _DOCS_CACHE: tuple[float, list[dict[str, Any]]] = (0.0, [])
 _ACTIVE_LIVE_SESSIONS: dict[str, tuple[str, WebSocket]] = {}
+_TEXT_HTTP_CLIENT = httpx.Client(timeout=8.0)
 
 
 def _clean_transcript_chunk(text: str, language: str) -> str:
@@ -248,7 +250,7 @@ def _load_session_context(journey_id: str) -> dict[str, Any]:
                 ).fetchall()
             ]
         hist_rows = conn.execute(
-            "SELECT speaker, masked_text FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id DESC LIMIT 6",
+            "SELECT channel, speaker, masked_text FROM conversation_turns WHERE journey_id = ? ORDER BY turn_id DESC LIMIT 12",
             (journey_id,),
         ).fetchall()
         avail_rows = conn.execute(
@@ -268,7 +270,10 @@ def _load_session_context(journey_id: str) -> dict[str, Any]:
         "appointments": appts,
         "slots_by_doc": slots_by_doc,
         "kb_summary": _get_cached_kb_summary(),
-        "history": [{"speaker": r["speaker"], "text": r["masked_text"]} for r in reversed(hist_rows)],
+        "history": [
+            {"channel": r["channel"], "speaker": r["speaker"], "text": r["masked_text"]}
+            for r in reversed(hist_rows)
+        ],
     }
 
 
@@ -313,7 +318,9 @@ def _build_live_system_instruction(ctx: dict[str, Any], language: str) -> str:
         )
         or "None currently active."
     )
-    hist_lines = "\n".join(f"- {h['speaker']}: {h['text']}" for h in history[-6:])
+    hist_lines = "\n".join(
+        f"- [{h.get('channel', 'voice')}] {h['speaker']}: {h['text']}" for h in history[-10:]
+    )
 
     return f"""You are {settings.assistant_name}, the live voice receptionist for {settings.hospital_name}.
 Today's date is {today_str(0)}. Tomorrow's date is {today_str(1)}. Emergency Helpline: {settings.emergency_helpline}.
@@ -666,6 +673,105 @@ def _execute_live_tool_sync(
     return {"tool_result": {"ok": False, "error": f"Unknown tool {name}"}, "tool_events": [], "escalation": None}
 
 
+def run_unified_chat_agent(
+    journey_id: str,
+    user_text: str,
+    language: str = "en",
+    channel: str = "voice",
+) -> dict[str, Any] | None:
+    """Execute text/WhatsApp turns through the exact same Gemini instructions, live context, and tools as Voice AI."""
+    api_key = (settings.gemini_api_key or "").strip()
+    if not api_key:
+        return None
+    ctx = _load_session_context(journey_id)
+    if not ctx:
+        return None
+
+    sys_prompt = _build_live_system_instruction(ctx, language) + (
+        f"\n\nACTIVE TEXT CHANNEL ({channel.upper()}):\n"
+        "- Respond directly as clean plain conversational text (1-3 crisp sentences; no markdown bullets or asterisks).\n"
+        "- You share unified conversation memory and live hospital tools with Voice Asha — use tools for any booking, cancellation, reschedule, availability check, report/queue lookup, KB policy check, or clinical safety escalation."
+    )
+    model = settings.gemini_model or "gemini-3.5-flash-lite"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    gen_config: dict[str, Any] = {
+        "temperature": 0.2,
+        "maxOutputTokens": 480,
+    }
+    if "2.5" in model:
+        gen_config["thinkingConfig"] = {"thinkingBudget": 0}
+
+    contents: list[dict[str, Any]] = [
+        {"role": "user", "parts": [{"text": user_text}]},
+    ]
+    all_tool_events: list[dict[str, Any]] = []
+    escalation_out: dict[str, Any] | None = None
+    last_tool_name: str | None = None
+
+    for _round in range(3):
+        body = {
+            "system_instruction": {"parts": [{"text": sys_prompt}]},
+            "contents": contents,
+            "tools": [{"functionDeclarations": _live_tool_declarations()}],
+            "generationConfig": gen_config,
+        }
+        try:
+            resp = _TEXT_HTTP_CLIENT.post(url, params={"key": api_key}, json=body, timeout=8.0)
+            if resp.status_code >= 400:
+                logger.warning("Unified chat Gemini HTTP %s: %s", resp.status_code, resp.text[:200])
+                return None
+            raw = resp.json()
+        except Exception as exc:
+            logger.warning("Unified chat Gemini call failed: %s", exc)
+            return None
+
+        parts = (
+            raw.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts")
+            or []
+        )
+        fn_calls = [p for p in parts if isinstance(p, dict) and p.get("functionCall")]
+        if fn_calls:
+            contents.append({"role": "model", "parts": parts})
+            fn_responses = []
+            for p in fn_calls:
+                fc = p["functionCall"]
+                fc_name = fc.get("name") or ""
+                fc_args = fc.get("args") or {}
+                last_tool_name = fc_name or last_tool_name
+                exec_out = _execute_live_tool_sync(journey_id, fc_name, fc_args)
+                for tev in exec_out.get("tool_events") or []:
+                    all_tool_events.append(tev)
+                if exec_out.get("escalation"):
+                    escalation_out = exec_out["escalation"]
+                fn_responses.append({
+                    "functionResponse": {
+                        "name": fc_name,
+                        "response": {"output": exec_out.get("tool_result") or {}},
+                    }
+                })
+            contents.append({"role": "user", "parts": fn_responses})
+            continue
+
+        reply_text = " ".join(
+            str(p.get("text", "")).strip()
+            for p in parts
+            if isinstance(p, dict) and p.get("text")
+        ).strip()
+        if reply_text:
+            return {
+                "reply": reply_text,
+                "tool_events": all_tool_events,
+                "escalation": escalation_out,
+                "last_tool": last_tool_name,
+            }
+        return None
+
+    return None
+
+
 def _persist_live_turn(
     journey_id: str,
     speaker: str,
@@ -724,6 +830,8 @@ async def relay_gemini_live_session(
         except Exception:
             pass
     _ACTIVE_LIVE_SESSIONS[journey_id] = (conn_id, client_ws)
+    if ws_hub is not None:
+        ws_hub.register_live(journey_id, client_ws)
 
     setup_payload = {
         "setup": {
@@ -858,11 +966,13 @@ async def relay_gemini_live_session(
                                     "turnComplete": True,
                                 }
                             }))
-                        elif mtype == "keepalive":
-                            silent_b64 = base64.b64encode(b"\x00\x00" * 320).decode("ascii")
+                        elif mtype in {"keepalive", "ping"}:
+                            continue
+                        elif mtype == "sync_context" and (msg.get("text") or "").strip():
                             await gemini_ws.send(json.dumps({
-                                "realtimeInput": {
-                                    "mediaChunks": [{"mimeType": "audio/pcm;rate=16000", "data": silent_b64}]
+                                "clientContent": {
+                                    "turns": [{"role": "user", "parts": [{"text": f"[Synced chat update: {msg['text'].strip()}]"}]}],
+                                    "turnComplete": False,
                                 }
                             }))
                         elif mtype == "audio_end":
@@ -1013,6 +1123,8 @@ async def relay_gemini_live_session(
         except Exception:
             pass
     finally:
+        if ws_hub is not None:
+            ws_hub.unregister_live(journey_id, client_ws)
         cur = _ACTIVE_LIVE_SESSIONS.get(journey_id)
         if cur and cur[0] == conn_id:
             _ACTIVE_LIVE_SESSIONS.pop(journey_id, None)
