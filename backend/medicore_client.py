@@ -13,21 +13,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from backend.config import settings
+
 logger = logging.getLogger(__name__)
 
 MEDICORE_SNAPSHOT_PATH = Path(__file__).resolve().parent / "medicore_seed_snapshot.json"
-
-DEFAULT_MEDICORE_WEB_URL = "https://medicore-five-woad.vercel.app"
-DEFAULT_MEDICORE_SUPABASE_URL = "https://gckvmwwtuvobqnfsehor.supabase.co"
-DEFAULT_MEDICORE_SUPABASE_KEY = "sb_publishable_ELwMLXa0cMBIjVTnfaTbUg_r1Em8wPI"
-DEFAULT_MEDICORE_EMAIL = "medicore.demo@example.com"
-DEFAULT_MEDICORE_PASSWORD = "MediCoreDemo@2026!"
-
-
-def _is_truthy(val: str | None, default: bool = True) -> bool:
-    if val is None:
-        return default
-    return val.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _unwrap_list(data: Any, key: str) -> list[dict[str, Any]]:
@@ -68,30 +58,33 @@ class MediCoreClient:
 
     @property
     def web_url(self) -> str:
-        return (os.getenv("MEDICORE_WEB_URL") or DEFAULT_MEDICORE_WEB_URL).strip().rstrip("/")
+        return (os.getenv("MEDICORE_WEB_URL") or settings.medicore_web_url).strip().rstrip("/")
 
     @property
     def integration_api_key(self) -> str:
-        return (os.getenv("MEDICORE_INTEGRATION_API_KEY") or "").strip()
+        return (os.getenv("MEDICORE_INTEGRATION_API_KEY") or settings.medicore_integration_api_key or "").strip()
 
     @property
     def supabase_url(self) -> str:
-        return (os.getenv("MEDICORE_SUPABASE_URL") or DEFAULT_MEDICORE_SUPABASE_URL).strip().rstrip("/")
+        return (os.getenv("MEDICORE_SUPABASE_URL") or settings.medicore_supabase_url).strip().rstrip("/")
 
     @property
     def supabase_key(self) -> str:
-        return (os.getenv("MEDICORE_SUPABASE_KEY") or DEFAULT_MEDICORE_SUPABASE_KEY).strip()
+        return (os.getenv("MEDICORE_SUPABASE_KEY") or settings.medicore_supabase_key).strip()
 
     @property
     def email(self) -> str:
-        return (os.getenv("MEDICORE_EMAIL") or DEFAULT_MEDICORE_EMAIL).strip()
+        return (os.getenv("MEDICORE_EMAIL") or settings.medicore_email).strip()
 
     @property
     def password(self) -> str:
-        return os.getenv("MEDICORE_PASSWORD") or DEFAULT_MEDICORE_PASSWORD
+        return os.getenv("MEDICORE_PASSWORD") or settings.medicore_password
 
     def is_enabled(self) -> bool:
-        return _is_truthy(os.getenv("MEDICORE_ENABLED"), default=True)
+        raw = os.getenv("MEDICORE_ENABLED")
+        if raw is not None:
+            return raw.strip().lower() in {"1", "true", "yes", "on"}
+        return settings.medicore_enabled
 
     # ── MediCore Integration API (/api/integration/*) ───────────────────────────
 
