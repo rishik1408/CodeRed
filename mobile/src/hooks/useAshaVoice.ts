@@ -52,6 +52,8 @@ export function useAshaVoice() {
   } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [initializing, setInitializing] = useState(true);
+  const [voiceProviderLabel, setVoiceProviderLabel] = useState<string>('Asha Voice');
+  const [assistantName, setAssistantName] = useState<string>('Asha');
 
   const wsRef = useRef<WebSocket | null>(null);
   const pendingRestResolveRef = useRef<((res: TurnResponse) => void) | null>(null);
@@ -249,16 +251,17 @@ export function useAshaVoice() {
       }
 
       try {
-        const mp3Buffer = await coveApi.synthesizeTtsBytes(spoken, language);
+        const { buffer, contentType } = await coveApi.synthesizeTtsBytes(spoken, language);
         if (playbackSessionRef.current !== mySession) return;
         try {
           currentTtsFileRef.current?.delete();
         } catch {
           // ignore cleanup
         }
-        const cacheFile = new File(Paths.cache, `asha_tts_${Date.now()}.mp3`);
+        const ext = contentType.toLowerCase().includes('wav') ? 'wav' : 'mp3';
+        const cacheFile = new File(Paths.cache, `asha_tts_${Date.now()}.${ext}`);
         cacheFile.create({ overwrite: true });
-        await cacheFile.write(new Uint8Array(mp3Buffer));
+        await cacheFile.write(new Uint8Array(buffer));
         currentTtsFileRef.current = cacheFile;
 
         if (playbackSessionRef.current !== mySession) return;
@@ -266,9 +269,11 @@ export function useAshaVoice() {
         player.play();
       } catch {
         if (playbackSessionRef.current !== mySession) return;
-        // Fallback to native device TTS if ElevenLabs isn't configured or offline
+        // Fallback to native device TTS if ElevenLabs/Sarvam isn't configured or offline
+        const speechLang =
+          language === 'hi' ? 'hi-IN' : language === 'kn' ? 'kn-IN' : 'en-IN';
         Speech.speak(spoken, {
-          language: language === 'hi' ? 'hi-IN' : 'en-IN',
+          language: speechLang,
           rate: 0.98,
           onDone: () => {
             if (playbackSessionRef.current === mySession) {
@@ -395,11 +400,26 @@ export function useAshaVoice() {
     await endVoiceCall();
 
     try {
-      const journey = await coveApi.createJourney({
-        channel: 'voice',
-        language: preferredLanguage,
-        patient_id: user?.patient_id || null,
-      });
+      const [journey, vCfg] = await Promise.all([
+        coveApi.createJourney({
+          channel: 'voice',
+          language: preferredLanguage,
+          patient_id: user?.patient_id || null,
+        }),
+        coveApi.voiceConfig().catch(() => null),
+      ]);
+      if (vCfg) {
+        if (vCfg.assistant_name) setAssistantName(vCfg.assistant_name);
+        if (vCfg.sarvam_configured && vCfg.provider === 'sarvam') {
+          setVoiceProviderLabel('Sarvam Voice');
+        } else if (vCfg.elevenlabs_configured) {
+          setVoiceProviderLabel('ElevenLabs Voice');
+        } else if (vCfg.gemini_live_configured) {
+          setVoiceProviderLabel('Gemini Voice');
+        } else {
+          setVoiceProviderLabel('Device Voice');
+        }
+      }
       setJourneyId(journey.journey_id);
       journeyIdRef.current = journey.journey_id;
       setJourneyState(journey.current_state);
@@ -409,6 +429,8 @@ export function useAshaVoice() {
       const welcome =
         preferredLanguage === 'hi'
           ? `Namaste ${user?.full_name || ''} ji! Main Asha hoon, ArogyaCare se. Aapki profile verified hai — batayein main appointment, test prep, ya report mein kya madad karoon?`
+          : preferredLanguage === 'kn'
+          ? `Namaskara ${firstName}! Naanu Asha, ArogyaCare Hospital ninda. Nimma profile verified aagide — appointment, test prep athava report bagge naanu hege sahaya maadabahudu?`
           : `Hello ${firstName}! I'm Asha from ArogyaCare Multispecialty Hospital. Your profile is verified, so you won't need to repeat your phone or DOB — how can I assist you today?`;
 
       setMessages([
@@ -770,8 +792,12 @@ export function useAshaVoice() {
     dismissIncomingCall: () => setIncomingStaffCall(null),
     errorBanner,
     initializing,
+    voiceProviderLabel,
+    assistantName,
     clearError: () => setErrorBanner(null),
     handleOrbPress,
+    stopRecordingAndSend,
+    triggerBargeIn,
     toggleHandsFree,
     endVoiceCall,
     sendTextTurn,

@@ -56,7 +56,7 @@ export default function RootLayout() {
   if (!fontsLoaded || !isHydrated) {
     return (
       <View className="flex-1 bg-noir items-center justify-center">
-        <ActivityIndicator size="large" color="#E8D5C4" />
+        <ActivityIndicator size="large" color="#E6C8B2" />
       </View>
     );
   }

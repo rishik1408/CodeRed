@@ -16,7 +16,7 @@ export function WakingUpBanner({ dark = false }: { dark?: boolean }) {
           : 'bg-white border-plum/25 shadow-sm'
       }`}
     >
-      <ActivityIndicator size="small" color={dark ? '#E8D5C4' : '#6B2D5C'} />
+      <ActivityIndicator size="small" color={dark ? '#E6C8B2' : '#4C324B'} />
       <View className="flex-1">
         <Text
           className={`text-xs font-semibold ${dark ? 'text-sand' : 'text-noir'}`}

@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import {
   Alert,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -56,6 +58,13 @@ export default function PatientAppointmentsScreen() {
   const [expandedPrep, setExpandedPrep] = useState<Record<string, boolean>>({});
   const [busyApptId, setBusyApptId] = useState<string | null>(null);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [rescheduleTime, setRescheduleTime] = useState<string>('10:30');
 
   const summaryQuery = useQuery({
     queryKey: ['patient-summary', user?.patient_id],
@@ -106,15 +115,55 @@ export default function PatientAppointmentsScreen() {
         {
           text: 'Cancel Visit',
           style: 'destructive',
-          onPress: () =>
-            void runQuickAppointmentTurn(
-              appt,
-              `Please cancel my appointment ${appt.appointment_id}`,
-              'Cancel Appointment'
-            ),
+          onPress: () => {
+            void (async () => {
+              setBusyApptId(appt.appointment_id);
+              setStatusFeedback(null);
+              try {
+                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                await coveApi.cancelAppointment(
+                  appt.appointment_id,
+                  'Patient requested cancellation via Cove Mobile'
+                );
+                setStatusFeedback(`Cancelled appointment ${appt.appointment_id}.`);
+                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                await queryClient.invalidateQueries({ queryKey: ['patient-summary'] });
+                await queryClient.invalidateQueries({ queryKey: ['hospital-overview'] });
+              } catch (err) {
+                Alert.alert('Cancel Appointment', err instanceof Error ? err.message : 'Unable to cancel');
+              } finally {
+                setBusyApptId(null);
+              }
+            })();
+          },
         },
       ]
     );
+  };
+
+  const handleManualReschedule = async () => {
+    if (!rescheduleTarget) return;
+    setBusyApptId(rescheduleTarget.appointment_id);
+    setStatusFeedback(null);
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      await coveApi.rescheduleAppointment(
+        rescheduleTarget.appointment_id,
+        rescheduleDate.trim(),
+        rescheduleTime.trim()
+      );
+      setStatusFeedback(
+        `Rescheduled ${rescheduleTarget.appointment_id} to ${rescheduleDate} at ${rescheduleTime}.`
+      );
+      setRescheduleTarget(null);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      await queryClient.invalidateQueries({ queryKey: ['patient-summary'] });
+      await queryClient.invalidateQueries({ queryKey: ['hospital-overview'] });
+    } catch (err) {
+      Alert.alert('Reschedule', err instanceof Error ? err.message : 'Unable to reschedule');
+    } finally {
+      setBusyApptId(null);
+    }
   };
 
   const queuesByDept = new Map(
@@ -145,7 +194,7 @@ export default function PatientAppointmentsScreen() {
             <RefreshControl
               refreshing={summaryQuery.isRefetching}
               onRefresh={onRefresh}
-              tintColor="#6B2D5C"
+              tintColor="#4C324B"
             />
           }
         >
@@ -160,7 +209,7 @@ export default function PatientAppointmentsScreen() {
 
           {appointments.length === 0 ? (
             <View className="rounded-3xl bg-white border border-mauve/20 p-6 items-center">
-              <Calendar size={30} color="#6B2D5C" />
+              <Calendar size={30} color="#4C324B" />
               <Text className="mt-3 text-base font-bold text-noir">
                 No Appointments Scheduled
               </Text>
@@ -239,7 +288,7 @@ export default function PatientAppointmentsScreen() {
                   <View className="mt-3.5 pt-3.5 border-t border-mauve/15 gap-2">
                     <View className="flex-row items-center justify-between">
                       <View className="flex-row items-center gap-2">
-                        <Clock size={14} color="#6B2D5C" />
+                        <Clock size={14} color="#4C324B" />
                         <Text
                           className="text-sm font-semibold text-noir"
                           style={{ fontVariant: ['tabular-nums'] }}
@@ -298,16 +347,13 @@ export default function PatientAppointmentsScreen() {
 
                       <Pressable
                         disabled={isBusy}
-                        onPress={() =>
-                          void runQuickAppointmentTurn(
-                            appt,
-                            `Please check available reschedule slots for my appointment ${appt.appointment_id}`,
-                            'Reschedule'
-                          )
-                        }
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          setRescheduleTarget(appt);
+                        }}
                         className="flex-1 bg-ivory border border-mauve/30 rounded-xl py-2.5 flex-row items-center justify-center gap-1.5 active:opacity-80"
                       >
-                        <RefreshCw size={13} color="#1A0F1F" />
+                        <RefreshCw size={13} color="#1B0B1E" />
                         <Text className="text-xs font-bold text-noir">Reschedule</Text>
                       </Pressable>
 
@@ -338,9 +384,9 @@ export default function PatientAppointmentsScreen() {
                         : 'Visit & Document Checklist'}
                     </Text>
                     {prepOpen ? (
-                      <ChevronUp size={15} color="#6B2D5C" />
+                      <ChevronUp size={15} color="#4C324B" />
                     ) : (
-                      <ChevronDown size={15} color="#6B2D5C" />
+                      <ChevronDown size={15} color="#4C324B" />
                     )}
                   </Pressable>
 
@@ -359,6 +405,81 @@ export default function PatientAppointmentsScreen() {
           )}
         </ScrollView>
       )}
+
+      {/* Manual Reschedule Modal */}
+      <Modal
+        visible={Boolean(rescheduleTarget)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setRescheduleTarget(null)}
+      >
+        <View className="flex-1 bg-black/50 justify-end">
+          <View className="bg-white rounded-t-3xl p-5 gap-4 border-t border-mauve/25">
+            <View className="flex-row items-center justify-between">
+              <View>
+                <Text className="text-base font-bold text-noir">Reschedule Visit</Text>
+                <Text className="text-xs text-mauve mt-0.5">
+                  {rescheduleTarget?.doctor_name || rescheduleTarget?.department} ·{' '}
+                  {rescheduleTarget?.appointment_id}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setRescheduleTarget(null)}
+                className="px-3 py-1.5 rounded-full bg-ivory"
+              >
+                <Text className="text-xs font-bold text-plum">Close</Text>
+              </Pressable>
+            </View>
+
+            <View className="gap-1.5">
+              <Text className="text-xs font-bold uppercase tracking-wider text-mauve">
+                New Date (YYYY-MM-DD)
+              </Text>
+              <TextInput
+                value={rescheduleDate}
+                onChangeText={setRescheduleDate}
+                placeholder="2026-12-30"
+                placeholderTextColor="#8A6C86"
+                className="bg-ivory border border-mauve/30 rounded-xl px-3.5 py-2.5 text-sm text-noir"
+              />
+            </View>
+
+            <View className="gap-1.5">
+              <Text className="text-xs font-bold uppercase tracking-wider text-mauve">
+                Select Time Slot
+              </Text>
+              <View className="flex-row flex-wrap gap-2">
+                {['09:30', '10:30', '11:30', '14:00', '16:00'].map((slot) => {
+                  const active = rescheduleTime === slot;
+                  return (
+                    <Pressable
+                      key={slot}
+                      onPress={() => setRescheduleTime(slot)}
+                      className={`px-3.5 py-2 rounded-xl border ${
+                        active ? 'bg-plum border-plum' : 'bg-ivory border-mauve/25'
+                      }`}
+                    >
+                      <Text className={`text-xs font-bold ${active ? 'text-white' : 'text-noir'}`}>
+                        {slot}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <Pressable
+              disabled={Boolean(busyApptId)}
+              onPress={() => void handleManualReschedule()}
+              className="bg-plum-cta rounded-2xl py-3.5 items-center justify-center active:opacity-90"
+            >
+              <Text className="text-sm font-bold text-ivory">
+                {busyApptId ? 'Rescheduling…' : 'Confirm New Slot'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

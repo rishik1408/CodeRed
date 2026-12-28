@@ -91,14 +91,14 @@ export default function PatientRecordsScreen() {
               onRefresh={() => {
                 void summaryQuery.refetch();
               }}
-              tintColor="#6B2D5C"
+              tintColor="#4C324B"
             />
           }
         >
           {segment === 'reports' &&
             (labReports.length === 0 ? (
               <View className="rounded-3xl bg-white border border-mauve/20 p-6 items-center">
-                <FlaskConical size={28} color="#6B2D5C" />
+                <FlaskConical size={28} color="#4C324B" />
                 <Text className="mt-2.5 text-sm font-bold text-noir">
                   No Lab Reports On File
                 </Text>
@@ -139,7 +139,7 @@ export default function PatientRecordsScreen() {
           {segment === 'billing' &&
             (billingRecords.length === 0 ? (
               <View className="rounded-3xl bg-white border border-mauve/20 p-6 items-center">
-                <Receipt size={28} color="#6B2D5C" />
+                <Receipt size={28} color="#4C324B" />
                 <Text className="mt-2.5 text-sm font-bold text-noir">
                   No Billing Invoices Found
                 </Text>
