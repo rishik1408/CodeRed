@@ -62,6 +62,7 @@ export default function PatientVoiceScreen() {
     meteringLevel,
     wsConnected,
     messages,
+    interimTranscript,
     activeEscalation,
     incomingStaffCall,
     dismissIncomingCall,
@@ -416,8 +417,10 @@ export default function PatientVoiceScreen() {
                 </View>
 
                 <Text className="text-sm text-noir leading-5" numberOfLines={4}>
-                  {latestMessage?.text ||
-                    'Tap the orb above to start speaking with Asha, or open the chat drawer to type.'}
+                  {interimTranscript
+                    ? `“${interimTranscript}…”`
+                    : latestMessage?.text ||
+                      'Tap the orb above to start speaking with Asha, or open the chat drawer to type.'}
                 </Text>
 
                 {latestMessage?.citations && latestMessage.citations.length > 0 && (

@@ -15,6 +15,7 @@ import * as Speech from 'expo-speech';
 
 import { coveApi, getVoiceWsUrl } from '@/api/client';
 import type { OrbStatus } from '@/components/HeroVoiceOrb';
+import { useGeminiLiveMobile } from '@/hooks/useGeminiLiveMobile';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { Escalation, TurnResponse } from '@/types/api';
 
@@ -54,6 +55,9 @@ export function useAshaVoice() {
   const [initializing, setInitializing] = useState(true);
   const [voiceProviderLabel, setVoiceProviderLabel] = useState<string>('Asha Voice');
   const [assistantName, setAssistantName] = useState<string>('Asha');
+  const [geminiLiveConfigured, setGeminiLiveConfigured] = useState(false);
+  const [geminiLiveVoice, setGeminiLiveVoice] = useState('Aoede');
+  const [interimTranscript, setInterimTranscript] = useState('');
 
   const wsRef = useRef<WebSocket | null>(null);
   const pendingRestResolveRef = useRef<((res: TurnResponse) => void) | null>(null);
@@ -76,6 +80,67 @@ export function useAshaVoice() {
   const journeyIdRef = useRef<string | null>(null);
   const hasStartedCurrentPlaybackRef = useRef(false);
   const playbackSessionRef = useRef(0);
+
+  const geminiLive = useGeminiLiveMobile({
+    ttsEnabled: voiceRepliesEnabled,
+    onInputTranscript: (text, finished) => {
+      if (!finished) {
+        setInterimTranscript(text);
+      } else {
+        setInterimTranscript('');
+      }
+    },
+    onOutputTranscript: (text, finished) => {
+      if (!finished && text) {
+        setInterimTranscript(text);
+      } else if (finished) {
+        setInterimTranscript('');
+      }
+    },
+    onTurnComplete: (payload) => {
+      setInterimTranscript('');
+      const inText = (payload.input_text || '').trim();
+      const outText = (payload.output_text || '').trim();
+      setMessages((prev) => {
+        const next = [...prev];
+        if (inText) {
+          next.push({
+            id: `gl-p-${Date.now()}`,
+            speaker: 'patient',
+            text: inText,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        if (outText) {
+          next.push({
+            id: `gl-a-${Date.now() + 1}`,
+            speaker: 'assistant',
+            text: outText,
+            latencyMs: payload.latency_ms,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        return next;
+      });
+    },
+    onEscalation: (esc) => {
+      const typed = esc as unknown as Escalation;
+      if (typed?.urgency === 'CRITICAL') {
+        setActiveEscalation(typed);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      }
+    },
+    onJourneyUpdate: (j) => {
+      if (typeof j.current_state === 'string') {
+        setJourneyState(j.current_state);
+      }
+    },
+    onError: (err) => {
+      setErrorBanner(err);
+    },
+  });
+
+  const useGeminiLiveActive = geminiLiveConfigured && geminiLive.isNativePcmSupported;
 
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
@@ -357,9 +422,10 @@ export function useAshaVoice() {
       }
     }
     await stopPlayback();
+    await geminiLive.disconnect();
     setOrbStatus('idle');
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, [clearTimers, recorder, stopPlayback]);
+  }, [clearTimers, geminiLive, recorder, stopPlayback]);
 
   // Close hands-free immediately on logout, app background/close, or unmount
   useEffect(() => {
@@ -410,11 +476,19 @@ export function useAshaVoice() {
       ]);
       if (vCfg) {
         if (vCfg.assistant_name) setAssistantName(vCfg.assistant_name);
-        if (vCfg.sarvam_configured && vCfg.provider === 'sarvam') {
+        const glCfg = Boolean(vCfg.gemini_live_configured);
+        const glVoice = vCfg.gemini_live_voice || 'Aoede';
+        setGeminiLiveConfigured(glCfg);
+        setGeminiLiveVoice(glVoice);
+
+        if (glCfg && geminiLive.isNativePcmSupported) {
+          setVoiceProviderLabel('Gemini Live · Speech-to-Speech');
+          void geminiLive.prewarm(journey.journey_id, preferredLanguage, glVoice);
+        } else if (vCfg.sarvam_configured && vCfg.provider === 'sarvam') {
           setVoiceProviderLabel('Sarvam Voice');
         } else if (vCfg.elevenlabs_configured) {
           setVoiceProviderLabel('ElevenLabs Voice');
-        } else if (vCfg.gemini_live_configured) {
+        } else if (glCfg) {
           setVoiceProviderLabel('Gemini Voice');
         } else {
           setVoiceProviderLabel('Device Voice');
@@ -721,6 +795,36 @@ export function useAshaVoice() {
   }, [endVoiceCall, startRecordingTurn]);
 
   const handleOrbPress = useCallback(async () => {
+    if (useGeminiLiveActive && journeyIdRef.current) {
+      if (geminiLive.liveState === 'connecting') return;
+      if (geminiLive.aiSpeaking) {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        geminiLive.interrupt();
+        return;
+      }
+      if (geminiLive.liveState === 'live') {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        await geminiLive.stopLiveMic();
+        setIsCallActive(false);
+        isCallActiveRef.current = false;
+        return;
+      }
+      try {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        await stopPlayback();
+        setIsCallActive(true);
+        isCallActiveRef.current = true;
+        await geminiLive.startLiveMic(
+          journeyIdRef.current,
+          preferredLanguage,
+          geminiLiveVoice
+        );
+        return;
+      } catch {
+        // Fall through to standard expo-audio turn-based voice if PCM stream fails
+      }
+    }
+
     if (orbStatus === 'thinking') return;
 
     if (orbStatus === 'speaking') {
@@ -738,7 +842,17 @@ export function useAshaVoice() {
     setIsCallActive(keepHandsFree);
     isCallActiveRef.current = keepHandsFree;
     await startRecordingTurn();
-  }, [orbStatus, startRecordingTurn, stopRecordingAndSend, triggerBargeIn]);
+  }, [
+    geminiLive,
+    geminiLiveVoice,
+    orbStatus,
+    preferredLanguage,
+    startRecordingTurn,
+    stopPlayback,
+    stopRecordingAndSend,
+    triggerBargeIn,
+    useGeminiLiveActive,
+  ]);
 
   // Fallback polling for incoming staff WebRTC calls (catches calls after reload or on newer sessions)
   useEffect(() => {
@@ -778,21 +892,45 @@ export function useAshaVoice() {
     };
   }, [user?.patient_id, user?.role]);
 
+  const effectiveOrbStatus: OrbStatus = useGeminiLiveActive
+    ? geminiLive.aiSpeaking
+      ? 'speaking'
+      : geminiLive.liveState === 'live'
+      ? 'listening'
+      : geminiLive.liveState === 'connecting'
+      ? 'thinking'
+      : orbStatus
+    : orbStatus;
+
+  const effectiveMetering =
+    useGeminiLiveActive && geminiLive.liveState === 'live'
+      ? geminiLive.micEnergy
+      : meteringLevel;
+
+  const effectiveProviderLabel = useGeminiLiveActive
+    ? geminiLive.liveState === 'live'
+      ? 'Gemini Live · Duplex'
+      : geminiLive.liveState === 'ready'
+      ? 'Gemini Live · Pre-Warmed'
+      : voiceProviderLabel
+    : voiceProviderLabel;
+
   return {
     journeyId,
     journeyState,
-    orbStatus,
+    orbStatus: effectiveOrbStatus,
     handsFreeEnabled,
     isCallActive,
-    meteringLevel,
-    wsConnected,
+    meteringLevel: effectiveMetering,
+    wsConnected: wsConnected || (useGeminiLiveActive && (geminiLive.liveState === 'ready' || geminiLive.liveState === 'live')),
     messages,
+    interimTranscript,
     activeEscalation,
     incomingStaffCall,
     dismissIncomingCall: () => setIncomingStaffCall(null),
     errorBanner,
     initializing,
-    voiceProviderLabel,
+    voiceProviderLabel: effectiveProviderLabel,
     assistantName,
     clearError: () => setErrorBanner(null),
     handleOrbPress,
