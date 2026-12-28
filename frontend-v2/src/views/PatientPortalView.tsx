@@ -52,8 +52,8 @@ interface PatientPortalViewProps {
   onClearMicError: () => void
   onSendTextTurn: (text: string, channel?: 'voice' | 'whatsapp') => void
   onResetCall: () => void
-  currentLanguage: 'en' | 'hi' | 'auto'
-  onSelectLanguage: (lang: 'en' | 'hi' | 'auto') => void
+  currentLanguage: 'en' | 'hi' | 'kn' | 'auto'
+  onSelectLanguage: (lang: 'en' | 'hi' | 'kn' | 'auto') => void
   ttsEnabled: boolean
   onToggleTts: () => void
   voiceOptions: VoiceOption[]
@@ -64,6 +64,7 @@ interface PatientPortalViewProps {
   whatsAppMessages: WhatsAppMessage[]
   verifiedStageIndex?: number
   onSelectStage?: (stageId: string) => void
+  assistantName?: string
 }
 
 const STATIC_PATIENT_SUMMARY: PatientSummaryResponse = {
@@ -135,6 +136,7 @@ export default function PatientPortalView({
   whatsAppMessages,
   verifiedStageIndex,
   onSelectStage,
+  assistantName = 'Asha',
 }: PatientPortalViewProps) {
   const [textInput, setTextInput] = useState('')
   const [waInput, setWaInput] = useState('')
@@ -243,12 +245,13 @@ export default function PatientPortalView({
               <Globe size={14} className="text-cove-sand" />
               <select
                 value={currentLanguage}
-                onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'auto')}
+                onChange={(e) => onSelectLanguage(e.target.value as 'en' | 'hi' | 'kn' | 'auto')}
                 className="bg-transparent text-cove-ivory text-xs font-medium focus:outline-none"
               >
-                <option value="auto" className="text-cove-noir">Auto (EN/HI)</option>
+                <option value="auto" className="text-cove-noir">Auto (EN/HI/KN)</option>
                 <option value="en" className="text-cove-noir">English</option>
                 <option value="hi" className="text-cove-noir">Hindi</option>
+                <option value="kn" className="text-cove-noir">Kannada (ಕನ್ನಡ)</option>
               </select>
             </div>
 
@@ -257,7 +260,7 @@ export default function PatientPortalView({
                 value={selectedVoiceId}
                 onChange={(e) => onSelectVoice(e.target.value)}
                 className="hidden lg:block bg-cove-noir-subtle border border-cove-plum/50 text-cove-ivory text-xs font-medium rounded-full px-3.5 py-2 max-w-[175px] focus:outline-none"
-                title="Choose Asha's voice"
+                title={`Choose ${assistantName}'s voice`}
               >
                 {voiceOptions.map((v) => (
                   <option key={v.voice_id} value={v.voice_id} className="text-cove-noir">
@@ -365,7 +368,7 @@ export default function PatientPortalView({
                         highlight="#E6C8B2"
                         level={isLiveMicActive ? Math.min(1, micEnergy * 4) : undefined}
                         onClick={onToggleLiveMic}
-                        ariaLabel={isLiveMicActive ? 'Turn Microphone Off' : 'Tap to Speak with Asha'}
+                        ariaLabel={isLiveMicActive ? 'Turn Microphone Off' : `Tap to Speak with ${assistantName}`}
                         className="shadow-cove-deep ring-2 ring-cove-sand/25"
                       />
                       <span
@@ -389,15 +392,15 @@ export default function PatientPortalView({
                 {isTranscribing
                   ? 'Understanding what you said…'
                   : isThinking
-                  ? 'Asha is checking hospital records…'
+                  ? `${assistantName} is checking hospital records…`
                   : isSpeaking
-                  ? 'Asha is speaking…'
+                  ? `${assistantName} is speaking…`
                   : isLiveMicActive
                   ? 'Listening'
                   : `Namaste ${firstName}! Tap the mic and just speak`}
               </h1>
               <p className="text-[11px] text-cove-ivory/75 max-w-md mt-0.5">
-                Because you are logged in, Asha already knows your name, phone, and profile — just state what you need.
+                Because you are logged in, {assistantName} already knows your name, phone, and profile — just state what you need.
               </p>
 
               {/* Voice Control Action Row */}
@@ -602,7 +605,7 @@ export default function PatientPortalView({
                       ))
                     ) : (
                       <p className="text-xs text-cove-mauve">
-                        No upcoming visits yet — ask Asha by voice to book one!
+                        No upcoming visits yet — ask {assistantName} by voice to book one!
                       </p>
                     )}
                   </div>

@@ -7,7 +7,7 @@ export default function IndexGate() {
   const user = useAuthStore((s) => s.user);
 
   if (!token || !user) {
-    return <Redirect href="/(auth)/login" />;
+    return <Redirect href="/landing" />;
   }
 
   if (user.role === 'patient') {

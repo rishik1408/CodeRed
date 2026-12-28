@@ -173,14 +173,43 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [sttCustomError, setSttCustomError] = useState<string | null>(null)
-  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'auto'>('auto')
+  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'kn' | 'auto'>('auto')
   const [ttsEnabled, setTtsEnabled] = useState(true)
   const [isSendingTurn, setIsSendingTurn] = useState(false)
 
-  // ElevenLabs Voice State
+  // Voice Provider State (Sarvam AI + ElevenLabs)
   const [voiceOptions, setVoiceOptions] = useState<VoiceOption[]>(FALLBACK_VOICE_PRESETS)
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>('EXAVITQu4vr4xnSDxMaL')
   const [elevenLabsConfigured, setElevenLabsConfigured] = useState(false)
+  const [sarvamConfigured, setSarvamConfigured] = useState(false)
+  const [voiceProviderMode, setVoiceProviderMode] = useState<'auto' | 'sarvam' | 'elevenlabs'>('auto')
+  const [sarvamSpeakers, setSarvamSpeakers] = useState<Array<{ speaker: string; name: string; gender?: string }>>([
+    { speaker: 'priya', name: 'Priya — Warm Indian Receptionist', gender: 'Female' },
+    { speaker: 'kavya', name: 'Kavya — Calm & Clinical', gender: 'Female' },
+    { speaker: 'ritu', name: 'Ritu — Clear Multilingual', gender: 'Female' },
+    { speaker: 'aditya', name: 'Aditya — Reassuring', gender: 'Male' },
+  ])
+  const [selectedSarvamSpeaker, setSelectedSarvamSpeaker] = useState<string>('priya')
+  const assistantName =
+    voiceProviderMode !== 'elevenlabs' && ['rohan', 'aditya', 'aaditya'].includes(selectedSarvamSpeaker.toLowerCase())
+      ? 'Rohan'
+      : 'Asha'
+
+  // Keep existing chatbot turn speaker labels synced when switching between Asha and Rohan
+  useEffect(() => {
+    setJourneyData((prev) => {
+      const targetName = `${assistantName} (Cove Voice)`
+      let changed = false
+      const updatedDialogue = prev.dialogue.map((d) => {
+        if (d.speaker === 'cove' && (d.speakerName === 'Asha (Cove Voice)' || d.speakerName === 'Rohan (Cove Voice)') && d.speakerName !== targetName) {
+          changed = true
+          return { ...d, speakerName: targetName }
+        }
+        return d
+      })
+      return changed ? { ...prev, dialogue: updatedDialogue } : prev
+    })
+  }, [assistantName])
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false)
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [voiceSaveStatus, setVoiceSaveStatus] = useState<string | null>(null)
@@ -255,8 +284,12 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     api<VoiceConfig>('/api/voice/config')
       .then((cfg) => {
         setElevenLabsConfigured(cfg.elevenlabs_configured)
+        setSarvamConfigured(Boolean(cfg.sarvam_configured))
+        if (cfg.voice_provider_mode) setVoiceProviderMode(cfg.voice_provider_mode)
         if (cfg.voice_id) setSelectedVoiceId(cfg.voice_id)
         if (cfg.presets?.length) setVoiceOptions(cfg.presets)
+        if (cfg.sarvam_speaker) setSelectedSarvamSpeaker(cfg.sarvam_speaker)
+        if (cfg.sarvam_speakers?.length) setSarvamSpeakers(cfg.sarvam_speakers)
       })
       .catch(() => {})
   }, [])
@@ -516,7 +549,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       const newTurn: TurnDialogue = {
         id: `ai-${Date.now()}`,
         speaker: isEscalation ? 'system' : 'cove',
-        speakerName: isEscalation ? 'Sub-1s Safety Gate' : 'Asha (Cove Voice)',
+        speakerName: isEscalation ? 'Sub-1s Safety Gate' : `${assistantName} (Cove Voice)`,
         text: res.reply,
         timestamp: now,
         sentiment: isEscalation ? 'urgent' : 'positive',
@@ -548,7 +581,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   }
 
   // Create real backend journey (auto-links logged-in patient profile so Asha never asks name/phone again)
-  const startNewBackendJourney = useCallback(async (forcedLang?: 'en' | 'hi' | 'auto', preserveTimeline = false) => {
+  const startNewBackendJourney = useCallback(async (forcedLang?: 'en' | 'hi' | 'kn' | 'auto', preserveTimeline = false) => {
     const lang = forcedLang || currentLanguage
     const firstName = user.full_name.split(' ')[0] || user.full_name
     const maskedPhone = user.phone ? `+91 ••••••${user.phone.slice(-4)}` : 'Verified'
@@ -576,7 +609,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         {
           id: `sys-${Date.now()}`,
           speaker: 'cove',
-          speakerName: 'Asha (Cove Voice)',
+          speakerName: `${assistantName} (Cove Voice)`,
           text: isPatient
             ? `Namaste ${firstName}! Your profile is already verified (${maskedPhone}), so you don't need to repeat your name or phone number. Tap Speak and tell me how I can help today.`
             : `Inbound voice call initiated. Session ID: ${res.journey_id}. Listening for caller intent...`,
@@ -642,7 +675,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           {
             id: `sys-${Date.now()}`,
             speaker: 'cove',
-            speakerName: 'Asha (Cove Voice)',
+            speakerName: `${assistantName} (Cove Voice)`,
             text: isPatient
               ? `Namaste ${firstName}! Your profile is recognized (${maskedPhone}). Just tap Speak and tell me what you need.`
               : `Voice session ${localId} started. Speak using your mic or type below.`,
@@ -767,7 +800,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     stopListening,
     commitRecordedTurn,
   } = useVoice({
-    language: currentLanguage === 'hi' ? 'hi-IN' : 'en-IN',
+    language: currentLanguage === 'hi' ? 'hi-IN' : currentLanguage === 'kn' ? 'kn-IN' : 'en-IN',
     preferRecorder: elevenLabsConfigured,
     isAssistantSpeaking: journeyData.turnStatus === 'speaking',
     onTranscript: (text, final) => {
@@ -864,6 +897,21 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       }
     }
   }
+
+  // Close live mic / hands-free cleanly if user closes or navigates away from the tab
+  useEffect(() => {
+    const closeMicOnExit = () => {
+      stopAllSpeech()
+      stopListening()
+      setIsLiveMicActive(false)
+    }
+    window.addEventListener('beforeunload', closeMicOnExit)
+    window.addEventListener('pagehide', closeMicOnExit)
+    return () => {
+      window.removeEventListener('beforeunload', closeMicOnExit)
+      window.removeEventListener('pagehide', closeMicOnExit)
+    }
+  }, [stopAllSpeech, stopListening])
 
   // Send turn (from voice, fallback text input, or WhatsApp)
   const handleSendTextTurn = async (text: string, channel: 'voice' | 'whatsapp' = 'voice') => {
@@ -993,8 +1041,8 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       <div className="bg-white border border-cove-mauve/30 rounded-2xl shadow-cove-deep max-w-md w-full p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-cove-mauve/20 pb-3">
           <div>
-            <h3 className="font-display font-semibold text-base text-cove-noir">ElevenLabs Voice Settings</h3>
-            <p className="text-[11px] text-cove-mauve">Select Asha&apos;s voice or test speech playback</p>
+            <h3 className="font-display font-semibold text-base text-cove-noir">Voice Provider &amp; Speech Settings</h3>
+            <p className="text-[11px] text-cove-mauve">Choose {assistantName}&apos;s voice between Sarvam AI and ElevenLabs</p>
           </div>
           <button
             onClick={() => setIsVoiceModalOpen(false)}
@@ -1006,19 +1054,65 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
 
         <div className="space-y-3">
           <div>
-            <label className="block text-xs font-medium text-cove-noir mb-1">ElevenLabs Voice</label>
-            <select
-              value={selectedVoiceId}
-              onChange={(e) => setSelectedVoiceId(e.target.value)}
-              className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
-            >
-              {voiceOptions.map((v) => (
-                <option key={v.voice_id} value={v.voice_id}>
-                  {v.name} {v.accent ? `(${v.accent})` : ''}
-                </option>
+            <label className="block text-xs font-medium text-cove-noir mb-1.5">Active Voice Provider</label>
+            <div className="grid grid-cols-3 gap-1.5 bg-cove-ivory p-1 rounded-xl border border-cove-mauve/25">
+              {([
+                { id: 'auto', label: 'Auto (HI→Sarvam)' },
+                { id: 'sarvam', label: 'Sarvam AI' },
+                { id: 'elevenlabs', label: '11Labs' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setVoiceProviderMode(opt.id)}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all ${
+                    voiceProviderMode === opt.id
+                      ? 'bg-cove-plum text-cove-ivory shadow-sm'
+                      : 'text-cove-noir/75 hover:bg-white/70'
+                  }`}
+                >
+                  {opt.label}
+                </button>
               ))}
-            </select>
+            </div>
+            <p className="text-[10px] text-cove-mauve mt-1">
+              Sarvam: {sarvamConfigured ? 'Configured' : 'Not set'} · ElevenLabs: {elevenLabsConfigured ? 'Configured' : 'Not set'}
+            </p>
           </div>
+
+          {voiceProviderMode !== 'elevenlabs' && (
+            <div>
+              <label className="block text-xs font-medium text-cove-noir mb-1">Sarvam Speaker (Hindi &amp; Multilingual)</label>
+              <select
+                value={selectedSarvamSpeaker}
+                onChange={(e) => setSelectedSarvamSpeaker(e.target.value)}
+                className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
+              >
+                {sarvamSpeakers.map((s) => (
+                  <option key={s.speaker} value={s.speaker}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {voiceProviderMode !== 'sarvam' && (
+            <div>
+              <label className="block text-xs font-medium text-cove-noir mb-1">ElevenLabs Voice</label>
+              <select
+                value={selectedVoiceId}
+                onChange={(e) => setSelectedVoiceId(e.target.value)}
+                className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
+              >
+                {voiceOptions.map((v) => (
+                  <option key={v.voice_id} value={v.voice_id}>
+                    {v.name} {v.accent ? `(${v.accent})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {isAdmin && (
             <div>
@@ -1032,9 +1126,6 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
                 placeholder={elevenLabsConfigured ? '•••••••• (leave blank to keep current key)' : 'sk_...'}
                 className="w-full bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-2 text-xs text-cove-noir"
               />
-              <p className="text-[10px] text-cove-mauve mt-1">
-                Optional Admin integration — saved on the backend server only.
-              </p>
             </div>
           )}
 
@@ -1049,18 +1140,25 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           <button
             type="button"
             onClick={async () => {
-              setVoiceSaveStatus('Testing ElevenLabs voice...')
+              const testLang = voiceProviderMode === 'elevenlabs' ? 'en' : 'hi'
+              const testText =
+                testLang === 'hi'
+                  ? assistantName === 'Rohan'
+                    ? 'नमस्ते, मैं रोहन हूँ। आपकी क्या मदद कर सकता हूँ?'
+                    : 'नमस्ते, मैं आशा हूँ। आपकी क्या मदद कर सकती हूँ?'
+                  : `Namaste! I am ${assistantName} from ArogyaCare Front Desk. How may I assist you today?`
+              setVoiceSaveStatus(`Testing ${voiceProviderMode === 'elevenlabs' ? '11Labs' : 'Sarvam'} voice...`)
               try {
                 const blob = await fetchElevenLabsTts(
-                  'Namaste! I am Asha from ArogyaCare Front Desk. How may I assist you today?',
-                  selectedVoiceId,
-                  'en'
+                  testText,
+                  voiceProviderMode === 'sarvam' ? selectedSarvamSpeaker : selectedVoiceId,
+                  testLang
                 )
                 const url = URL.createObjectURL(blob)
                 const audio = new Audio(url)
                 audio.onended = () => URL.revokeObjectURL(url)
                 await audio.play()
-                setVoiceSaveStatus('ElevenLabs voice is working!')
+                setVoiceSaveStatus('Voice test succeeded!')
               } catch (err) {
                 setVoiceSaveStatus(err instanceof Error ? err.message : 'Test failed — check API key.')
               }
@@ -1074,20 +1172,26 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             onClick={async () => {
               setVoiceSaveStatus('Saving...')
               try {
-                const payload: { voice_id: string; api_key?: string } = { voice_id: selectedVoiceId }
+                const payload: {
+                  provider: string
+                  voice_id: string
+                  sarvam_speaker: string
+                  api_key?: string
+                } = {
+                  provider: voiceProviderMode,
+                  voice_id: selectedVoiceId,
+                  sarvam_speaker: selectedSarvamSpeaker,
+                }
                 if (isAdmin && apiKeyInput.trim()) payload.api_key = apiKeyInput.trim()
                 const cfg = await api<VoiceConfig>('/api/voice/config', {
                   method: 'POST',
                   body: JSON.stringify(payload),
                 })
                 setElevenLabsConfigured(cfg.elevenlabs_configured)
+                setSarvamConfigured(Boolean(cfg.sarvam_configured))
                 setApiKeyInput('')
                 loadVoiceSetup()
-                setVoiceSaveStatus(
-                  cfg.elevenlabs_configured
-                    ? 'Saved! ElevenLabs voice is active.'
-                    : 'Voice selection saved.'
-                )
+                setVoiceSaveStatus(`Saved! Active mode: ${voiceProviderMode.toUpperCase()}.`)
               } catch (err) {
                 setVoiceSaveStatus(err instanceof Error ? err.message : 'Failed to save voice settings.')
               }
@@ -1154,6 +1258,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           whatsAppMessages={whatsAppMessages}
           verifiedStageIndex={verifiedStageIndex}
           onSelectStage={handleSelectStage}
+          assistantName={assistantName}
         />
         {voiceSettingsModal}
       </>
@@ -1465,6 +1570,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
                       }}
                       turnStatus={journeyData.turnStatus}
                       micEnergy={energy}
+                      assistantName={assistantName}
                     />
                   </div>
 

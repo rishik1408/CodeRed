@@ -52,6 +52,7 @@ export default function PatientVoiceScreen() {
     journeyId,
     journeyState,
     orbStatus,
+    handsFreeEnabled,
     isCallActive,
     meteringLevel,
     wsConnected,
@@ -60,6 +61,7 @@ export default function PatientVoiceScreen() {
     errorBanner,
     clearError,
     handleOrbPress,
+    toggleHandsFree,
     endVoiceCall,
     sendTextTurn,
     startFreshJourney,
@@ -177,17 +179,37 @@ export default function PatientVoiceScreen() {
                 onPress={handleOrbPress}
               />
 
-              {isCallActive && (
+              <View className="flex-row items-center gap-2 mt-2.5">
                 <Pressable
-                  onPress={() => void endVoiceCall()}
-                  className="mt-2.5 px-4 py-2 rounded-full bg-crimson/10 border border-crimson/35 flex-row items-center gap-2 active:opacity-80"
+                  onPress={() => void toggleHandsFree()}
+                  className={`px-4 py-2 rounded-full border flex-row items-center gap-2 active:opacity-80 ${
+                    handsFreeEnabled
+                      ? 'bg-plum border-plum'
+                      : 'bg-white border-mauve/30'
+                  }`}
                 >
-                  <PhoneOff size={13} color="#EF4444" />
-                  <Text className="text-xs font-bold text-crimson">
-                    End Hands-Free Call
+                  <Sparkles size={13} color={handsFreeEnabled ? '#FAF4EC' : '#6B2D5C'} />
+                  <Text
+                    className={`text-xs font-bold ${
+                      handsFreeEnabled ? 'text-alabaster' : 'text-plum'
+                    }`}
+                  >
+                    {handsFreeEnabled ? 'Hands-Free: ON' : 'Hands-Free: OFF'}
                   </Text>
                 </Pressable>
-              )}
+
+                {(isCallActive || handsFreeEnabled) && (
+                  <Pressable
+                    onPress={() => void endVoiceCall()}
+                    className="px-4 py-2 rounded-full bg-crimson/10 border border-crimson/35 flex-row items-center gap-2 active:opacity-80"
+                  >
+                    <PhoneOff size={13} color="#EF4444" />
+                    <Text className="text-xs font-bold text-crimson">
+                      End Call
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
 
               {/* Quick Suggestions */}
               <ScrollView

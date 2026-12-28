@@ -273,13 +273,25 @@ export interface VoiceOption {
   category?: string
 }
 
+export interface SarvamSpeakerOption {
+  speaker: string
+  name: string
+  gender?: string
+}
+
 export interface VoiceConfig {
-  provider: 'elevenlabs' | 'browser'
+  provider: 'sarvam' | 'elevenlabs' | 'browser'
+  voice_provider_mode?: 'auto' | 'sarvam' | 'elevenlabs'
   elevenlabs_configured: boolean
+  sarvam_configured?: boolean
   voice_id: string
   model_id: string
   stt_model_id?: string
+  sarvam_speaker?: string
+  sarvam_tts_model_id?: string
+  sarvam_stt_model_id?: string
   presets: VoiceOption[]
+  sarvam_speakers?: SarvamSpeakerOption[]
 }
 
 export async function fetchElevenLabsTts(

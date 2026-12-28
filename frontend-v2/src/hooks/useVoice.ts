@@ -29,7 +29,7 @@ interface SpeechRecognitionInstance {
 type SpeechRecognitionCtor = new () => SpeechRecognitionInstance
 
 interface UseVoiceOptions {
-  language: 'en-IN' | 'hi-IN'
+  language: 'en-IN' | 'hi-IN' | 'kn-IN'
   preferRecorder?: boolean
   isAssistantSpeaking?: boolean
   onTranscript: (text: string, final: boolean) => void

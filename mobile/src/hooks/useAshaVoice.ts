@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -40,6 +41,7 @@ export function useAshaVoice() {
   const [journeyId, setJourneyId] = useState<string | null>(null);
   const [journeyState, setJourneyState] = useState<string>('CALL_STARTED');
   const [orbStatus, setOrbStatus] = useState<OrbStatus>('idle');
+  const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
   const [isCallActive, setIsCallActive] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [messages, setMessages] = useState<VoiceChatMessage[]>([]);
@@ -53,6 +55,7 @@ export function useAshaVoice() {
   const currentTtsFileRef = useRef<File | null>(null);
 
   // Hands-free VAD & auto-relisten refs
+  const handsFreeEnabledRef = useRef(false);
   const isCallActiveRef = useRef(false);
   const orbStatusRef = useRef<OrbStatus>('idle');
   const speechFramesRef = useRef(0);
@@ -83,6 +86,10 @@ export function useAshaVoice() {
   useEffect(() => {
     orbStatusRef.current = orbStatus;
   }, [orbStatus]);
+
+  useEffect(() => {
+    handsFreeEnabledRef.current = handsFreeEnabled;
+  }, [handsFreeEnabled]);
 
   useEffect(() => {
     isCallActiveRef.current = isCallActive;
@@ -306,6 +313,8 @@ export function useAshaVoice() {
   }, []);
 
   const endVoiceCall = useCallback(async () => {
+    setHandsFreeEnabled(false);
+    handsFreeEnabledRef.current = false;
     setIsCallActive(false);
     isCallActiveRef.current = false;
     clearTimers();
@@ -320,6 +329,38 @@ export function useAshaVoice() {
     setOrbStatus('idle');
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   }, [clearTimers, recorder, stopPlayback]);
+
+  // Close hands-free immediately on logout, app background/close, or unmount
+  useEffect(() => {
+    if (!user) {
+      void endVoiceCall();
+    }
+  }, [endVoiceCall, user]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active' && (handsFreeEnabledRef.current || isCallActiveRef.current)) {
+        void endVoiceCall();
+      }
+    });
+    const handleBeforeUnload = () => {
+      if (handsFreeEnabledRef.current || isCallActiveRef.current) {
+        void endVoiceCall();
+      }
+    };
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', handleBeforeUnload);
+      window.addEventListener('pagehide', handleBeforeUnload);
+    }
+    return () => {
+      sub.remove();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+        window.removeEventListener('pagehide', handleBeforeUnload);
+      }
+      void endVoiceCall();
+    };
+  }, [endVoiceCall]);
 
   const startFreshJourney = useCallback(async () => {
     setInitializing(true);
@@ -541,8 +582,9 @@ export function useAshaVoice() {
     if (journeyIdRef.current) {
       void coveApi.reportBargeIn(journeyIdRef.current).catch(() => {});
     }
-    setIsCallActive(true);
-    isCallActiveRef.current = true;
+    const keepHandsFree = handsFreeEnabledRef.current;
+    setIsCallActive(keepHandsFree);
+    isCallActiveRef.current = keepHandsFree;
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     await startRecordingTurn();
   }, [startRecordingTurn, stopPlayback]);
@@ -601,6 +643,22 @@ export function useAshaVoice() {
     }
   }, [orbStatus, recorderState.metering, stopRecordingAndSend]);
 
+  const toggleHandsFree = useCallback(async () => {
+    if (handsFreeEnabledRef.current) {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      await endVoiceCall();
+      return;
+    }
+    setHandsFreeEnabled(true);
+    handsFreeEnabledRef.current = true;
+    setIsCallActive(true);
+    isCallActiveRef.current = true;
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (orbStatusRef.current === 'idle') {
+      await startRecordingTurn();
+    }
+  }, [endVoiceCall, startRecordingTurn]);
+
   const handleOrbPress = useCallback(async () => {
     if (orbStatus === 'thinking') return;
 
@@ -614,8 +672,10 @@ export function useAshaVoice() {
       return;
     }
 
-    setIsCallActive(true);
-    isCallActiveRef.current = true;
+    // Single-turn voice capture unless Hands-Free toggle is explicitly turned ON
+    const keepHandsFree = handsFreeEnabledRef.current;
+    setIsCallActive(keepHandsFree);
+    isCallActiveRef.current = keepHandsFree;
     await startRecordingTurn();
   }, [orbStatus, startRecordingTurn, stopRecordingAndSend, triggerBargeIn]);
 
@@ -623,6 +683,7 @@ export function useAshaVoice() {
     journeyId,
     journeyState,
     orbStatus,
+    handsFreeEnabled,
     isCallActive,
     meteringLevel,
     wsConnected,
@@ -632,6 +693,7 @@ export function useAshaVoice() {
     initializing,
     clearError: () => setErrorBanner(null),
     handleOrbPress,
+    toggleHandsFree,
     endVoiceCall,
     sendTextTurn,
     startFreshJourney,

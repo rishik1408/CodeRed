@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import {
   Calendar,
   Lock,
@@ -30,9 +30,12 @@ import { useAuthStore } from '@/store/useAuthStore';
 import type { AuthUser } from '@/types/api';
 
 export default function LoginScreen() {
+  const { mode: initialPortalParam } = useLocalSearchParams<{ mode?: string }>();
   const setSession = useAuthStore((s) => s.setSession);
 
-  const [portalRole, setPortalRole] = useState<'patient' | 'supervisor'>('patient');
+  const [portalRole, setPortalRole] = useState<'patient' | 'supervisor'>(
+    initialPortalParam === 'supervisor' ? 'supervisor' : 'patient'
+  );
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

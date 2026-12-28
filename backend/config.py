@@ -44,6 +44,7 @@ class Settings(BaseModel):
         "MediCore Hospital" if _env_bool("MEDICORE_ENABLED", True) else _HOSPITAL_PROFILE.get("name", "ArogyaCare Multispecialty Hospital"),
     )
     assistant_name: str = _HOSPITAL_PROFILE.get("assistant_name", "Asha")
+    assistant_gender: str = "female"
     emergency_helpline: str = _HOSPITAL_PROFILE.get("emergency_helpline", "108 / 080-4112-0911")
     front_desk_ext: str = _HOSPITAL_PROFILE.get("front_desk_ext", "Ext. 100 (24x7 Triage & Front Desk)")
 
@@ -53,11 +54,16 @@ class Settings(BaseModel):
     enable_llm_nlu: bool = bool((os.getenv("GEMINI_API_KEY") or "").strip()) and os.getenv("AROGYA_ENABLE_LLM", "1").strip() != "0"
     rag_min_confidence: float = 0.25
 
-    # 2. ElevenLabs Voice AI (TTS + Scribe STT)
+    # 2. ElevenLabs & Sarvam Voice AI (TTS + STT)
     elevenlabs_api_key: str | None = (os.getenv("ELEVENLABS_API_KEY") or "").strip() or None
     elevenlabs_voice_id: str = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
     elevenlabs_model_id: str = os.getenv("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")
     elevenlabs_stt_model_id: str = os.getenv("ELEVENLABS_STT_MODEL_ID", "scribe_v1")
+    voice_provider: str = (os.getenv("VOICE_PROVIDER") or "auto").strip().lower()
+    sarvam_api_key: str | None = (os.getenv("SARVAM_API_KEY") or "").strip() or None
+    sarvam_speaker: str = (os.getenv("SARVAM_SPEAKER") or "priya").strip()
+    sarvam_tts_model_id: str = (os.getenv("SARVAM_TTS_MODEL_ID") or "bulbul:v3").strip()
+    sarvam_stt_model_id: str = (os.getenv("SARVAM_STT_MODEL_ID") or "saaras:v3").strip()
 
     # 3. MediCore Hospital System Integration
     medicore_enabled: bool = _env_bool("MEDICORE_ENABLED", True)
