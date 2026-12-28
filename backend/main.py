@@ -854,7 +854,7 @@ def get_voice_config() -> dict[str, Any]:
     sarvam_configured = bool((settings.sarvam_api_key or "").strip())
     gl_configured = live_is_configured()
     return {
-        "provider": "gemini_live" if (gl_configured and settings.voice_provider == "auto") else active_voice_provider(),
+        "provider": "gemini_live" if (gl_configured and settings.voice_provider in {"auto", "gemini_live"}) else active_voice_provider(),
         "voice_provider_mode": settings.voice_provider,
         "assistant_name": settings.assistant_name,
         "assistant_gender": settings.assistant_gender,

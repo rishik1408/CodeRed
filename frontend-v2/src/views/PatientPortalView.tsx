@@ -359,14 +359,16 @@ export default function PatientPortalView({
               </select>
             )}
 
-            <button
-              type="button"
-              onClick={onOpenVoiceSettings}
-              className="p-2.5 rounded-full bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/90 transition-colors border border-cove-plum/50"
-              title={elevenLabsConfigured ? 'ElevenLabs Voice Settings' : 'Voice Settings'}
-            >
-              <Sliders size={15} />
-            </button>
+            {!geminiLiveConfigured && (
+              <button
+                type="button"
+                onClick={onOpenVoiceSettings}
+                className="p-2.5 rounded-full bg-cove-plum/35 hover:bg-cove-plum text-cove-ivory/90 transition-colors border border-cove-plum/50"
+                title="Voice Settings"
+              >
+                <Sliders size={15} />
+              </button>
+            )}
 
             <button
               type="button"

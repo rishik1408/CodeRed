@@ -49,6 +49,12 @@ class CoveCaptureProcessor extends AudioWorkletProcessor {
     this._silenceTailCount = 0;
     this._keepaliveCount = 0;
     this._preRoll = []; // up to 3 previous frames (120ms)
+    this._aiSpeaking = false;
+    this.port.onmessage = (ev) => {
+      if (ev.data && ev.data.type === 'ai_speaking') {
+        this._aiSpeaking = Boolean(ev.data.active);
+      }
+    };
   }
 
   _pushPreRoll(bufCopy) {
@@ -75,11 +81,12 @@ class CoveCaptureProcessor extends AudioWorkletProcessor {
       if (this._outIdx >= this._chunkSize) {
         const rms = Math.sqrt(this._energySq / this._chunkSize);
 
-        // Foreground-speaker adaptive thresholds (rejects quiet background chatter)
-        const noiseAnchor = Math.max(0.018, this._noiseFloor * 3.0);
-        const speakerAnchor = this._primaryPeakRms * 0.24;
-        const openThresh = Math.min(0.095, Math.max(noiseAnchor, speakerAnchor));
-        const sustainThresh = openThresh * 0.42;
+        // Higher threshold while AI speaker plays so speaker echo never triggers fake foreign-script noise;
+        // sensitive foreground gate while AI is quiet so main speaker never gets clipped.
+        const noiseAnchor = Math.max(this._aiSpeaking ? 0.052 : 0.014, this._noiseFloor * 2.6);
+        const speakerAnchor = Math.min(0.032, this._primaryPeakRms * 0.22);
+        const openThresh = this._aiSpeaking ? Math.max(0.052, noiseAnchor) : Math.min(0.034, Math.max(noiseAnchor, speakerAnchor));
+        const sustainThresh = openThresh * 0.4;
 
         if (!this._gateOpen) {
           if (rms >= openThresh) {
@@ -87,10 +94,9 @@ class CoveCaptureProcessor extends AudioWorkletProcessor {
             this._pushPreRoll(this._out.buffer.slice(0));
             if (this._loudStreak >= 2) {
               this._gateOpen = true;
-              this._hangoverFrames = 5; // 200ms hangover so soft endings stay intact
+              this._hangoverFrames = 6; // 240ms hangover preserves soft consonant endings
               this._silenceTailCount = 0;
-              // Decay primary peak slightly toward current speaker
-              this._primaryPeakRms = Math.max(rms, this._primaryPeakRms * 0.85 + rms * 0.15);
+              this._primaryPeakRms = Math.min(0.14, Math.max(rms, this._primaryPeakRms * 0.85 + rms * 0.15));
               while (this._preRoll.length > 0) {
                 const pre = this._preRoll.shift();
                 this.port.postMessage({ buffer: pre, rms }, [pre]);
@@ -98,19 +104,21 @@ class CoveCaptureProcessor extends AudioWorkletProcessor {
             }
           } else {
             this._loudStreak = 0;
-            this._noiseFloor = this._noiseFloor * 0.94 + rms * 0.06;
+            if (!this._aiSpeaking) {
+              this._noiseFloor = this._noiseFloor * 0.94 + rms * 0.06;
+            }
             this._primaryPeakRms = Math.max(0.04, this._primaryPeakRms * 0.997);
             this._pushPreRoll(this._out.buffer.slice(0));
 
-            // Send short digital silence tail right after gate closes so Gemini VAD ends turn fast
             if (this._silenceTailCount > 0) {
               this._silenceTailCount--;
-              this._out.fill(0);
+              // Soft attenuation instead of harsh zero click
+              for (let k = 0; k < this._chunkSize; k++) this._out[k] = (this._out[k] * 0.02) | 0;
               const sil = this._out.buffer.slice(0);
               this.port.postMessage({ buffer: sil, rms: 0, silence: true }, [sil]);
             } else {
               this._keepaliveCount++;
-              if (this._keepaliveCount >= 18) {
+              if (this._keepaliveCount >= 12) {
                 this._keepaliveCount = 0;
                 this._out.fill(0);
                 const sil = this._out.buffer.slice(0);
@@ -119,11 +127,10 @@ class CoveCaptureProcessor extends AudioWorkletProcessor {
             }
           }
         } else {
-          // Gate is open: stream foreground speaker cleanly
           if (rms >= sustainThresh) {
-            this._hangoverFrames = 5;
+            this._hangoverFrames = 6;
             if (rms > this._primaryPeakRms) {
-              this._primaryPeakRms = this._primaryPeakRms * 0.7 + rms * 0.3;
+              this._primaryPeakRms = Math.min(0.14, this._primaryPeakRms * 0.7 + rms * 0.3);
             } else {
               this._primaryPeakRms = Math.max(0.045, this._primaryPeakRms * 0.995 + rms * 0.005);
             }
@@ -136,8 +143,8 @@ class CoveCaptureProcessor extends AudioWorkletProcessor {
           } else {
             this._gateOpen = false;
             this._loudStreak = 0;
-            this._silenceTailCount = 6; // 240ms crisp 0.0000 tail triggers Gemini END_SENSITIVITY_HIGH (~100ms)
-            this._out.fill(0);
+            this._silenceTailCount = 5; // 200ms soft-attenuated tail triggers 80ms Gemini VAD cleanly
+            for (let k = 0; k < this._chunkSize; k++) this._out[k] = (this._out[k] * 0.02) | 0;
             const sil = this._out.buffer.slice(0);
             this.port.postMessage({ buffer: sil, rms: 0, silence: true }, [sil]);
           }
@@ -263,6 +270,8 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
   const captureNodesToDisconnectRef = useRef<AudioNode[]>([])
   const keepaliveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const warmedMetaRef = useRef<{ journeyId: string; language: string; voiceName: string } | null>(null)
+  const connectInFlightRef = useRef<{ key: string; promise: Promise<boolean> } | null>(null)
+  const epochRef = useRef(0)
   const isMicActiveRef = useRef(false)
   const mutedRef = useRef(false)
   const ttsEnabledRef = useRef(callbacks.ttsEnabled !== false)
@@ -300,16 +309,23 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
   }, [])
 
   const stopLiveSession = useCallback(() => {
+    epochRef.current += 1
+    connectInFlightRef.current = null
     if (keepaliveTimerRef.current) {
       clearInterval(keepaliveTimerRef.current)
       keepaliveTimerRef.current = null
     }
     detachMicOnly()
     if (wsRef.current) {
-      try {
-        wsRef.current.close()
-      } catch {}
+      const oldWs = wsRef.current
       wsRef.current = null
+      try {
+        oldWs.onopen = null
+        oldWs.onmessage = null
+        oldWs.onerror = null
+        oldWs.onclose = null
+        oldWs.close()
+      } catch {}
     }
     try {
       playerNodeRef.current?.port.postMessage({ type: 'clear' })
@@ -363,7 +379,9 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
       playerNode.connect(ctx.destination)
       playerNode.port.onmessage = (ev) => {
         if (ev.data?.type === 'state') {
-          setIsAiSpeaking(Boolean(ev.data.playing))
+          const active = Boolean(ev.data.playing)
+          setIsAiSpeaking(active)
+          captureNodeRef.current?.port.postMessage({ type: 'ai_speaking', active })
         }
       }
       playerNodeRef.current = playerNode
@@ -383,28 +401,39 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
       voiceName?: string
       asStandby?: boolean
     }): Promise<boolean> => {
-      // Reuse existing hot WebSocket if matching session is already open!
+      const sessionKey = `${journeyId}|${language}|${voiceName}`
+
+      // 1. Reuse existing hot WebSocket if matching session is already open!
       const curMeta = warmedMetaRef.current
       if (
         wsRef.current &&
         wsRef.current.readyState === WebSocket.OPEN &&
         curMeta &&
-        curMeta.journeyId === journeyId &&
-        curMeta.language === language &&
-        curMeta.voiceName === voiceName
+        `${curMeta.journeyId}|${curMeta.language}|${curMeta.voiceName}` === sessionKey
       ) {
         return true
       }
 
+      // 2. Coalesce concurrent connect attempts for the exact same session (prevents double WS!)
+      if (connectInFlightRef.current && connectInFlightRef.current.key === sessionKey) {
+        return await connectInFlightRef.current.promise
+      }
+
+      const myEpoch = ++epochRef.current
       if (keepaliveTimerRef.current) {
         clearInterval(keepaliveTimerRef.current)
         keepaliveTimerRef.current = null
       }
       if (wsRef.current) {
-        try {
-          wsRef.current.close()
-        } catch {}
+        const oldWs = wsRef.current
         wsRef.current = null
+        try {
+          oldWs.onopen = null
+          oldWs.onmessage = null
+          oldWs.onerror = null
+          oldWs.onclose = null
+          oldWs.close()
+        } catch {}
       }
 
       warmedMetaRef.current = { journeyId, language, voiceName }
@@ -417,20 +446,33 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
       ws.binaryType = 'arraybuffer'
       wsRef.current = ws
 
-      return await new Promise<boolean>((resolve) => {
+      const connectPromise = new Promise<boolean>((resolve) => {
         let settled = false
-        const timeout = setTimeout(() => {
+        const finish = (ok: boolean) => {
+          if (connectInFlightRef.current?.key === sessionKey) {
+            connectInFlightRef.current = null
+          }
           if (!settled) {
             settled = true
-            if (!asStandby) {
-              setLiveError('Timed out connecting to Gemini Live session.')
-              setConnectionState('error')
-            }
-            resolve(false)
+            clearTimeout(timeout)
+            resolve(ok)
           }
+        }
+        const timeout = setTimeout(() => {
+          if (!asStandby && myEpoch === epochRef.current) {
+            setLiveError('Timed out connecting to Gemini Live session.')
+            setConnectionState('error')
+          }
+          finish(false)
         }, 12000)
 
         ws.onmessage = (ev) => {
+          if (myEpoch !== epochRef.current || wsRef.current !== ws) {
+            try {
+              ws.close()
+            } catch {}
+            return
+          }
           if (ev.data instanceof ArrayBuffer) {
             if (ttsEnabledRef.current && playerNodeRef.current) {
               if (audioCtxRef.current?.state === 'suspended') {
@@ -453,11 +495,7 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
                   }
                 }, 20000)
               }
-              if (!settled) {
-                settled = true
-                clearTimeout(timeout)
-                resolve(true)
-              }
+              finish(true)
             } else if (msg.type === 'interrupted') {
               clearPlayback()
               cbRef.current.onInterrupted?.()
@@ -480,34 +518,26 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
                 setConnectionState('error')
                 cbRef.current.onError?.(errStr)
               }
-              if (!settled) {
-                settled = true
-                clearTimeout(timeout)
-                resolve(false)
-              }
+              finish(false)
             }
           } catch {}
         }
 
         ws.onerror = () => {
-          if (!settled) {
-            settled = true
-            clearTimeout(timeout)
-            if (!asStandby) setLiveError('Gemini Live WebSocket connection failed.')
-            resolve(false)
+          if (myEpoch !== epochRef.current) {
+            finish(false)
+            return
           }
+          if (!asStandby) setLiveError('Gemini Live WebSocket connection failed.')
+          finish(false)
         }
 
         ws.onclose = () => {
-          if (keepaliveTimerRef.current) {
+          if (keepaliveTimerRef.current && wsRef.current === ws) {
             clearInterval(keepaliveTimerRef.current)
             keepaliveTimerRef.current = null
           }
-          if (!settled) {
-            settled = true
-            clearTimeout(timeout)
-            resolve(false)
-          }
+          finish(false)
           if (wsRef.current === ws) {
             wsRef.current = null
             detachMicOnly()
@@ -515,6 +545,9 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
           }
         }
       })
+
+      connectInFlightRef.current = { key: sessionKey, promise: connectPromise }
+      return await connectPromise
     },
     [clearPlayback, detachMicOnly]
   )
@@ -584,28 +617,22 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
         streamRef.current = stream
 
         const source = ctx.createMediaStreamSource(stream)
-        // Speech-band filtering isolates vocal range and rejects low-frequency room/fan hum
+        // Gentle sub-bass rumble filter only (85Hz) so all high-frequency English consonants stay crystal clear
         const highpass = ctx.createBiquadFilter()
         highpass.type = 'highpass'
-        highpass.frequency.value = 140
+        highpass.frequency.value = 85
         highpass.Q.value = 0.7
-
-        const lowpass = ctx.createBiquadFilter()
-        lowpass.type = 'lowpass'
-        lowpass.frequency.value = 6400
-        lowpass.Q.value = 0.7
 
         const captureNode = new AudioWorkletNode(ctx, 'cove-live-capture')
         const silentSink = ctx.createGain()
         silentSink.gain.value = 0
 
         source.connect(highpass)
-        highpass.connect(lowpass)
-        lowpass.connect(captureNode)
+        highpass.connect(captureNode)
         captureNode.connect(silentSink)
         silentSink.connect(ctx.destination)
 
-        captureNodesToDisconnectRef.current = [source, highpass, lowpass, captureNode, silentSink]
+        captureNodesToDisconnectRef.current = [source, highpass, captureNode, silentSink]
         captureNodeRef.current = captureNode
 
         const activeWs = wsRef.current

@@ -66,6 +66,16 @@ ALLOWED_LIVE_VOICES = {v["voice_id"] for v in GEMINI_LIVE_VOICES}
 
 _KB_SUMMARY_CACHE: str | None = None
 _DOCS_CACHE: tuple[float, list[dict[str, Any]]] = (0.0, [])
+_ACTIVE_LIVE_SESSIONS: dict[str, tuple[str, WebSocket]] = {}
+
+
+def _clean_transcript_chunk(text: str, language: str) -> str:
+    """Filter ASR noise tags (<noise>) and spurious non-English script noise when locked to English."""
+    cleaned = re.sub(r"<(?:noise|unk|inaudible|silence)>|\[(?:noise|inaudible)\]", "", text, flags=re.IGNORECASE)
+    if language == "en":
+        # Strip random Thai/Telugu/Tamil/Devanagari/Kannada acoustic-noise hallucinations
+        cleaned = re.sub(r"[\u0900-\u0e7f]+", "", cleaned)
+    return cleaned
 
 
 def live_is_configured() -> bool:
@@ -272,10 +282,18 @@ def _build_live_system_instruction(ctx: dict[str, Any], language: str) -> str:
     history = ctx.get("history") or []
 
     lang_rule = {
-        "hi": "Speak primarily in natural conversational Hindi (or polite Hinglish for medical terms matching the user).",
-        "hinglish": "Respond in natural Hindi-English Hinglish matching the caller.",
-        "en": "Speak in natural, warm Indian English unless the user speaks Hindi/Hinglish, in which case match their language seamlessly.",
-    }.get(language, "Match the caller's language seamlessly across English, Hindi, and Hinglish.")
+        "hi": "LANGUAGE: Speak in natural conversational Hindi or Hinglish matching the caller.",
+        "hinglish": "LANGUAGE: Speak in natural Hindi-English Hinglish matching the caller.",
+        "kn": "LANGUAGE: Speak in natural conversational Kannada matching the caller.",
+        "en": (
+            "LANGUAGE LOCK: STRICT ENGLISH ONLY. The caller is speaking English. "
+            "Interpret and transcribe ALL spoken audio strictly as English words, and respond ONLY in clear warm English. "
+            "Never transcribe or reply in Hindi, Devanagari, Kannada, Tamil, Bengali, or any other non-English language."
+        ),
+        "auto": (
+            "LANGUAGE: Default to English. Interpret ambiguous or noisy speech strictly as English unless the caller clearly speaks a full sentence in Hindi or Kannada."
+        ),
+    }.get(language, "LANGUAGE LOCK: Interpret and reply strictly in English.")
 
     patient_block = (
         f"Verified Logged-In Patient: {patient['full_name']} (ID: {patient['patient_id']}, Phone: {patient['phone']}, TPA: {patient.get('insurance_tpa', 'Self-Pay')}). "
@@ -697,11 +715,22 @@ async def relay_gemini_live_session(
     model = _normalize_model_name(settings.gemini_live_model)
     sys_prompt = _build_live_system_instruction(ctx, language)
 
+    # Guarantee strictly ONE active Gemini Live WebSocket per journey_id (prevent double voice/replies)
+    conn_id = uuid.uuid4().hex[:8]
+    prev_entry = _ACTIVE_LIVE_SESSIONS.get(journey_id)
+    if prev_entry and prev_entry[1] is not client_ws:
+        try:
+            await prev_entry[1].close(code=1000)
+        except Exception:
+            pass
+    _ACTIVE_LIVE_SESSIONS[journey_id] = (conn_id, client_ws)
+
     setup_payload = {
         "setup": {
             "model": model,
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
+                "temperature": 0.2,
                 "thinkingConfig": {"thinkingBudget": 0},
                 "speechConfig": {
                     "voiceConfig": {
@@ -718,9 +747,10 @@ async def relay_gemini_live_session(
                     "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
                     "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
                     "prefixPaddingMs": 40,
-                    "silenceDurationMs": 100,
+                    "silenceDurationMs": 80,
                 },
                 "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
+                "turnCoverage": "TURN_INCLUDES_ONLY_ACTIVITY",
             },
             "tools": [{"functionDeclarations": _live_tool_declarations()}],
         }
@@ -749,7 +779,7 @@ async def relay_gemini_live_session(
                 "out_buf": "",
                 "turn_t0": time.perf_counter(),
                 "safety_checked_in": "",
-                "lang": "hi" if language == "hi" else "en",
+                "lang": language if language in {"hi", "kn"} else "en",
             }
             stop_event = asyncio.Event()
 
@@ -875,23 +905,24 @@ async def relay_gemini_live_session(
 
                             in_tr = sc.get("inputTranscription")
                             if in_tr and in_tr.get("text"):
-                                delta = in_tr["text"]
-                                state["in_buf"] = f"{state['in_buf']}{delta}"
-                                if any("\u0900" <= ch <= "\u097f" for ch in delta):
-                                    state["lang"] = "hi"
-                                await client_ws.send_json({
-                                    "type": "input_transcript",
-                                    "text": state["in_buf"].strip(),
-                                    "delta": delta,
-                                    "finished": bool(in_tr.get("finished")),
-                                })
-                                # Deterministic continuous safety screen on spoken transcript
-                                cur_in = state["in_buf"].strip()
-                                if len(cur_in) >= 8 and cur_in != state["safety_checked_in"]:
-                                    sf = evaluate_safety(cur_in)
-                                    if sf.action in {"ESCALATE_CRITICAL", "BLOCK_PRIVACY_OR_INJECTION"}:
-                                        state["safety_checked_in"] = cur_in
-                                        await handle_safety_escalation(cur_in, sf)
+                                delta = _clean_transcript_chunk(in_tr["text"], language)
+                                if delta.strip():
+                                    state["in_buf"] = f"{state['in_buf']}{delta}"
+                                    if language != "en" and any("\u0900" <= ch <= "\u097f" for ch in delta):
+                                        state["lang"] = "hi"
+                                    cur_in = state["in_buf"].strip()
+                                    await client_ws.send_json({
+                                        "type": "input_transcript",
+                                        "text": cur_in,
+                                        "delta": delta,
+                                        "finished": bool(in_tr.get("finished")),
+                                    })
+                                    # Deterministic continuous safety screen on spoken transcript
+                                    if len(cur_in) >= 8 and cur_in != state["safety_checked_in"]:
+                                        sf = evaluate_safety(cur_in)
+                                        if sf.action in {"ESCALATE_CRITICAL", "BLOCK_PRIVACY_OR_INJECTION"}:
+                                            state["safety_checked_in"] = cur_in
+                                            await handle_safety_escalation(cur_in, sf)
 
                             out_tr = sc.get("outputTranscription")
                             if out_tr and out_tr.get("text"):
@@ -981,3 +1012,7 @@ async def relay_gemini_live_session(
             await client_ws.send_json({"type": "live_error", "error": str(exc)})
         except Exception:
             pass
+    finally:
+        cur = _ACTIVE_LIVE_SESSIONS.get(journey_id)
+        if cur and cur[0] == conn_id:
+            _ACTIVE_LIVE_SESSIONS.pop(journey_id, None)
