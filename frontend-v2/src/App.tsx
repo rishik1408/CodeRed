@@ -217,6 +217,14 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false)
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [voiceSaveStatus, setVoiceSaveStatus] = useState<string | null>(null)
+  const [twilioStatus, setTwilioStatus] = useState<{
+    configured: boolean
+    phone_number?: string | null
+    has_public_url: boolean
+  } | null>(null)
+  const [twilioToPhone, setTwilioToPhone] = useState(user.phone || '')
+  const [twilioCalling, setTwilioCalling] = useState(false)
+  const [twilioCallMsg, setTwilioCallMsg] = useState<string | null>(null)
   const liveOutputBubbleIdRef = useRef<string | null>(null)
   const liveOutputLastFlushRef = useRef(0)
   const liveInputCommittedRef = useRef<string>('')
@@ -304,7 +312,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       .catch(() => {})
   }, [])
 
-  // Load full custom ElevenLabs voices list only when modal is opened
+  // Load full custom ElevenLabs voices list & Twilio status when modal is opened
   useEffect(() => {
     if (!isVoiceModalOpen) return
     api<{ elevenlabs_configured: boolean; active_voice_id: string; voices: VoiceOption[] }>('/api/voice/voices')
@@ -314,6 +322,9 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         setElevenLabsConfigured(data.elevenlabs_configured)
       })
       .catch(() => {})
+    api<{ configured: boolean; phone_number?: string | null; has_public_url: boolean }>('/api/twilio/status')
+      .then((st) => setTwilioStatus(st))
+      .catch(() => setTwilioStatus(null))
   }, [isVoiceModalOpen])
 
   // Load demo scenarios & voice config from backend (or keep static GitHub Pages fallbacks)
@@ -1528,6 +1539,68 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
               {voiceSaveStatus}
             </div>
           )}
+
+          <div className="pt-2 border-t border-cove-mauve/20 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-cove-charcoal/70">
+                Twilio Phone Call (Inbound / Outbound)
+              </span>
+              <span
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                  twilioStatus?.configured
+                    ? 'bg-emerald-500/15 text-emerald-700'
+                    : 'bg-amber-500/15 text-amber-800'
+                }`}
+              >
+                {twilioStatus?.configured
+                  ? `Ready ${twilioStatus.phone_number || ''}`
+                  : 'Needs .env keys'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="tel"
+                value={twilioToPhone}
+                onChange={(e) => setTwilioToPhone(e.target.value)}
+                placeholder="+919876543210"
+                className="flex-1 bg-cove-ivory border border-cove-mauve/30 rounded-xl px-3 py-1.5 text-xs text-cove-noir"
+              />
+              <button
+                type="button"
+                disabled={twilioCalling || !twilioToPhone.trim()}
+                onClick={async () => {
+                  setTwilioCalling(true)
+                  setTwilioCallMsg('Placing AI phone call via Twilio...')
+                  try {
+                    const res = await api<{ call_sid?: string; status?: string; journey_id?: string }>(
+                      '/api/twilio/call',
+                      {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          to_phone: twilioToPhone.trim(),
+                          journey_id: journeyData.id && !journeyData.id.startsWith('JRN-2026') ? journeyData.id : undefined,
+                          patient_id: user.patient_id,
+                          language: currentLanguage,
+                          voice: geminiLiveVoice,
+                        }),
+                      }
+                    )
+                    setTwilioCallMsg(`Calling! SID: ${res.call_sid || 'queued'} (${res.status || 'queued'})`)
+                  } catch (err) {
+                    setTwilioCallMsg(err instanceof Error ? err.message : 'Twilio call failed.')
+                  } finally {
+                    setTwilioCalling(false)
+                  }
+                }}
+                className="btn-cove-primary text-xs px-3 py-1.5 disabled:opacity-50"
+              >
+                {twilioCalling ? 'Calling…' : 'Call Phone'}
+              </button>
+            </div>
+            {twilioCallMsg && (
+              <p className="text-[11px] text-cove-charcoal/80">{twilioCallMsg}</p>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-cove-mauve/20">
