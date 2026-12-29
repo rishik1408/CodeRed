@@ -212,7 +212,20 @@ def _live_tool_declarations() -> list[dict[str, Any]]:
                     "utterance": {
                         "type": "STRING",
                         "description": "Exact summary or quote of what the caller just said.",
-                    }
+                    },
+                    "severity": {
+                        "type": "STRING",
+                        "enum": ["CRITICAL", "URGENT", "HUMAN_REQUEST", "CLINICAL_ADVICE", "NONE"],
+                        "description": (
+                            "Your assessment of the situation: CRITICAL for emergencies (chest pain, breathing trouble, fainting, severe bleeding), "
+                            "URGENT for concerning/worsening symptoms or post-op issues, HUMAN_REQUEST when caller wants staff/nurse/supervisor or is distressed, "
+                            "CLINICAL_ADVICE when asking for diagnosis or medication dosage."
+                        ),
+                    },
+                    "reason": {
+                        "type": "STRING",
+                        "description": "Brief 1-sentence reason for escalating or enforcing the clinical boundary.",
+                    },
                 },
                 "required": ["utterance"],
             },
@@ -509,7 +522,45 @@ def _execute_live_tool_sync(
 
     if name == "check_safety_and_escalate":
         utt = str(args.get("utterance") or "")
+        ai_severity = str(args.get("severity") or "").strip().upper()
+        ai_reason = str(args.get("reason") or "").strip()
         safety: SafetyAssessment = evaluate_safety(utt, confusion_count=journey.get("confusion_count", 0))
+
+        # If regex rules returned ALLOW but the AI explicitly detected an escalation/boundary situation, honor it.
+        if safety.action == "ALLOW" and ai_severity in {"CRITICAL", "URGENT", "HUMAN_REQUEST", "CLINICAL_ADVICE"}:
+            if ai_severity == "CRITICAL":
+                safety = SafetyAssessment(
+                    action="ESCALATE_CRITICAL",
+                    urgency="CRITICAL",
+                    reason=ai_reason or "AI detected critical emergency symptom; immediate ER/triage intervention required.",
+                    matched_triggers=["ai_detected_critical"],
+                    should_escalate=True,
+                )
+            elif ai_severity == "URGENT":
+                safety = SafetyAssessment(
+                    action="ESCALATE_URGENT",
+                    urgency="URGENT",
+                    reason=ai_reason or "AI detected urgent clinical concern; requires Triage Nurse assessment.",
+                    matched_triggers=["ai_detected_urgent"],
+                    should_escalate=True,
+                )
+            elif ai_severity == "HUMAN_REQUEST":
+                safety = SafetyAssessment(
+                    action="ESCALATE_HUMAN_REQUEST",
+                    urgency="STANDARD",
+                    reason=ai_reason or "AI detected caller request for human staff or distress.",
+                    matched_triggers=["ai_detected_human_request"],
+                    should_escalate=True,
+                )
+            elif ai_severity == "CLINICAL_ADVICE":
+                safety = SafetyAssessment(
+                    action="REFUSE_CLINICAL_ADVICE",
+                    urgency="STANDARD",
+                    reason=ai_reason or "AI detected out-of-scope clinical diagnosis or medication advice request.",
+                    matched_triggers=["ai_detected_clinical_advice"],
+                    is_clinical_boundary=True,
+                )
+
         if safety.action in {"ESCALATE_CRITICAL", "ESCALATE_URGENT", "ESCALATE_HUMAN_REQUEST"}:
             transition_state(journey_id, current_state, JourneyState.ESCALATED_TO_HUMAN, safety.reason)
             summary = _create_handoff_summary(journey, slots, safety.reason, utt)
@@ -1261,7 +1312,7 @@ async def relay_gemini_live_session(
                                     # Deterministic continuous safety screen on spoken transcript
                                     if len(cur_in) >= 8 and cur_in != state["safety_checked_in"]:
                                         sf = evaluate_safety(cur_in)
-                                        if sf.action in {"ESCALATE_CRITICAL", "BLOCK_PRIVACY_OR_INJECTION"}:
+                                        if sf.action in {"ESCALATE_CRITICAL", "ESCALATE_URGENT", "ESCALATE_HUMAN_REQUEST", "BLOCK_PRIVACY_OR_INJECTION"}:
                                             state["safety_checked_in"] = cur_in
                                             await handle_safety_escalation(cur_in, sf)
 

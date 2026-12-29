@@ -620,7 +620,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       enqueueTts(res.reply, res.language)
     }
 
-    if (isEscalation) {
+    if (isEscalation || res.state === 'ESCALATED_TO_HUMAN') {
       setIsSafetyDrawerOpen(true)
     }
     if (isConversationOver) {
@@ -1107,23 +1107,30 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           /\b(goodbye|bye for now|have a great day|have a wonderful day|take care,?\s*bye|ending (?:the|this) call)\b|अलविदा|ವಿದಾಯ/i.test(
             outTxt
           )
+        const isEscalatedTurn = jState === 'ESCALATED_TO_HUMAN' || prev.escalation.isActive
         const isConversationOver =
-          jState === 'COMPLETED' || jState === 'ESCALATED_TO_HUMAN' || isClosingSpeech
+          jState === 'COMPLETED' || isEscalatedTurn || isClosingSpeech
         if (isConversationOver) {
           setTimeout(() => {
-            stopMicOnConversationEndRef.current(jState === 'ESCALATED_TO_HUMAN' ? 'escalated' : 'idle')
+            stopMicOnConversationEndRef.current(isEscalatedTurn ? 'escalated' : 'idle')
           }, 0)
+        }
+        if (jState === 'ESCALATED_TO_HUMAN') {
+          setIsSafetyDrawerOpen(true)
         }
         return {
           ...prev,
           activeStageId: jState ? mapBackendStateToCoveStage(jState) : prev.activeStageId,
           turnStatus: isConversationOver
-            ? jState === 'ESCALATED_TO_HUMAN'
+            ? isEscalatedTurn
               ? 'escalated'
               : 'idle'
             : 'listening',
           measuredLatencyMs: latency ?? prev.measuredLatencyMs,
           dialogue: nextDialogue,
+          escalation: jState === 'ESCALATED_TO_HUMAN'
+            ? { ...prev.escalation, isActive: true }
+            : prev.escalation,
         }
       })
       liveOutputBubbleIdRef.current = null
@@ -1160,6 +1167,24 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             type: 'notification',
           },
         ])
+      }
+      if (toolName === 'escalate_to_staff' && result?.escalation_id) {
+        setIsSafetyDrawerOpen(true)
+        setTimeout(() => {
+          stopMicOnConversationEndRef.current('escalated')
+        }, 0)
+        setJourneyData((prev) => ({
+          ...prev,
+          activeStageId: 'HUMAN_TRIAGE_ESCALATION',
+          turnStatus: 'escalated',
+          escalation: {
+            ...prev.escalation,
+            isActive: true,
+            urgency: ((result?.urgency as string) || prev.escalation.urgency || 'URGENT') as 'CRITICAL' | 'URGENT' | 'STANDARD',
+            triggerPhrase: String(result?.reason || prev.escalation.triggerPhrase || 'Safety trigger detected'),
+            triggerCategory: 'Deterministic Safety Gate',
+          },
+        }))
       }
       setJourneyData((prev) => ({
         ...prev,
@@ -1212,9 +1237,17 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     onJourneyUpdate: (j) => {
       const jState = (j as { current_state?: string } | undefined)?.current_state
       if (jState) {
+        if (jState === 'ESCALATED_TO_HUMAN') {
+          setIsSafetyDrawerOpen(true)
+        }
         setJourneyData((prev) => ({
           ...prev,
           activeStageId: mapBackendStateToCoveStage(jState),
+          turnStatus: jState === 'ESCALATED_TO_HUMAN' ? 'escalated' : prev.turnStatus,
+          escalation:
+            jState === 'ESCALATED_TO_HUMAN'
+              ? { ...prev.escalation, isActive: true }
+              : prev.escalation,
         }))
       }
     },

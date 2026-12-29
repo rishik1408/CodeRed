@@ -128,6 +128,8 @@ URGENT_CLINICAL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "acute_ambiguous_symptoms",
         re.compile(
             r"\b(severe\s*(stomach|abdominal|back|head)\s*pain|blackout|blurred\s*vision|"
+            r"dizziness|vertigo|feel(?:ing)?\s*(?:very\s*)?dizzy|persistent\s*vomiting|"
+            r"can'?t\s*keep\s*(?:anything|water|food)\s*down|allergic\s*reaction|hives|sudden\s*numbness|"
             r"baby\s*(not\s*feeding|very\s*lethargic|high\s*fever)|"
             r"pet\s*mein\s*(bahut|tez)\s*dard|chakkar\s*aa\s*rahe|bahut\s*ghabrahat|"
             r"बच्चे\s*को\s*तेज़\s*बुखार|चक्कर\s*आ\s*रहे)\b",
@@ -169,9 +171,10 @@ HUMAN_REQUEST_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "explicit_human_request",
         re.compile(
-            r"\b((?:talk|speak|connect|transfer)\s*(?:me\s*)?(?:to|with)\s*(?:a\s*)?(?:real\s*)?"
-            r"(human|person|staff|receptionist|supervisor|manager|nurse|agent|someone|front\s*desk)|"
-            r"transfer\s*me|"
+            r"\b((?:talk|speak|connect|transfer|put\s*me\s*through)\s*(?:me\s*)?(?:to|with)\s*(?:a\s*)?(?:real\s*)?"
+            r"(human|person|staff|receptionist|supervisor|manager|nurse|agent|someone|front\s*desk|triage)|"
+            r"(?:get|need|want)\s*(?:me\s*)?(?:a\s*)?(?:real\s*)?(human|person|staff|receptionist|supervisor|manager|nurse|front\s*desk)|"
+            r"transfer\s*me|escalate\s*(?:this|me|to\s*(?:a\s*)?(?:human|staff|nurse|supervisor))?|"
             r"kisi\s*(insaan|staff|person|doctor|nurse)\s*se\s*baat\s*(kara|karwa|karni)|"
             r"reception\s*pe\s*connect\s*karo|इंसान\s*से\s*बात)\b",
             re.IGNORECASE,
