@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
 import logging
 import re
 import time
 import uuid
+import wave
+from array import array
 from typing import Any
 
 import httpx
@@ -79,6 +82,107 @@ def _clean_transcript_chunk(text: str, language: str) -> str:
         # Strip random Thai/Telugu/Tamil/Devanagari/Kannada acoustic-noise hallucinations
         cleaned = re.sub(r"[\u0900-\u0e7f]+", "", cleaned)
     return cleaned
+
+
+_MAX_TEE_PCM_BYTES = 16000 * 2 * 45  # 45s of 16kHz 16-bit mono PCM
+
+
+def _pcm16_to_wav(pcm_bytes: bytes, sample_rate: int = 16000) -> bytes:
+    """Wrap raw 16-bit mono PCM samples in a standard WAV container."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
+def _has_speech_energy(pcm_bytes: bytes, min_peak: int = 250) -> bool:
+    """Return True if the PCM16 buffer contains audio above a basic silence floor."""
+    usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
+    if usable < 3200:  # < 100ms @ 16kHz
+        return False
+    samples = array("h")
+    samples.frombytes(pcm_bytes[:usable])
+    peak = max((abs(s) for s in samples[::8]), default=0)
+    return peak >= min_peak
+
+
+async def _transcribe_teed_audio(
+    pcm_bytes: bytes,
+    language: str,
+    ctx: dict[str, Any],
+    api_key: str,
+) -> str | None:
+    """Transcribe teed caller PCM audio with hospital/doctor context without touching speech-to-speech."""
+    if not api_key or not _has_speech_energy(pcm_bytes):
+        return None
+
+    wav_b64 = base64.b64encode(_pcm16_to_wav(pcm_bytes, sample_rate=16000)).decode("ascii")
+    docs = ctx.get("doctors") or []
+    doc_names = ", ".join(f"{d.get('name', '')} ({d.get('department', '')})" for d in docs[:12] if d.get("name"))
+    patient = ctx.get("patient") or {}
+    patient_name = patient.get("full_name") or ""
+
+    lang_hint = {
+        "en": "Transcribe strictly in English.",
+        "hi": "Transcribe in natural Hindi or Hinglish (match the speaker).",
+        "hinglish": "Transcribe in natural Hindi/Hinglish (match the speaker).",
+        "kn": "Transcribe in Kannada or English as spoken.",
+        "auto": "Default to English unless the speaker clearly speaks Hindi or Kannada.",
+    }.get(language, "Transcribe strictly in English.")
+
+    prompt = (
+        f"Transcribe ONLY the patient's spoken words from this audio clip for {settings.hospital_name}. "
+        f"{lang_hint} "
+        f"Known doctors/departments: {doc_names}. "
+        + (f"Patient name: {patient_name}. " if patient_name else "")
+        + "Return ONLY the exact transcript text with no quotes, labels, or commentary. "
+        "If the clip is only silence or background noise, return an empty string."
+    )
+
+    global _WORKING_UNIFIED_MODEL
+    cand_models = []
+    for m in (_WORKING_UNIFIED_MODEL, settings.gemini_model, "gemini-2.5-flash"):
+        if m and m not in cand_models:
+            cand_models.append(m)
+
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        for cand in cand_models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent"
+            gen_config: dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": 256}
+            if "2.5" in cand:
+                gen_config["thinkingConfig"] = {"thinkingBudget": 0}
+            body = {
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": prompt},
+                            {"inline_data": {"mime_type": "audio/wav", "data": wav_b64}},
+                        ],
+                    }
+                ],
+                "generationConfig": gen_config,
+            }
+            try:
+                resp = await client.post(url, params={"key": api_key}, json=body)
+                if resp.status_code == 404:
+                    continue
+                if resp.status_code >= 400:
+                    logger.debug("Audio-tee STT HTTP %s on %s: %s", resp.status_code, cand, resp.text[:160])
+                    return None
+                _WORKING_UNIFIED_MODEL = cand
+                data = resp.json()
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts") or []
+                raw = " ".join(str(p.get("text", "")).strip() for p in parts if isinstance(p, dict)).strip()
+                cleaned = _clean_transcript_chunk(raw, language).strip()
+                return cleaned or None
+            except Exception as exc:
+                logger.debug("Audio-tee STT failed on %s: %s", cand, exc)
+                return None
+    return None
 
 
 def live_is_configured() -> bool:
@@ -803,14 +907,14 @@ def _persist_live_turn(
     language: str,
     interrupted: bool = False,
     latency_ms: float = 0.0,
-) -> None:
+) -> int | None:
     cleaned = raw_text.strip()
     if not cleaned:
-        return
+        return None
     masked = redact_text_for_logs(cleaned)
     lat_json = json.dumps({"orchestration_ms": round(latency_ms, 2), "mode": "gemini_live"})
     with db_session() as conn:
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO conversation_turns (journey_id, channel, speaker, language, raw_text, masked_text, interrupted, latency_json, created_at) "
             "VALUES (?, 'voice', ?, ?, ?, ?, ?, ?, ?)",
             (journey_id, speaker, language, cleaned, masked, 1 if interrupted else 0, lat_json, utc_now_iso()),
@@ -818,6 +922,19 @@ def _persist_live_turn(
         conn.execute(
             "UPDATE journeys SET turn_count = turn_count + 1, updated_at = ? WHERE journey_id = ?",
             (utc_now_iso(), journey_id),
+        )
+        return cur.lastrowid
+
+
+def _update_live_turn_text(row_id: int, raw_text: str) -> None:
+    cleaned = raw_text.strip()
+    if not cleaned:
+        return
+    masked = redact_text_for_logs(cleaned)
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE conversation_turns SET raw_text = ?, masked_text = ? WHERE turn_id = ?",
+            (cleaned, masked, row_id),
         )
 
 
@@ -909,11 +1026,76 @@ async def relay_gemini_live_session(
             state = {
                 "in_buf": "",
                 "out_buf": "",
+                "in_pcm": bytearray(),
+                "turn_seq": 0,
                 "turn_t0": time.perf_counter(),
                 "safety_checked_in": "",
                 "lang": language if language in {"hi", "kn"} else "en",
             }
             stop_event = asyncio.Event()
+            bg_tasks: set[asyncio.Task[Any]] = set()
+
+            def _append_tee_pcm(chunk: bytes) -> None:
+                if not chunk:
+                    return
+                buf = state["in_pcm"]
+                buf.extend(chunk)
+                if len(buf) > _MAX_TEE_PCM_BYTES:
+                    excess = len(buf) - _MAX_TEE_PCM_BYTES
+                    excess += excess % 2  # keep 16-bit sample alignment
+                    del buf[:excess]
+
+            async def _apply_tee_correction(
+                pcm_snapshot: bytes,
+                fallback_text: str,
+                row_id: int | None,
+                turn_seq: int,
+                safety_checked_text: str,
+            ) -> None:
+                if stop_event.is_set() or not pcm_snapshot:
+                    return
+                corrected = await _transcribe_teed_audio(pcm_snapshot, state["lang"], ctx, api_key)
+                if not corrected or stop_event.is_set():
+                    return
+                if corrected == fallback_text:
+                    return
+                if row_id is not None:
+                    await asyncio.to_thread(_update_live_turn_text, row_id, corrected)
+                else:
+                    await asyncio.to_thread(_persist_live_turn, journey_id, "patient", corrected, state["lang"])
+                sf = evaluate_safety(corrected)
+                if sf.action != "ALLOW" and corrected != safety_checked_text:
+                    await handle_safety_escalation(corrected, sf)
+                try:
+                    await client_ws.send_json({
+                        "type": "input_transcript_corrected",
+                        "payload": {
+                            "turn_seq": turn_seq,
+                            "text": corrected,
+                            "previous_text": fallback_text,
+                        },
+                    })
+                except Exception:
+                    return
+                if ws_hub is not None:
+                    updated_j = orchestrator.get_journey(journey_id)
+                    if updated_j:
+                        await ws_hub.broadcast_supervisor("journey_updated", updated_j)
+
+            def _schedule_tee_correction(
+                pcm_snapshot: bytes,
+                fallback_text: str,
+                row_id: int | None,
+                turn_seq: int,
+                safety_checked_text: str,
+            ) -> None:
+                if not pcm_snapshot:
+                    return
+                task = asyncio.create_task(
+                    _apply_tee_correction(pcm_snapshot, fallback_text, row_id, turn_seq, safety_checked_text)
+                )
+                bg_tasks.add(task)
+                task.add_done_callback(bg_tasks.discard)
 
             async def handle_safety_escalation(text: str, safety: SafetyAssessment) -> None:
                 if safety.action == "ALLOW":
@@ -942,6 +1124,7 @@ async def relay_gemini_live_session(
                         raw_bytes = packet.get("bytes")
                         if raw_bytes:
                             state["turn_t0"] = time.perf_counter()
+                            _append_tee_pcm(raw_bytes)
                             b64 = base64.b64encode(raw_bytes).decode("ascii")
                             await gemini_ws.send(json.dumps({
                                 "realtimeInput": {
@@ -960,6 +1143,10 @@ async def relay_gemini_live_session(
                         mtype = msg.get("type", "")
                         if mtype == "audio" and msg.get("data"):
                             state["turn_t0"] = time.perf_counter()
+                            try:
+                                _append_tee_pcm(base64.b64decode(msg["data"]))
+                            except Exception:
+                                pass
                             await gemini_ws.send(json.dumps({
                                 "realtimeInput": {
                                     "mediaChunks": [{
@@ -1024,6 +1211,26 @@ async def relay_gemini_live_session(
                         if sc:
                             if sc.get("interrupted"):
                                 await client_ws.send_json({"type": "interrupted"})
+                                in_interrupted = state["in_buf"].strip()
+                                pcm_interrupted = bytes(state["in_pcm"])
+                                state["in_pcm"].clear()
+                                if in_interrupted:
+                                    state["turn_seq"] += 1
+                                    in_row_id = await asyncio.to_thread(
+                                        _persist_live_turn,
+                                        journey_id,
+                                        "patient",
+                                        in_interrupted,
+                                        state["lang"],
+                                    )
+                                    _schedule_tee_correction(
+                                        pcm_interrupted,
+                                        in_interrupted,
+                                        in_row_id,
+                                        state["turn_seq"],
+                                        state["safety_checked_in"],
+                                    )
+                                    state["in_buf"] = ""
                                 if state["out_buf"].strip():
                                     await asyncio.to_thread(
                                         _persist_live_turn,
@@ -1035,7 +1242,7 @@ async def relay_gemini_live_session(
                                         0.0,
                                     )
                                     state["out_buf"] = ""
-                                    state["safety_checked_in"] = ""
+                                state["safety_checked_in"] = ""
 
                             in_tr = sc.get("inputTranscription")
                             if in_tr and in_tr.get("text"):
@@ -1080,8 +1287,13 @@ async def relay_gemini_live_session(
                                 latency_ms = (time.perf_counter() - state["turn_t0"]) * 1000.0
                                 in_done = state["in_buf"].strip()
                                 out_done = state["out_buf"].strip()
+                                pcm_snapshot = bytes(state["in_pcm"])
+                                state["in_pcm"].clear()
+                                state["turn_seq"] += 1
+                                cur_seq = state["turn_seq"]
+                                in_row_id: int | None = None
                                 if in_done:
-                                    await asyncio.to_thread(_persist_live_turn, journey_id, "patient", in_done, state["lang"])
+                                    in_row_id = await asyncio.to_thread(_persist_live_turn, journey_id, "patient", in_done, state["lang"])
                                     # Run remaining safety tiers on finalized spoken input
                                     sf_fin = evaluate_safety(in_done)
                                     if sf_fin.action != "ALLOW" and in_done != state["safety_checked_in"]:
@@ -1092,12 +1304,20 @@ async def relay_gemini_live_session(
                                 await client_ws.send_json({
                                     "type": "turn_complete",
                                     "payload": {
+                                        "turn_seq": cur_seq,
                                         "input_text": in_done,
                                         "output_text": out_done,
                                         "latency_ms": round(latency_ms, 2),
                                         "journey": updated_j,
                                     },
                                 })
+                                _schedule_tee_correction(
+                                    pcm_snapshot,
+                                    in_done,
+                                    in_row_id,
+                                    cur_seq,
+                                    state["safety_checked_in"],
+                                )
                                 if ws_hub is not None and updated_j:
                                     await ws_hub.broadcast_supervisor("journey_updated", updated_j)
                                 state["in_buf"] = ""
@@ -1140,6 +1360,8 @@ async def relay_gemini_live_session(
                     stop_event.set()
 
             await asyncio.gather(client_to_gemini(), gemini_to_client())
+            for task in list(bg_tasks):
+                task.cancel()
     except Exception as exc:
         logger.warning("Gemini Live session error for %s: %s", journey_id, exc)
         try:

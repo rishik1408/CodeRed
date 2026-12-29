@@ -989,6 +989,40 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     onInputTranscript: (text) => {
       setInterimTranscript(text)
     },
+    onInputTranscriptCorrected: (payload) => {
+      const corrected = (payload.text || '').trim()
+      if (!corrected) return
+      const targetId = payload.turn_seq ? `gl-user-${payload.turn_seq}` : null
+      const prevTxt = (payload.previous_text || '').trim()
+      setJourneyData((prev) => {
+        const idx = targetId
+          ? prev.dialogue.findIndex((d) => d.id === targetId)
+          : prevTxt
+            ? [...prev.dialogue].reverse().findIndex((d) => d.speaker === 'caller' && d.text.trim() === prevTxt)
+            : -1
+        const resolvedIdx =
+          targetId || idx < 0 ? idx : prev.dialogue.length - 1 - idx
+        if (resolvedIdx >= 0) {
+          return {
+            ...prev,
+            dialogue: prev.dialogue.map((d, i) => (i === resolvedIdx ? { ...d, text: corrected } : d)),
+          }
+        }
+        return {
+          ...prev,
+          dialogue: [
+            ...prev.dialogue,
+            {
+              id: targetId || `gl-user-${Date.now()}`,
+              speaker: 'caller',
+              speakerName: prev.callerName,
+              text: corrected,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            },
+          ],
+        }
+      })
+    },
     onOutputTranscript: (text) => {
       if (!text.trim()) return
       const nowMs = Date.now()
@@ -1040,7 +1074,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             ? nextDialogue.findIndex((d) => d.id === liveOutputBubbleIdRef.current)
             : -1
           const callerTurn: TurnDialogue = {
-            id: `gl-user-${Date.now()}`,
+            id: payload.turn_seq ? `gl-user-${payload.turn_seq}` : `gl-user-${Date.now()}`,
             speaker: 'caller',
             speakerName: prev.callerName,
             text: inTxt,

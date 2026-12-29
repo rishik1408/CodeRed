@@ -6,8 +6,10 @@ export type LiveConnectionState = 'disconnected' | 'connecting' | 'ready' | 'liv
 interface LiveCallbacks {
   ttsEnabled?: boolean
   onInputTranscript?: (text: string, finished: boolean) => void
+  onInputTranscriptCorrected?: (payload: { turn_seq?: number; text?: string; previous_text?: string }) => void
   onOutputTranscript?: (text: string, finished: boolean) => void
   onTurnComplete?: (payload: {
+    turn_seq?: number
     input_text?: string
     output_text?: string
     latency_ms?: number
@@ -504,6 +506,8 @@ export function useGeminiLive(callbacks: LiveCallbacks) {
               cbRef.current.onInterrupted?.()
             } else if (msg.type === 'input_transcript') {
               cbRef.current.onInputTranscript?.(msg.text || '', Boolean(msg.finished))
+            } else if (msg.type === 'input_transcript_corrected') {
+              cbRef.current.onInputTranscriptCorrected?.(msg.payload || {})
             } else if (msg.type === 'output_transcript') {
               cbRef.current.onOutputTranscript?.(msg.text || '', Boolean(msg.finished))
             } else if (msg.type === 'turn_complete') {
