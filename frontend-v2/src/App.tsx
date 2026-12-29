@@ -174,7 +174,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const [isLiveMicActive, setIsLiveMicActive] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [sttCustomError, setSttCustomError] = useState<string | null>(null)
-  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'kn' | 'auto'>('en')
+  const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi' | 'kn' | 'auto'>('auto')
   const [ttsEnabled, setTtsEnabled] = useState(true)
   const [isSendingTurn, setIsSendingTurn] = useState(false)
 

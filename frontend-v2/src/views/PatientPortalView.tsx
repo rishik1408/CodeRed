@@ -759,20 +759,48 @@ export default function PatientPortalView({
                 isSidebarOpen ? 'p-4 sm:p-6 justify-center flex-1' : 'p-6 sm:p-10 justify-between flex-1 min-h-[420px]'
               }`}
             >
-              <div className="w-full flex items-center justify-between text-[11px] font-mono text-cove-sand/85 mb-1">
+              <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-cove-sand/85 mb-1">
                 <span className="flex items-center gap-1.5">
                   <ShieldCheck size={13} className="text-cove-success" />
                   Profile Recognized: {firstName} ({maskedPhone})
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[10px]">
-                  {geminiLiveConfigured
-                    ? isLiveDuplex
-                      ? 'Asha Live · Main-Voice Duplex'
-                      : isLiveReady
-                      ? 'Asha Live · Pre-Warmed (Instant)'
-                      : 'Asha Live · Speech-to-Speech'
-                    : 'Asha Live'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <div
+                    className="inline-flex items-center rounded-full bg-white/10 p-0.5 border border-white/15 text-[10px]"
+                    role="group"
+                    aria-label="Voice language"
+                  >
+                    {(
+                      [
+                        { id: 'en', label: 'EN' },
+                        { id: 'auto', label: 'EN / हिं' },
+                        { id: 'hi', label: 'हिंदी' },
+                      ] as const
+                    ).map((lang) => (
+                      <button
+                        key={lang.id}
+                        type="button"
+                        onClick={() => onSelectLanguage(lang.id)}
+                        className={`px-2 py-0.5 rounded-full transition-colors ${
+                          currentLanguage === lang.id
+                            ? 'bg-cove-sand text-cove-noir font-semibold'
+                            : 'text-cove-ivory/80 hover:text-white'
+                        }`}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[10px]">
+                    {geminiLiveConfigured
+                      ? isLiveDuplex
+                        ? 'Asha Live · Main-Voice Duplex'
+                        : isLiveReady
+                        ? 'Asha Live · Pre-Warmed (Instant)'
+                        : 'Asha Live · Speech-to-Speech'
+                      : 'Asha Live'}
+                  </span>
+                </div>
               </div>
 
               {/* Reactive Voice Orb */}
@@ -814,6 +842,21 @@ export default function PatientPortalView({
                   )
                 })()}
               </div>
+
+              {/* AI Speech Subtitles directly on the purple window (no user subtitle, no separate box) */}
+              {(() => {
+                const latestAiTurn = [...journey.dialogue].reverse().find((t) => t.speaker === 'cove')
+                if (!latestAiTurn?.text) return null
+                return (
+                  <p
+                    className={`max-w-2xl px-4 mt-2 leading-relaxed text-cove-ivory/90 font-normal ${
+                      isSidebarOpen ? 'text-xs sm:text-sm line-clamp-3' : 'text-sm sm:text-[15px] line-clamp-4'
+                    }`}
+                  >
+                    {latestAiTurn.text}
+                  </p>
+                )
+              })()}
 
               {/* Voice Control Action Row */}
               <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
@@ -902,13 +945,6 @@ export default function PatientPortalView({
                 <button type="button" onClick={onClearMicError}>
                   <X size={14} />
                 </button>
-              </div>
-            )}
-
-            {/* Live Interim Speech Preview while speaking */}
-            {interimTranscript && !isSidebarOpen && (
-              <div className="mx-auto max-w-md rounded-2xl px-4 py-2 text-xs italic font-mono bg-cove-plum/10 border border-cove-plum/25 text-cove-noir text-center">
-                &ldquo;{interimTranscript}&hellip;&rdquo;
               </div>
             )}
           </section>
