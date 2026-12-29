@@ -1,312 +1,274 @@
 import React from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { ArrowUpRight, Check, Phone, ShieldAlert } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CoveLogo } from '@/components/CoveLogo';
 import { HexGridBackdrop } from '@/components/HexGridBackdrop';
+import { Button, CONTENT, Kicker, Span, Text } from '@/ui/kit';
 
 const HOW_STEPS = [
+  { title: 'Answer', body: 'Cove picks up on the first ring, at any hour, on as many lines as you need.' },
   {
-    num: '01',
-    title: 'Answer',
-    body: 'Cove picks up on the first ring, at any hour, on as many lines as you need.',
-  },
-  {
-    num: '02',
     title: 'Understand',
     body: 'It works out what the patient needs and checks it against your hospital’s rules and schedules.',
   },
   {
-    num: '03',
     title: 'Resolve',
     body: 'Routine requests like bookings, changes and directions are completed on the call.',
   },
   {
-    num: '04',
     title: 'Hand off',
     body: 'Anything urgent or complex goes to the right person on your team, with a summary attached.',
   },
 ];
 
-const HANDOFF_SUMMARIES = [
+const RULES = [
+  ['Booking rules', 'Follow-ups stay with the same doctor'],
+  ['Departments', 'Cardiology OPD, Room 204'],
+  ['Escalation paths', 'Chest pain goes straight to the triage nurse line'],
+] as const;
+
+const HOURS = [
+  { window: '00:00 – 06:00', status: 'On-call triage & night queries' },
+  { window: '06:00 – 09:00', status: 'Fasting lab prep & early OPD' },
+  { window: '09:00 – 18:00', status: 'Peak OPD booking & overflow' },
+  { window: '18:00 – 24:00', status: 'Report status & next-day prep' },
+];
+
+const HANDOFFS = [
   {
     title: 'Summary to Triage nurse line',
-    caller: 'Anita S.',
-    reason: 'Chest pain while booking',
+    who: 'Anita S. · Chest pain while booking',
     note: 'Transferred live. Symptoms and history passed on.',
   },
   {
     title: 'Summary to Billing & TPA desk',
-    caller: 'Ravi K.',
-    reason: 'MRI pre-approval',
+    who: 'Ravi K. · MRI pre-approval',
     note: 'Callback requested before 5 PM. Policy number noted.',
   },
   {
     title: 'Summary to Diagnostics desk',
-    caller: 'Meera J.',
-    reason: 'Report not received',
+    who: 'Meera J. · Report not received',
     note: 'Test date and ordering doctor attached.',
   },
 ];
 
+const openLogin = (mode: 'patient' | 'supervisor') =>
+  router.push({ pathname: '/(auth)/login', params: { mode } });
+
 export default function LandingScreen() {
-  const openLogin = (mode: 'patient' | 'supervisor') => {
-    router.push(`/(auth)/login?mode=${mode}`);
-  };
-
+  const { height } = useWindowDimensions();
   return (
-    <View className="flex-1 bg-[#FAF4EC]">
-      <HexGridBackdrop variant="light" />
-      <SafeAreaView className="flex-1" edges={['top']}>
-        {/* Announcement Bar */}
-        <Pressable
-          onPress={() => openLogin('supervisor')}
-          className="border-b border-[#8A6C86]/25 bg-[#F0E7DB]/80 px-4 py-2 flex-row items-center justify-center gap-2"
-        >
-          <Phone size={12} color="#4C324B" />
-          <Text className="text-[11px] text-[#4C324B] font-medium" numberOfLines={1}>
-            <Text className="font-bold text-[#1B0B1E]">Introducing Cove</Text> — Answers every hospital call, day and night.
-          </Text>
-          <ArrowUpRight size={12} color="#4C324B" />
-        </Pressable>
-
-        {/* Sticky Top Header */}
-        <View className="px-5 py-3 flex-row items-center justify-between bg-[#FAF4EC]/95 border-b border-[#8A6C86]/25">
-          <CoveLogo theme="light" size="sm" showTagline={false} />
-          <View className="flex-row items-center gap-2.5">
+    <View className="flex-1 bg-ivory">
+      <StatusBar style="dark" />
+      <HexGridBackdrop />
+      <SafeAreaView className="flex-1" edges={['top', 'left', 'right']}>
+        <ScrollView className="flex-1">
+          <View className={`${CONTENT} justify-between px-6 pb-8`} style={{ minHeight: height * 0.82 }}>
             <Pressable
               onPress={() => openLogin('patient')}
-              className="px-3 py-1.5 rounded-md border border-[#4C324B]/30 bg-white"
+              accessibilityRole="button"
+              className="mt-3 min-h-[40px] flex-row items-center gap-2 self-center rounded-full border border-mauve/30 bg-white px-4 py-2 active:opacity-70"
             >
-              <Text className="text-xs font-medium text-[#4C324B]">Patient portal</Text>
+              <Phone size={13} color="#4C324B" />
+              <Text className="shrink text-[12px] text-plum">
+                <Span className="font-semibold text-noir">Introducing Cove</Span>: every hospital call answered
+              </Text>
+              <ArrowUpRight size={13} color="#4C324B" />
             </Pressable>
-            <Pressable
-              onPress={() => openLogin('supervisor')}
-              className="px-3 py-1.5 rounded-md bg-[#3A223B]"
-            >
-              <Text className="text-xs font-medium text-[#FAF4EC]">Staff Login</Text>
-            </Pressable>
-          </View>
-        </View>
 
-        <ScrollView className="flex-1" contentContainerClassName="pb-12">
-          {/* Hero Section */}
-          <View className="px-6 py-12 items-center border-b border-[#8A6C86]/25">
-            <CoveLogo theme="light" size="lg" showTagline={true} />
-            <Text className="text-4xl font-bold text-[#1B0B1E] text-center mt-5 tracking-tight">
-              Cove
-            </Text>
-            <Text className="text-2xl italic text-[#4C324B] text-center mt-1">
-              your AI receptionist
-            </Text>
-            <Text className="text-sm text-[#1B0B1E]/75 text-center mt-4 leading-6 max-w-md">
-              Cove answers every call to your hospital on the first ring, books and reschedules appointments, and hands patients to your staff with the full context.
-            </Text>
-
-            <View className="flex-row flex-wrap items-center justify-center gap-3 mt-7">
-              <Pressable
-                onPress={() => openLogin('supervisor')}
-                className="bg-[#3A223B] px-5 py-3 rounded-md"
-              >
-                <Text className="text-xs font-semibold text-[#FAF4EC]">
-                  Staff / Supervisor Login
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => openLogin('patient')}
-                className="bg-white border border-[#4C324B]/30 px-5 py-3 rounded-md"
-              >
-                <Text className="text-xs font-semibold text-[#4C324B]">
-                  Patient portal
-                </Text>
-              </Pressable>
+            <View className="items-center py-8">
+              <CoveLogo theme="light" size="lg" showTagline={false} />
+              <Text className="mt-3 text-center font-serif-italic text-[32px] leading-[40px] text-plum">
+                your AI receptionist
+              </Text>
+              <Text className="mt-5 max-w-[440px] text-center text-[16px] leading-[26px]">
+                Cove answers every call to your hospital on the first ring, books and reschedules appointments,
+                and hands patients to your staff with the full context.
+              </Text>
             </View>
+
+            <LoginButtons />
           </View>
 
-          {/* Use Cases Intro (Deep Plum-Noir) */}
-          <View className="bg-[#1B0B1E] px-6 py-12 border-b border-[#FAF4EC]/15">
-            <Text className="text-[11px] uppercase tracking-widest text-[#E6C8B2]">
-              Use cases
-            </Text>
-            <Text className="text-3xl font-bold text-[#FAF4EC] mt-2 leading-tight">
-              Everything patients call{' '}
-              <Text className="italic text-[#E6C8B2] font-normal">
-                the front desk about
-              </Text>
-            </Text>
-            <Text className="text-sm text-[#FAF4EC]/80 mt-4 leading-6">
-              Routine requests are completed on the call. Anything urgent or complex goes to the right person on your team, with a summary attached.
-            </Text>
-          </View>
+          <Band dark>
+            <Heading dark kicker="Use cases" title="Everything patients call" accent="the front desk about" />
+            <Body dark>
+              Routine requests are completed on the call. Anything urgent or complex goes to the right person on
+              your team, with a summary attached.
+            </Body>
+          </Band>
 
-          {/* How It Works (Warm Ivory) */}
-          <View className="px-6 py-12 border-b border-[#8A6C86]/25 bg-[#FAF4EC]">
-            <Text className="text-[11px] uppercase tracking-widest text-[#8A6C86]">
-              How a call works
-            </Text>
-            <Text className="text-3xl font-bold text-[#1B0B1E] mt-2 leading-tight">
-              From first ring to resolved,{' '}
-              <Text className="italic text-[#4C324B] font-normal">
-                in one conversation
-              </Text>
-            </Text>
-
+          <Band>
+            <Heading kicker="How a call works" title="From first ring to resolved," accent="in one conversation" />
             <View className="mt-7 gap-5">
-              {HOW_STEPS.map((step) => (
-                <View key={step.num} className="border-l-2 border-[#4C324B]/30 pl-4">
-                  <Text className="text-[11px] font-semibold text-[#8A6C86]">
-                    {step.num}
-                  </Text>
-                  <Text className="text-base font-bold text-[#1B0B1E] mt-0.5">
-                    {step.title}
-                  </Text>
-                  <Text className="text-xs text-[#1B0B1E]/75 mt-1 leading-5">
-                    {step.body}
-                  </Text>
-                </View>
-              ))}
-            </View>
-
-            {/* Sample Call Card */}
-            <View className="mt-8 rounded-2xl bg-white border border-[#8A6C86]/25 p-4 shadow-sm">
-              <View className="flex-row items-center justify-between pb-2.5 border-b border-[#8A6C86]/20">
-                <Text className="text-[11px] text-[#8A6C86]">Main line · MediCore Hospital</Text>
-                <Text className="text-[11px] text-[#8A6C86]">Example call</Text>
-              </View>
-              <View className="mt-3 gap-2.5">
-                <View className="bg-[#FAF4EC] border border-[#8A6C86]/20 rounded-xl p-3">
-                  <Text className="text-[10px] text-[#8A6C86] mb-1">Cove Front Desk</Text>
-                  <Text className="text-xs text-[#1B0B1E]">
-                    Good morning, MediCore Hospital. How can I help you today?
-                  </Text>
-                </View>
-                <View className="bg-[#1B0B1E] rounded-xl p-3 ml-6">
-                  <Text className="text-[10px] text-[#E6C8B2] mb-1">Patient</Text>
-                  <Text className="text-xs text-[#FAF4EC]">
-                    Hi, I need to move my cardiology follow-up on Thursday.
-                  </Text>
-                </View>
-                <View className="bg-[#F0E7DB] border border-[#8A6C86]/20 rounded-xl p-3 flex-row items-center gap-2.5">
-                  <Check size={14} color="#2E7D5B" />
+              {HOW_STEPS.map((step, i) => (
+                <View key={step.title} className="flex-row gap-4">
+                  <Text className="pt-0.5 font-mono text-[13px] text-mauve-text">0{i + 1}</Text>
                   <View className="flex-1">
-                    <Text className="text-xs font-semibold text-[#1B0B1E]">
-                      Rescheduled to Fri, 9:15 AM
-                    </Text>
-                    <Text className="text-[11px] text-[#4C324B]">
-                      Confirmation sent by WhatsApp & SMS
-                    </Text>
+                    <Text className="font-display-bold text-lg">{step.title}</Text>
+                    <Text className="mt-1 text-[15px] leading-6">{step.body}</Text>
                   </View>
-                </View>
-              </View>
-            </View>
-          </View>
-
-          {/* Grounded Rules (Rich Plum) */}
-          <View className="bg-[#241028] px-6 py-12 border-b border-[#FAF4EC]/15">
-            <Text className="text-[11px] uppercase tracking-widest text-[#E6C8B2]">
-              Hospital context
-            </Text>
-            <Text className="text-3xl font-bold text-[#FAF4EC] mt-2 leading-tight">
-              Grounded in your hospital’s own rules
-            </Text>
-            <Text className="text-sm text-[#FAF4EC]/80 mt-3 leading-6">
-              Departments, doctors’ schedules, booking policies and escalation paths shape every answer, so patients hear what your staff would tell them.
-            </Text>
-
-            <View className="mt-6 rounded-2xl bg-[#1B0B1E] border border-[#FAF4EC]/15 p-4 gap-3">
-              <View className="flex-row justify-between border-b border-[#FAF4EC]/10 pb-2">
-                <Text className="text-[11px] text-[#E6C8B2]">Booking rules</Text>
-                <Text className="text-xs text-[#FAF4EC] font-medium">Follow-ups stay with same doctor</Text>
-              </View>
-              <View className="flex-row justify-between border-b border-[#FAF4EC]/10 pb-2">
-                <Text className="text-[11px] text-[#E6C8B2]">Departments</Text>
-                <Text className="text-xs text-[#FAF4EC] font-medium">Cardiology OPD, 2nd floor</Text>
-              </View>
-              <View className="flex-row justify-between">
-                <Text className="text-[11px] text-[#E6C8B2]">Escalation</Text>
-                <Text className="text-xs text-[#FAF4EC] font-medium">Chest pain → Triage nurse</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Handoffs Section (Warm Ivory) */}
-          <View className="px-6 py-12 border-b border-[#8A6C86]/25 bg-[#FAF4EC]">
-            <Text className="text-[11px] uppercase tracking-widest text-[#8A6C86]">
-              Handoffs
-            </Text>
-            <Text className="text-3xl font-bold text-[#1B0B1E] mt-2 leading-tight">
-              Knows when to say{' '}
-              <Text className="italic text-[#4C324B] font-normal">
-                “let me get someone for you”
-              </Text>
-            </Text>
-            <Text className="text-sm text-[#1B0B1E]/75 mt-3 leading-6">
-              Cove hands the call to your staff along with a summary of the conversation, so the patient doesn’t have to repeat themselves.
-            </Text>
-
-            <View className="mt-6 gap-3">
-              {HANDOFF_SUMMARIES.map((item) => (
-                <View
-                  key={item.title}
-                  className="rounded-xl bg-white border border-[#8A6C86]/25 p-3.5"
-                >
-                  <View className="flex-row items-center gap-1.5">
-                    <ShieldAlert size={13} color="#4C324B" />
-                    <Text className="text-[11px] font-semibold text-[#8A6C86]">
-                      {item.title}
-                    </Text>
-                  </View>
-                  <Text className="text-xs font-semibold text-[#1B0B1E] mt-1.5">
-                    {item.caller} · {item.reason}
-                  </Text>
-                  <Text className="text-xs text-[#1B0B1E]/70 mt-0.5">{item.note}</Text>
                 </View>
               ))}
             </View>
-          </View>
+            <SampleCall />
+          </Band>
 
-          {/* Closing CTA */}
-          <View className="px-6 py-12 items-center bg-[#F0E7DB]/70 border-b border-[#8A6C86]/25">
-            <Text className="text-2xl font-bold text-[#1B0B1E] text-center">
-              Ready when your lines are
-            </Text>
-            <Text className="text-xl italic text-[#4C324B] mt-1">
-              try Cove live
-            </Text>
-            <Text className="text-xs text-[#1B0B1E]/75 text-center mt-3 max-w-sm leading-5">
-              Speak directly with the patient voice receptionist or sign in as staff to test live workflows.
-            </Text>
-            <View className="flex-row gap-3 mt-6">
-              <Pressable
-                onPress={() => openLogin('supervisor')}
-                className="bg-[#3A223B] px-5 py-3 rounded-md"
-              >
-                <Text className="text-xs font-semibold text-[#FAF4EC]">
-                  Staff / Supervisor Login
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => openLogin('patient')}
-                className="bg-white border border-[#4C324B]/30 px-5 py-3 rounded-md"
-              >
-                <Text className="text-xs font-semibold text-[#4C324B]">
-                  Patient portal
-                </Text>
-              </Pressable>
+          <Band dark>
+            <Heading dark kicker="Hospital context" title="Grounded in your hospital’s own rules" />
+            <Body dark>
+              Departments, doctors’ schedules, booking policies and escalation paths shape every answer, so
+              patients hear what your staff would tell them.
+            </Body>
+            <View className="mt-6 rounded-2xl bg-white px-4">
+              {RULES.map(([label, value], i) => (
+                <View key={label} className={`gap-1 py-3 ${i ? 'border-t border-mauve/20' : ''}`}>
+                  <Text className="font-mono text-[12px] text-mauve-text">{label}</Text>
+                  <Text className="font-medium text-[15px]">{value}</Text>
+                </View>
+              ))}
             </View>
-          </View>
 
-          {/* Footer */}
-          <View className="px-6 py-6 items-center gap-2">
-            <CoveLogo theme="light" size="sm" showTagline={false} />
-            <Text className="text-[11px] text-[#8A6C86]">
-              Safety gate active · Zero diagnosis policy
-            </Text>
+            <View className="my-10 h-px bg-ivory/20" />
+            <Heading dark kicker="After hours" title="The front desk closes at night." accent="Cove doesn’t." />
+            <Body dark>
+              Patients don’t only call between nine and five. Cove answers every line at every hour, and still
+              hands anything urgent to your on-call team.
+            </Body>
+            <View className="mt-6 rounded-2xl bg-white px-4">
+              {HOURS.map((h, i) => (
+                <View key={h.window} className={`gap-1 py-3 ${i ? 'border-t border-mauve/20' : ''}`}>
+                  <Text className="font-mono text-[12px] text-mauve-text">{h.window}</Text>
+                  <Text className="font-medium text-[15px]">{h.status}</Text>
+                </View>
+              ))}
+            </View>
+          </Band>
+
+          <Band>
+            <Heading kicker="Handoffs" title="Knows when to say" accent="“let me get someone for you”" />
+            <Body>
+              Cove hands the call to your staff along with a summary of the conversation, so the patient doesn’t
+              have to repeat themselves.
+            </Body>
+            <View className="mt-6 gap-3">
+              {HANDOFFS.map((h) => (
+                <View key={h.title} className="gap-1 rounded-2xl border border-mauve/25 bg-white p-4">
+                  <View className="flex-row items-center gap-1.5">
+                    <ShieldAlert size={14} color="#4C324B" />
+                    <Text className="font-mono text-[12px] text-mauve-text">{h.title}</Text>
+                  </View>
+                  <Text className="font-semibold text-[15px]">{h.who}</Text>
+                  <Text className="text-[14px] leading-5">{h.note}</Text>
+                </View>
+              ))}
+            </View>
+          </Band>
+
+          <View className="bg-ivory-dark">
+            <View className={`${CONTENT} items-center px-6 pb-14 pt-12`}>
+              <Text className="text-center font-display-bold text-[28px] leading-9">Ready when your lines are</Text>
+              <Text className="mb-7 mt-1 font-serif-italic text-[24px] leading-8 text-plum">try Cove live</Text>
+              <LoginButtons />
+              <Text className="mt-8 text-center font-mono text-[12px] text-mauve-text">
+                Safety gate active · Zero diagnosis policy
+              </Text>
+            </View>
           </View>
         </ScrollView>
       </SafeAreaView>
+    </View>
+  );
+}
+
+function LoginButtons() {
+  return (
+    <View className="w-full max-w-[440px] gap-3 self-center">
+      <Button label="Patient Portal" onPress={() => openLogin('patient')} />
+      <Button label="Staff / Supervisor Login" tone="ghost" onPress={() => openLogin('supervisor')} />
+    </View>
+  );
+}
+
+function Band({ dark, children }: { dark?: boolean; children: React.ReactNode }) {
+  return (
+    <View className={dark ? 'bg-noir' : 'border-y border-mauve/20 bg-ivory'}>
+      <View className={`${CONTENT} px-6 py-12`}>{children}</View>
+    </View>
+  );
+}
+
+function Heading({
+  kicker,
+  title,
+  accent,
+  dark,
+}: {
+  kicker: string;
+  title: string;
+  accent?: string;
+  dark?: boolean;
+}) {
+  return (
+    <View>
+      <Kicker className={dark ? 'text-sand' : ''}>{kicker}</Kicker>
+      <Text
+        accessibilityRole="header"
+        className={`mt-2 font-display-bold text-[29px] leading-[35px] ${dark ? 'text-ivory' : ''}`}
+      >
+        {title}
+      </Text>
+      {accent ? (
+        <Text className={`mt-1 font-serif-italic text-[27px] leading-[36px] ${dark ? 'text-sand' : 'text-plum'}`}>
+          {accent}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function Body({ dark, children }: { dark?: boolean; children: React.ReactNode }) {
+  return <Text className={`mt-4 text-[16px] leading-[26px] ${dark ? 'text-ivory' : ''}`}>{children}</Text>;
+}
+
+function SampleCall() {
+  return (
+    <View className="mt-8 gap-3 rounded-2xl border border-mauve/25 bg-white p-4">
+      <View className="flex-row flex-wrap justify-between gap-1 border-b border-mauve/20 pb-3">
+        <Text className="font-mono text-[12px] text-mauve-text">Main line · ArogyaCare Hospital</Text>
+        <Text className="font-mono text-[12px] text-mauve-text">Example call</Text>
+      </View>
+      <Line who="Cove">Good morning, ArogyaCare Hospital. How can I help you today?</Line>
+      <Line who="Patient">Hi, I need to move my cardiology follow-up on Thursday.</Line>
+      <Line who="Cove">
+        Of course. Dr. Sharma has Friday at 9:15 AM or 2:00 PM. Which would you prefer?
+      </Line>
+      <Line who="Patient">Friday morning, please. Can you text me the details?</Line>
+      <View className="flex-row items-center gap-3 rounded-xl border border-mauve/20 bg-ivory-dark p-3">
+        <Check size={16} color="#2E7D5B" />
+        <View className="flex-1">
+          <Text className="font-semibold text-[14px]">Rescheduled to Fri, 9:15 AM</Text>
+          <Text className="text-[13px] text-plum">Confirmation sent by SMS & WhatsApp</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function Line({ who, children }: { who: 'Cove' | 'Patient'; children: string }) {
+  const patient = who === 'Patient';
+  return (
+    <View
+      className={`max-w-[88%] rounded-xl px-3.5 py-2.5 ${
+        patient ? 'self-end bg-noir' : 'self-start border border-mauve/20 bg-ivory'
+      }`}
+    >
+      <Text className={`font-mono text-[11px] ${patient ? 'text-sand' : 'text-mauve-text'}`}>{who}</Text>
+      <Text className={`mt-0.5 text-[14px] leading-5 ${patient ? 'text-ivory' : ''}`}>{children}</Text>
     </View>
   );
 }

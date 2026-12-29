@@ -1,95 +1,32 @@
-import React, { useEffect, useMemo } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
-import Svg, { Polygon } from 'react-native-svg';
+import React from 'react';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import Svg, { Defs, Path, Pattern, Rect } from 'react-native-svg';
 
-interface HexGridBackdropProps {
-  variant?: 'dark' | 'light';
-}
+const R = 27;
+const W = Math.sqrt(3) * R;
+const H = 3 * R;
 
-function hexPoints(cx: number, cy: number, r: number): string {
-  const pts: string[] = [];
-  for (let i = 0; i < 6; i += 1) {
-    const angle = ((60 * i - 30) * Math.PI) / 180;
-    pts.push(`${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`);
-  }
-  return pts.join(' ');
-}
+// One tile of a pointy-top hexagon lattice; repeating it draws the whole grid with a single path.
+const TILE = [
+  `M0 ${R / 2} L${W / 2} 0 L${W} ${R / 2}`,
+  `M0 ${R / 2} V${(R * 3) / 2} L${W / 2} ${R * 2} L${W} ${(R * 3) / 2} V${R / 2}`,
+  `M${W / 2} ${R * 2} V${H}`,
+].join(' ');
 
-export function HexGridBackdrop({ variant = 'dark' }: HexGridBackdropProps) {
+/** The web app's hexagon ShapeGrid backdrop, drawn still to spare the battery. */
+export function HexGridBackdrop({ variant = 'light' }: { variant?: 'dark' | 'light' }) {
   const { width, height } = useWindowDimensions();
-  const pulse = useSharedValue(variant === 'dark' ? 0.45 : 0.35);
-
-  useEffect(() => {
-    pulse.value = withRepeat(
-      withSequence(
-        withTiming(variant === 'dark' ? 0.85 : 0.65, {
-          duration: 3600,
-          easing: Easing.inOut(Easing.ease),
-        }),
-        withTiming(variant === 'dark' ? 0.38 : 0.3, {
-          duration: 3600,
-          easing: Easing.inOut(Easing.ease),
-        })
-      ),
-      -1,
-      true
-    );
-  }, [pulse, variant]);
-
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: pulse.value,
-  }));
-
-  const hexagons = useMemo(() => {
-    const r = 34;
-    const dx = Math.sqrt(3) * r;
-    const dy = 1.5 * r;
-    const cols = Math.ceil(width / dx) + 2;
-    const rows = Math.ceil(height / dy) + 2;
-    const items: Array<{ key: string; points: string; highlight: boolean }> = [];
-
-    for (let row = 0; row < rows; row += 1) {
-      for (let col = 0; col < cols; col += 1) {
-        const cx = col * dx + (row % 2 === 1 ? dx / 2 : 0);
-        const cy = row * dy;
-        const highlight = (row * 7 + col * 11) % 9 === 0;
-        items.push({
-          key: `${row}-${col}`,
-          points: hexPoints(cx, cy, r - 2),
-          highlight,
-        });
-      }
-    }
-    return items;
-  }, [width, height]);
-
-  const strokeColor = variant === 'dark' ? 'rgba(232, 213, 196, 0.10)' : 'rgba(107, 45, 92, 0.08)';
-  const highlightFill =
-    variant === 'dark' ? 'rgba(142, 67, 123, 0.14)' : 'rgba(107, 45, 92, 0.04)';
-
+  const stroke = variant === 'dark' ? 'rgba(230, 200, 178, 0.09)' : 'rgba(138, 108, 134, 0.10)';
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Animated.View style={[StyleSheet.absoluteFill, animStyle]}>
-        <Svg width={width} height={height}>
-          {hexagons.map((h) => (
-            <Polygon
-              key={h.key}
-              points={h.points}
-              stroke={strokeColor}
-              strokeWidth={1}
-              fill={h.highlight ? highlightFill : 'transparent'}
-            />
-          ))}
-        </Svg>
-      </Animated.View>
+    <View style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]} aria-hidden>
+      <Svg width={width} height={height}>
+        <Defs>
+          <Pattern id={`hex-${variant}`} width={W} height={H} patternUnits="userSpaceOnUse">
+            <Path d={TILE} stroke={stroke} strokeWidth={1} fill="none" />
+          </Pattern>
+        </Defs>
+        <Rect width={width} height={height} fill={`url(#hex-${variant})`} />
+      </Svg>
     </View>
   );
 }

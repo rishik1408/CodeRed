@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
-import { File as ExpoFile } from 'expo-file-system';
+import { File as ExpoFile, Paths } from 'expo-file-system';
 
-import { API_BASE_URL, WS_BASE_URL } from '@/constants/theme';
+import { API_BASE_URL } from '@/constants/theme';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
   AnalyticsSummary,
@@ -9,7 +9,10 @@ import type {
   AuthResponse,
   AuthUser,
   DemoScenario,
+  DeskQueueItem,
+  DeskTakeoverResponse,
   Escalation,
+  EvalsLatest,
   HospitalOverviewResponse,
   IncomingRtcCall,
   Journey,
@@ -162,85 +165,42 @@ export const coveApi = {
   // Voice (ElevenLabs STT & TTS)
   voiceConfig: () => request<VoiceConfig>('/api/voice/config'),
 
-  transcribeAudio: async (fileUri: string, language?: string): Promise<{ text: string; provider: string }> => {
-    const token = useAuthStore.getState().token;
-    const ext = fileUri.split('.').pop()?.toLowerCase() || 'm4a';
+  updateVoiceConfig: (payload: {
+    live_voice?: string;
+    provider?: string;
+    sarvam_speaker?: string;
+    voice_id?: string;
+    api_key?: string;
+  }) =>
+    request<VoiceConfig>('/api/voice/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
+  /** Turn-based speech recognition, used when the server has no Gemini Live key. */
+  transcribeWav: async (wav: Uint8Array, language?: string) => {
+    const form = new FormData();
+    let file: ExpoFile | null = null;
     if (Platform.OS === 'web') {
-      const form = new FormData();
-      const fileResp = await fetch(fileUri);
-      const blob = await fileResp.blob();
-      form.append('audio', blob, `recording.${ext}`);
-      if (language && language !== 'auto') {
-        form.append('language', language);
-      }
-      const res = await fetch(`${API_BASE_URL}/api/voice/stt`, {
+      form.append('audio', new Blob([wav as BlobPart], { type: 'audio/wav' }), 'recording.wav');
+    } else {
+      file = new ExpoFile(Paths.cache, `cove-turn-${Date.now()}.wav`);
+      file.write(wav);
+      form.append('audio', {
+        uri: file.uri,
+        name: 'recording.wav',
+        type: 'audio/wav',
+      } as unknown as Blob);
+    }
+    if (language && language !== 'auto') form.append('language', language);
+    try {
+      return await request<{ text: string; provider: string }>('/api/voice/stt', {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         body: form,
       });
-      if (!res.ok) {
-        let msg = `Speech recognition error (${res.status})`;
-        try {
-          const j = (await res.json()) as { detail?: string };
-          msg = j.detail || msg;
-        } catch {
-          // ignore
-        }
-        throw new ApiError(res.status, msg);
-      }
-      return (await res.json()) as { text: string; provider: string };
+    } finally {
+      if (file?.exists) file.delete();
     }
-
-    const mimeMap: Record<string, string> = {
-      m4a: 'audio/mp4',
-      mp4: 'audio/mp4',
-      aac: 'audio/aac',
-      wav: 'audio/wav',
-      mp3: 'audio/mpeg',
-      ogg: 'audio/ogg',
-      caf: 'audio/x-caf',
-    };
-    const form = new FormData();
-    form.append(
-      'audio',
-      {
-        uri: fileUri,
-        name: `recording.${ext}`,
-        type: mimeMap[ext] || 'audio/mp4',
-      } as unknown as Blob
-    );
-    if (language && language !== 'auto') {
-      form.append('language', language);
-    }
-
-    return await new Promise<{ text: string; provider: string }>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}/api/voice/stt`);
-      if (token) {
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-      }
-      xhr.timeout = 60000;
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText) as { text: string; provider: string });
-          } catch {
-            reject(new ApiError(xhr.status, 'Invalid STT response from server'));
-          }
-        } else {
-          let msg = `Speech recognition error (${xhr.status})`;
-          try {
-            const j = JSON.parse(xhr.responseText) as { detail?: string };
-            if (j?.detail) msg = j.detail;
-          } catch {}
-          reject(new ApiError(xhr.status, msg));
-        }
-      };
-      xhr.onerror = () => reject(new ApiError(0, 'Network error uploading audio'));
-      xhr.ontimeout = () => reject(new ApiError(408, 'Audio upload timed out'));
-      xhr.send(form);
-    });
   },
 
   synthesizeTtsBytes: async (
@@ -293,12 +253,32 @@ export const coveApi = {
 
   escalationAction: (
     escalationId: string,
-    payload: { action: 'claim' | 'resolve'; staff_name?: string; notes?: string }
+    payload: { action: 'claim' | 'resolve' | 'deescalate'; staff_name?: string; notes?: string }
   ) =>
-    request<{ ok: boolean; escalation: Escalation }>(`/api/escalations/${escalationId}/action`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ ok: boolean; escalation: Escalation }>(
+      `/api/escalations/${encodeURIComponent(escalationId)}/action`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  /** Hands an escalation to the reception desk's call queue. */
+  takeoverInDesk: (escalationId: string, payload: { staff_name: string; notes: string }) =>
+    request<DeskTakeoverResponse>(
+      `/api/escalations/${encodeURIComponent(escalationId)}/takeover-desk`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  deskQueue: () => request<{ queue: DeskQueueItem[] }>('/api/desk-queue'),
+
+  deskQueueAction: (
+    queueId: string,
+    payload: { action: 'start' | 'complete'; staff_name: string; notes?: string }
+  ) =>
+    request<{ ok: boolean; queue_item: DeskQueueItem }>(
+      `/api/desk-queue/${encodeURIComponent(queueId)}/action`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  latestEvals: () => request<EvalsLatest>('/api/evals/latest'),
 
   triggerOutreach: (payload: { patient_id: string; reason: 'no_show_recovery' | 'prep_reminder' }) =>
     request<{ journey: Journey; initial_message: string; telegram_delivered?: number }>(
@@ -329,45 +309,16 @@ export const coveApi = {
       }`
     ),
 
-  takeoverEscalation: (
-    escalationId: string,
-    payload: { staff_name?: string; notes?: string }
-  ) =>
-    request<{ ok: boolean }>(`/api/escalations/${escalationId}/takeover`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
   // WebRTC Signaling & Incoming Call Polling
   iceServers: () =>
-    request<{ iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> }>(
+    request<{ iceServers: { urls: string | string[]; username?: string; credential?: string }[] }>(
       '/api/rtc/ice-servers'
     ),
 
-  incomingRtcCall: (patientId: string) =>
+  incomingRtcCall: (patientId: string, journeyId?: string | null) =>
     request<IncomingRtcCall>(
-      `/api/rtc/incoming?patient_id=${encodeURIComponent(patientId)}`
+      `/api/rtc/incoming?patient_id=${encodeURIComponent(patientId)}${
+        journeyId ? `&journey_id=${encodeURIComponent(journeyId)}` : ''
+      }`
     ),
 };
-
-export function getVoiceWsUrl(journeyId: string): string {
-  return `${WS_BASE_URL}/ws/voice/${journeyId}`;
-}
-
-export function getGeminiLiveWsUrl(
-  journeyId: string,
-  language = 'auto',
-  voice = 'Aoede'
-): string {
-  return `${WS_BASE_URL}/ws/live/${encodeURIComponent(journeyId)}?language=${encodeURIComponent(
-    language
-  )}&voice=${encodeURIComponent(voice)}`;
-}
-
-export function getSupervisorWsUrl(): string {
-  return `${WS_BASE_URL}/ws/supervisor`;
-}
-
-export function getRtcWsUrl(journeyId: string, role: 'staff' | 'patient'): string {
-  return `${WS_BASE_URL}/ws/rtc/${encodeURIComponent(journeyId)}?role=${role}`;
-}

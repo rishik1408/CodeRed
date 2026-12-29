@@ -1,30 +1,23 @@
 import React from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 
 import { useAuthStore } from '@/store/useAuthStore';
+import { Text } from '@/ui/Text';
 
-export function WakingUpBanner({ dark = false }: { dark?: boolean }) {
-  const backendWaking = useAuthStore((s) => s.backendWaking);
-
-  if (!backendWaking) return null;
-
+/** Shown while the hosted backend starts after being idle. */
+export function WakingUpBanner() {
+  const waking = useAuthStore((s) => s.backendWaking);
+  if (!waking) return null;
   return (
     <View
-      className={`mx-4 my-2 px-4 py-2.5 rounded-2xl flex-row items-center gap-3 border ${
-        dark
-          ? 'bg-noir-card/90 border-sand/25'
-          : 'bg-white border-plum/25 shadow-sm'
-      }`}
+      accessibilityLiveRegion="polite"
+      className="flex-row items-center gap-3 rounded-2xl border border-plum/25 bg-white px-4 py-3"
     >
-      <ActivityIndicator size="small" color={dark ? '#E6C8B2' : '#4C324B'} />
+      <ActivityIndicator size="small" color="#4C324B" />
       <View className="flex-1">
-        <Text
-          className={`text-xs font-semibold ${dark ? 'text-sand' : 'text-noir'}`}
-        >
-          Waking up Asha on Render…
-        </Text>
-        <Text className={`text-[11px] ${dark ? 'text-sand/70' : 'text-mauve'}`}>
-          First cold start can take ~25–35s. Hang tight.
+        <Text className="font-semibold text-[13px]">Waking up Asha…</Text>
+        <Text className="text-[13px] text-mauve-text">
+          The hospital server was asleep. This can take up to a minute.
         </Text>
       </View>
     </View>

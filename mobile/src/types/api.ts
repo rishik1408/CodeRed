@@ -130,7 +130,7 @@ export interface Escalation {
   matched_triggers_json: string;
   summary: string;
   extracted_data_json: string;
-  status: 'OPEN' | 'CLAIMED' | 'RESOLVED' | string;
+  status: 'OPEN' | 'CLAIMED' | 'RESOLVED' | 'DEESCALATED' | string;
   assigned_staff: string;
   staff_notes: string;
   created_at: string;
@@ -148,8 +148,8 @@ export interface TurnResponse {
     reason: string;
     matched_triggers: string[];
   };
-  tool_calls?: Array<{ tool: string; result: Record<string, unknown> }>;
-  citations?: Array<{ kb_id: string; title: string; score: number }>;
+  tool_calls?: { tool: string; result: Record<string, unknown> }[];
+  citations?: { kb_id: string; title: string; score: number }[];
   escalation?: Escalation | null;
   slots?: Record<string, unknown>;
   verified?: boolean;
@@ -167,6 +167,7 @@ export interface JourneyDetailResponse {
   tool_calls: ToolCallRecord[];
   escalations: Escalation[];
   notifications: NotificationItem[];
+  audit_logs?: AuditLog[];
 }
 
 export interface Doctor {
@@ -208,7 +209,7 @@ export interface AnalyticsSummary {
   latency_budget_ms: number;
   channel_distribution: Record<string, number>;
   queue_bottlenecks: QueueStatus[];
-  no_show_risk_watch: Array<{
+  no_show_risk_watch: {
     appointment_id: string;
     patient_name: string;
     department: string;
@@ -216,7 +217,7 @@ export interface AnalyticsSummary {
     slot_time: string;
     status: string;
     no_show_risk: number;
-  }>;
+  }[];
 }
 
 export interface AuditLog {
@@ -244,6 +245,9 @@ export interface VoiceConfig {
   assistant_name?: string;
   gemini_live_configured?: boolean;
   gemini_live_voice?: string;
+  gemini_live_voices?: { voice_id: string; name: string }[];
+  presets?: { voice_id: string; name: string; accent?: string }[];
+  sarvam_speakers?: { speaker: string; name: string; gender?: string }[];
   elevenlabs_configured: boolean;
   sarvam_configured?: boolean;
   voice_id: string;
@@ -287,4 +291,44 @@ export interface SupervisorPatientDetailResponse {
   tool_calls: ToolCallRecord[];
   escalations: Escalation[];
   patient_escalations: Escalation[];
+  audit_logs?: AuditLog[];
+}
+
+export interface DeskQueueItem {
+  queue_id: string;
+  escalation_id: string;
+  journey_id: string;
+  patient_id?: string | null;
+  patient_name: string;
+  urgency: string;
+  reason: string;
+  assigned_by: string;
+  assigned_to: string;
+  status: 'WAITING' | 'IN_PROGRESS' | 'COMPLETED' | string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeskTakeoverResponse {
+  ok: boolean;
+  escalation: Escalation;
+  queue_item: DeskQueueItem;
+  desk_busy: boolean;
+  queue_position: number;
+}
+
+export interface EvalsLatest {
+  available: boolean;
+  results?: {
+    total: number;
+    passed: number;
+    pass_rate: number;
+    escalation_recall_pct: number;
+    escalation_precision_pct: number;
+    pii_leak_rate_pct: number;
+    mean_latency_ms: number;
+    p95_latency_ms: number;
+    by_category?: Record<string, { passed: number; total: number }>;
+  } | null;
 }

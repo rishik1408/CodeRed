@@ -1,542 +1,303 @@
-import React, { useRef, useState, type ComponentRef } from 'react';
+import React, { useState } from 'react';
+import { Linking, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { router } from 'expo-router';
 import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import * as Haptics from 'expo-haptics';
-import {
-  ChevronUp,
+  AudioLines,
+  Ear,
   MessageSquare,
   Mic,
   MicOff,
-  PhoneCall,
-  PhoneOff,
   RotateCcw,
   Send,
   ShieldCheck,
-  Sparkles,
   Volume2,
-  VolumeX,
-  X,
   Zap,
 } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { useShallow } from 'zustand/react/shallow';
 
-import { CoveLogo } from '@/components/CoveLogo';
-import { EmergencyBanner } from '@/components/EmergencyBanner';
-import { HeroVoiceOrb } from '@/components/HeroVoiceOrb';
+import { voiceAudio } from '@/audio/voiceSession';
 import { HexGridBackdrop } from '@/components/HexGridBackdrop';
-import { WakingUpBanner } from '@/components/WakingUpBanner';
-import { useAshaVoice } from '@/hooks/useAshaVoice';
-import { useWebRtcCall } from '@/hooks/useWebRtcCall';
-import { useAuthStore, type LanguagePref } from '@/store/useAuthStore';
+import { SignalOrb, type OrbState } from '@/components/SignalOrb';
+import { PatientBanners, PatientHeader } from '@/patient/PatientHeader';
+import { usePatientStore } from '@/patient/PatientSession';
+import { VoicePicker } from '@/patient/VoicePicker';
+import { usePatientSession } from '@/patient/context';
+import { LANGUAGES, QUICK_ASKS, VOICE_TEXT, activeLanguage } from '@/patient/strings';
+import { useAuthStore } from '@/store/useAuthStore';
+import { Button, CONTENT, Notice, Segmented, Text, tapFeedback } from '@/ui/kit';
 
-const QUICK_PROMPTS = [
-  'When is my appointment?',
-  'Check my lab report status',
-  'Fasting prep instructions',
-  'Book Orthopedics tomorrow 10:30 AM',
-];
+const NO_VOICE = 'Voice with Asha is available in the Android app. You can type to her in Chat.';
 
-const LANG_CYCLE: LanguagePref[] = ['auto', 'en', 'hi', 'kn'];
-
-export default function PatientVoiceScreen() {
+export default function TalkScreen() {
+  const session = usePatientSession();
   const user = useAuthStore((s) => s.user);
-  const preferredLanguage = useAuthStore((s) => s.preferredLanguage);
-  const setPreferredLanguage = useAuthStore((s) => s.setPreferredLanguage);
-  const voiceRepliesEnabled = useAuthStore((s) => s.voiceRepliesEnabled);
-  const setVoiceRepliesEnabled = useAuthStore((s) => s.setVoiceRepliesEnabled);
+  const language = useAuthStore((s) => s.preferredLanguage);
+  const { width, height } = useWindowDimensions();
+  const [pickVoice, setPickVoice] = useState(false);
+  const s = usePatientStore(
+    useShallow((st) => ({
+      live: st.live,
+      turn: st.turnVoice,
+      call: st.call.phase,
+      messages: st.messages,
+      thinking: st.thinking,
+      reading: st.readingAloud,
+      starting: st.starting,
+      startError: st.startError,
+      config: st.config,
+    }))
+  );
 
-  const {
-    journeyId,
-    journeyState,
-    orbStatus,
-    handsFreeEnabled,
-    isCallActive,
-    meteringLevel,
-    wsConnected,
-    messages,
-    interimTranscript,
-    activeEscalation,
-    incomingStaffCall,
-    dismissIncomingCall,
-    errorBanner,
-    voiceProviderLabel,
-    assistantName,
-    clearError,
-    handleOrbPress,
-    stopRecordingAndSend,
-    triggerBargeIn,
-    toggleHandsFree,
-    endVoiceCall,
-    sendTextTurn,
-    startFreshJourney,
-  } = useAshaVoice();
+  const usesLive = Boolean(s.config?.gemini_live_configured);
+  const phase = s.live.phase;
+  const liveOn = phase === 'live' || phase === 'connecting' || phase === 'reconnecting' || phase === 'held';
+  const micOn = liveOn || s.turn.phase !== 'off';
+  const connecting = phase === 'connecting' || s.turn.phase === 'starting';
+  const speaking = s.live.aiSpeaking || s.turn.phase === 'speaking' || s.reading;
+  const working =
+    s.thinking || s.starting || s.turn.phase === 'transcribing' || s.turn.phase === 'waiting';
+  const listening =
+    (phase === 'live' && !s.live.muted) || s.turn.phase === 'listening';
+  const orb: OrbState =
+    connecting || working || phase === 'reconnecting'
+      ? 'thinking'
+      : speaking
+        ? 'speaking'
+        : listening
+          ? 'listening'
+          : 'idle';
 
-  const firstName = user?.full_name?.split(' ')[0] || user?.full_name || 'Patient';
-
-  const patientCall = useWebRtcCall('patient');
-
-  const [inputText, setInputText] = useState('');
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
-
-  const latestMessage = messages[messages.length - 1];
-
-  const handleSendText = async () => {
-    const val = inputText.trim();
-    if (!val) return;
-    setInputText('');
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    await sendTextTurn(val);
-  };
-
-  const cycleLanguage = async () => {
-    const idx = LANG_CYCLE.indexOf(preferredLanguage);
-    const next = LANG_CYCLE[(idx + 1) % LANG_CYCLE.length];
-    await Haptics.selectionAsync();
-    await setPreferredLanguage(next);
-  };
+  const latest = s.messages[s.messages.length - 1]?.text ?? '';
+  const t = VOICE_TEXT[activeLanguage(language, latest)];
+  const onCall = s.call !== 'idle' && s.call !== 'error';
+  const pill = onCall
+    ? t.call
+    : phase === 'live' && s.live.muted
+      ? t.muted
+      : orb === 'speaking'
+        ? t.speaking
+        : orb === 'listening'
+          ? t.listening
+          : orb === 'thinking'
+            ? t.processing
+            : t.tap;
+  const status = connecting
+    ? t.connecting
+    : phase === 'reconnecting'
+      ? t.reconnecting
+      : phase === 'held'
+        ? t.held
+        : working
+          ? t.executing
+          : null;
+  const lastAsha = [...s.messages].reverse().find((m) => m.from === 'asha')?.text;
+  const lastYou = [...s.messages].reverse().find((m) => m.from === 'you')?.text;
+  const error = s.live.error ?? s.turn.error ?? s.startError;
+  const onSpeaker = s.live.route === 'speaker';
+  const orbSize = Math.round(Math.max(116, Math.min(200, width * 0.46, height * 0.23)));
+  const first = user?.full_name.split(' ')[0] ?? '';
+  const mode = usesLive
+    ? phase === 'live'
+      ? 'Asha Live · Duplex'
+      : phase === 'ready'
+        ? 'Asha Live · Ready'
+        : 'Asha Live'
+    : 'Asha';
 
   return (
-    <View className="flex-1 bg-alabaster">
-      <HexGridBackdrop variant="light" />
-      <SafeAreaView className="flex-1" edges={['top']}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          className="flex-1"
-        >
-          {/* Header Bar */}
-          <View className="px-4 pt-2 pb-3 flex-row items-center justify-between bg-white/95 border-b border-mauve/15">
-            <View className="flex-1">
-              <View className="flex-row items-center gap-2.5">
-                <CoveLogo theme="light" size="sm" showTagline={false} />
-                <View className="flex-row items-center gap-1 bg-emerald-50 border border-emerald/30 px-2 py-0.5 rounded-full">
-                  <ShieldCheck size={11} color="#10B981" />
-                  <Text className="text-[10px] font-bold text-emerald-700">
-                    {user?.patient_id || 'VERIFIED'}
-                  </Text>
-                </View>
-              </View>
-              <Text className="text-[11px] text-mauve mt-1">
-                {user?.full_name} · {wsConnected ? 'Live WS' : 'REST Sync'} ·{' '}
-                {journeyState.replace(/_/g, ' ')}
-              </Text>
-            </View>
-
-            <View className="flex-row items-center gap-1.5">
-              <Pressable
-                onPress={cycleLanguage}
-                className="px-2.5 py-1.5 rounded-xl bg-ivory border border-mauve/25"
-              >
-                <Text className="text-[11px] font-bold uppercase text-plum">
-                  {preferredLanguage}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  void setVoiceRepliesEnabled(!voiceRepliesEnabled);
-                }}
-                className="p-2 rounded-xl bg-ivory border border-mauve/25"
-              >
-                {voiceRepliesEnabled ? (
-                  <Volume2 size={16} color="#4C324B" />
-                ) : (
-                  <VolumeX size={16} color="#8A7385" />
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  void startFreshJourney();
-                }}
-                className="p-2 rounded-xl bg-ivory border border-mauve/25"
-              >
-                <RotateCcw size={16} color="#1B0B1E" />
-              </Pressable>
-            </View>
-          </View>
-
-          <WakingUpBanner />
-
-          {/* Incoming or Active 2-Way Live Voice Call from Hospital Staff */}
-          {(incomingStaffCall || patientCall.callState !== 'idle') && (
-            <View className="mx-4 mt-2 rounded-2xl bg-noir border-2 border-sand/60 p-3.5 shadow-md">
-              <View className="flex-row items-center gap-2.5">
-                <View
-                  className={`w-2.5 h-2.5 rounded-full ${
-                    patientCall.callState === 'connected'
-                      ? 'bg-emerald-400'
-                      : patientCall.callState === 'error'
-                      ? 'bg-rose-400'
-                      : 'bg-amber-400'
-                  }`}
-                />
-                <View className="flex-1">
-                  <Text className="text-sm font-bold text-alabaster">
-                    {patientCall.callState === 'connected'
-                      ? `Live 2-Way Call with ${incomingStaffCall?.staffName || 'Hospital Staff'}`
-                      : patientCall.callState === 'connecting'
-                      ? 'Connecting live audio…'
-                      : patientCall.callState === 'error'
-                      ? patientCall.errorMsg || 'Call connection failed'
-                      : `Incoming live call from ${incomingStaffCall?.staffName || 'Hospital Staff'}`}
-                  </Text>
-                  {patientCall.callState === 'idle' && incomingStaffCall && (
-                    <Text className="text-[11px] text-sand/90 mt-0.5">
-                      A hospital triage nurse / front-desk supervisor is calling you now — tap Answer Call to speak live.
-                    </Text>
-                  )}
-                </View>
-              </View>
-
-              <View className="flex-row items-center gap-2 mt-3">
-                {patientCall.callState === 'idle' && incomingStaffCall && (
-                  <>
-                    <Pressable
-                      onPress={() => {
-                        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                        void endVoiceCall();
-                        void patientCall.answerCall(incomingStaffCall.journeyId);
-                      }}
-                      className="flex-1 py-2 rounded-xl bg-emerald-600 flex-row items-center justify-center gap-1.5"
-                    >
-                      <PhoneCall size={14} color="#FFFFFF" />
-                      <Text className="text-xs font-bold text-white">Answer Call</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        dismissIncomingCall();
-                      }}
-                      className="px-4 py-2 rounded-xl bg-white/15 flex-row items-center justify-center gap-1.5"
-                    >
-                      <PhoneOff size={14} color="#FAF4EC" />
-                      <Text className="text-xs font-semibold text-alabaster">Decline</Text>
-                    </Pressable>
-                  </>
-                )}
-
-                {patientCall.callState !== 'idle' && (
-                  <>
-                    {patientCall.supportsNativeWebRtc && (
-                      <Pressable
-                        onPress={patientCall.toggleMute}
-                        className="flex-1 py-2 rounded-xl bg-white/15 flex-row items-center justify-center gap-1.5"
-                      >
-                        {patientCall.isMuted ? (
-                          <MicOff size={14} color="#FAF4EC" />
-                        ) : (
-                          <Mic size={14} color="#FAF4EC" />
-                        )}
-                        <Text className="text-xs font-semibold text-alabaster">
-                          {patientCall.isMuted ? 'Unmute' : 'Mute'}
-                        </Text>
-                      </Pressable>
-                    )}
-                    <Pressable
-                      onPress={() => {
-                        dismissIncomingCall();
-                        patientCall.endCall();
-                      }}
-                      className="flex-1 py-2 rounded-xl bg-rose-600 flex-row items-center justify-center gap-1.5"
-                    >
-                      <PhoneOff size={14} color="#FFFFFF" />
-                      <Text className="text-xs font-bold text-white">End Call</Text>
-                    </Pressable>
-                  </>
-                )}
-              </View>
-            </View>
-          )}
-
-          {/* Emergency Safety Banner */}
-          {activeEscalation && <EmergencyBanner escalation={activeEscalation} />}
-
-          {errorBanner && (
-            <Pressable
-              onPress={clearError}
-              className="mx-4 mt-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber/40 flex-row items-center justify-between"
-            >
-              <Text className="flex-1 text-xs font-medium text-amber-900">
-                {errorBanner}
-              </Text>
-              <X size={14} color="#92400E" />
-            </Pressable>
-          )}
-
-          {/* Main Voice Orb Canvas */}
-          <ScrollView
-            className="flex-1"
-            contentContainerClassName="flex-grow justify-between pb-3"
-          >
-            <View className="items-center justify-center pt-3">
-              {/* Subtle Provider Pill */}
-              <View className="flex-row items-center gap-2 mb-1 px-3 py-1 rounded-full bg-white border border-mauve/20 shadow-sm">
-                <ShieldCheck size={12} color="#2E7D5B" />
-                <Text className="text-[11px] font-semibold text-noir">
-                  {firstName}
-                </Text>
-                <Text className="text-[10px] font-mono text-plum">
-                  · {voiceProviderLabel}
-                </Text>
-              </View>
-
-              <HeroVoiceOrb
-                status={orbStatus}
-                meteringLevel={meteringLevel}
-                onPress={handleOrbPress}
-                darkStage={false}
-              />
-
-              <View className="flex-row flex-wrap items-center justify-center gap-2 mt-2">
-                <Pressable
-                  onPress={() => void toggleHandsFree()}
-                  className={`px-4 py-2 rounded-full border flex-row items-center gap-2 active:opacity-80 ${
-                    handsFreeEnabled
-                      ? 'bg-plum border-plum'
-                      : 'bg-white border-mauve/30'
-                  }`}
-                >
-                  <Sparkles size={13} color={handsFreeEnabled ? '#FAF4EC' : '#4C324B'} />
-                  <Text
-                    className={`text-xs font-bold ${
-                      handsFreeEnabled ? 'text-alabaster' : 'text-plum'
-                    }`}
-                  >
-                    {handsFreeEnabled ? 'Hands-Free: ON' : 'Hands-Free: OFF'}
-                  </Text>
-                </Pressable>
-
-                {orbStatus === 'listening' && (
-                  <Pressable
-                    onPress={() => void stopRecordingAndSend()}
-                    className="px-4 py-2 rounded-full bg-emerald flex-row items-center gap-1.5 active:opacity-85"
-                  >
-                    <Send size={13} color="#FFFFFF" />
-                    <Text className="text-xs font-bold text-white">Send</Text>
-                  </Pressable>
-                )}
-
-                {orbStatus === 'speaking' && (
-                  <Pressable
-                    onPress={() => void triggerBargeIn()}
-                    className="px-4 py-2 rounded-full bg-crimson flex-row items-center gap-1.5 active:opacity-85"
-                  >
-                    <Zap size={13} color="#FFFFFF" />
-                    <Text className="text-xs font-bold text-white">Interrupt</Text>
-                  </Pressable>
-                )}
-
-                {(isCallActive || handsFreeEnabled) && (
-                  <Pressable
-                    onPress={() => void endVoiceCall()}
-                    className="px-4 py-2 rounded-full bg-crimson/10 border border-crimson/35 flex-row items-center gap-1.5 active:opacity-80"
-                  >
-                    <PhoneOff size={13} color="#D9383A" />
-                    <Text className="text-xs font-bold text-crimson">
-                      End Call
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
-
-              {/* Quick Suggestions */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerClassName="px-4 gap-2 mt-3"
-              >
-                {QUICK_PROMPTS.map((prompt) => (
-                  <Pressable
-                    key={prompt}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      void sendTextTurn(prompt);
-                    }}
-                    className="px-3.5 py-2 rounded-full bg-white border border-mauve/25 shadow-sm active:bg-ivory"
-                  >
-                    <Text className="text-xs font-medium text-noir">{prompt}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </View>
-
-            {/* Latest Turn Preview Card + Slide-up Transcript Trigger */}
-            <View className="px-4 mt-4">
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setDrawerOpen(true);
-                }}
-                className="bg-white rounded-3xl border border-mauve/20 p-4 shadow-sm"
-              >
-                <View className="flex-row items-center justify-between mb-1.5">
-                  <View className="flex-row items-center gap-1.5">
-                    <Sparkles size={13} color="#4C324B" />
-                    <Text className="text-[11px] font-bold uppercase tracking-wider text-plum">
-                      {latestMessage?.speaker === 'patient'
-                        ? 'You asked'
-                        : 'Asha · Live Transcript'}
-                    </Text>
-                  </View>
-                  <View className="flex-row items-center gap-1 bg-ivory px-2.5 py-1 rounded-full">
-                    <MessageSquare size={11} color="#4C324B" />
-                    <Text className="text-[11px] font-semibold text-plum">
-                      {messages.length} turns
-                    </Text>
-                    <ChevronUp size={12} color="#4C324B" />
-                  </View>
-                </View>
-
-                <Text className="text-sm text-noir leading-5" numberOfLines={4}>
-                  {interimTranscript
-                    ? `“${interimTranscript}…”`
-                    : latestMessage?.text ||
-                      'Tap the orb above to start speaking with Asha, or open the chat drawer to type.'}
-                </Text>
-
-                {latestMessage?.citations && latestMessage.citations.length > 0 && (
-                  <View className="mt-2 flex-row flex-wrap gap-1.5">
-                    {latestMessage.citations.map((c) => (
-                      <View
-                        key={c.kb_id}
-                        className="px-2 py-0.5 rounded-full bg-ivory border border-plum/20"
-                      >
-                        <Text className="text-[10px] font-semibold text-plum">
-                          {c.kb_id} · {c.title}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                )}
-              </Pressable>
-            </View>
-          </ScrollView>
-
-          {/* Compact Text Chat Bar */}
-          <View className="px-4 py-2.5 bg-white border-t border-mauve/15 flex-row items-center gap-2">
-            <Pressable
-              onPress={() => setDrawerOpen(true)}
-              className="p-2.5 rounded-xl bg-ivory border border-mauve/20"
-            >
-              <MessageSquare size={18} color="#4C324B" />
-            </Pressable>
-            <TextInput
-              value={inputText}
-              onChangeText={setInputText}
-              onSubmitEditing={handleSendText}
-              placeholder="Or type to Asha (EN / HI)…"
-              placeholderTextColor="#8A7385"
-              returnKeyType="send"
-              className="flex-1 bg-alabaster border border-mauve/25 rounded-2xl px-3.5 py-2.5 text-sm text-noir"
-            />
-            <Pressable
-              onPress={handleSendText}
-              className="p-2.5 rounded-2xl bg-plum active:opacity-85"
-            >
-              <Send size={18} color="#FFFFFF" />
-            </Pressable>
-          </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-
-      {/* Full Slide-Up Bilingual Transcript Modal */}
-      <Modal
-        visible={drawerOpen}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setDrawerOpen(false)}
+    <View className="flex-1 bg-ivory">
+      <HexGridBackdrop />
+      <PatientHeader />
+      <PatientBanners />
+      <ScrollView
+        className="flex-1"
+        contentContainerClassName={`${CONTENT} grow gap-3 px-4 py-4`}
       >
-        <SafeAreaView className="flex-1 bg-alabaster">
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            className="flex-1"
-          >
-            <View className="px-5 py-3.5 bg-white border-b border-mauve/20 flex-row items-center justify-between">
-              <View>
-                <Text className="text-base font-bold text-noir">
-                  Conversation Transcript
-                </Text>
-                <Text className="text-xs text-mauve">
-                  Journey {journeyId || 'Initializing'} · Zero-Repeat Verified
+        <View className="grow overflow-hidden rounded-3xl bg-noir-elevated">
+          <View className="absolute inset-0">
+            <Svg width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="stage" x1="0" y1="0" x2="1" y2="1">
+                  <Stop offset="0" stopColor="#1B0B1E" />
+                  <Stop offset="0.5" stopColor="#28152B" />
+                  <Stop offset="1" stopColor="#4C324B" />
+                </LinearGradient>
+              </Defs>
+              <Rect width="100%" height="100%" fill="url(#stage)" />
+            </Svg>
+          </View>
+
+          <View className="grow items-center justify-between gap-4 p-4">
+            <View className="w-full gap-3">
+              <View className="flex-row items-center justify-between gap-2">
+                <View className="shrink flex-row items-center gap-1.5">
+                  <ShieldCheck size={14} color="#7FC8A6" />
+                  <Text
+                    numberOfLines={1}
+                    accessibilityLabel={`Verified profile: ${first}`}
+                    className="shrink font-mono text-[12px] text-sand"
+                  >
+                    {width < 350 ? first : `Verified: ${first}`}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    tapFeedback();
+                    setPickVoice(true);
+                  }}
+                  disabled={!usesLive}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Choose Asha's voice"
+                  className="flex-row items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 active:opacity-70"
+                >
+                  {usesLive ? <AudioLines size={13} color="#E6C8B2" /> : null}
+                  <Text className="font-mono text-[12px] text-ivory">{mode}</Text>
+                </Pressable>
+              </View>
+              <Segmented
+                dark
+                label="Voice language"
+                options={LANGUAGES}
+                value={language}
+                onChange={(id) => void session.setLanguage(id)}
+              />
+            </View>
+
+            <View className="items-center">
+              <SignalOrb
+                state={orb}
+                level={Math.min(1, Math.max(s.live.micEnergy, s.turn.micEnergy) * 4)}
+                size={orbSize}
+                disabled={onCall}
+                accessibilityLabel={micOn ? 'Turn microphone off' : 'Speak with Asha'}
+                onPress={() => {
+                  tapFeedback();
+                  void session.toggleMic();
+                }}
+              />
+              <View
+                className={`-mt-3 flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 ${
+                  orb === 'listening' ? 'bg-alert' : orb === 'speaking' ? 'bg-sand' : 'bg-white'
+                }`}
+              >
+                <Mic size={13} color={orb === 'listening' ? '#FFFFFF' : '#4C324B'} />
+                <Text
+                  accessibilityLiveRegion="polite"
+                  className={`font-semibold text-[13px] ${orb === 'listening' ? 'text-white' : 'text-plum'}`}
+                >
+                  {pill}
                 </Text>
               </View>
-              <Pressable
-                onPress={() => setDrawerOpen(false)}
-                className="p-2 rounded-full bg-ivory"
-              >
-                <X size={18} color="#1B0B1E" />
-              </Pressable>
             </View>
 
-            <ScrollView
-              ref={scrollRef}
-              onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-              keyboardShouldPersistTaps="handled"
-              className="flex-1 px-4"
-              contentContainerClassName="py-4 gap-3"
-            >
-              {messages.map((m) => {
-                const isPatient = m.speaker === 'patient';
-                return (
-                  <View
-                    key={m.id}
-                    className={`max-w-[85%] rounded-2xl px-4 py-3 ${
-                      isPatient
-                        ? 'self-end bg-noir'
-                        : 'self-start bg-white border border-mauve/20 shadow-sm'
-                    }`}
-                  >
-                    <Text
-                      className={`text-[10px] font-bold uppercase tracking-wider mb-1 ${
-                        isPatient ? 'text-sand/80' : 'text-plum'
-                      }`}
-                    >
-                      {isPatient ? 'You' : 'Asha'}
-                      {m.latencyMs ? ` · ${Math.round(m.latencyMs)}ms` : ''}
-                    </Text>
-                    <Text
-                      className={`text-sm leading-5 ${
-                        isPatient ? 'text-alabaster' : 'text-noir'
-                      }`}
-                    >
-                      {m.text}
-                    </Text>
-                  </View>
-                );
-              })}
-            </ScrollView>
+            <View className="w-full items-center gap-2">
+              {micOn && lastYou ? (
+                <Text numberOfLines={2} className="text-center text-[13px] text-sand">
+                  “{lastYou}”
+                </Text>
+              ) : null}
+              <Text
+                numberOfLines={6}
+                className={`max-w-[560px] text-center text-[15px] leading-6 ${
+                  status ? 'font-medium text-sand' : 'text-ivory'
+                }`}
+              >
+                {status ?? lastAsha ?? ''}
+              </Text>
+            </View>
 
-            <View className="px-4 py-3 bg-white border-t border-mauve/20 flex-row items-center gap-2">
-              <TextInput
-                value={inputText}
-                onChangeText={setInputText}
-                onSubmitEditing={handleSendText}
-                placeholder="Message Asha in English or Hinglish…"
-                placeholderTextColor="#8A7385"
-                returnKeyType="send"
-                className="flex-1 bg-alabaster border border-mauve/25 rounded-2xl px-3.5 py-2.5 text-sm text-noir"
+            <View className="w-full flex-row flex-wrap items-center justify-center gap-2">
+              {speaking ? (
+                <Button size="sm" tone="danger" icon={Zap} label="Interrupt" onPress={() => session.interrupt()} />
+              ) : null}
+              {s.turn.phase === 'listening' ? (
+                <Button size="sm" tone="success" icon={Send} label="Send Now" onPress={() => session.sendSpeechNow()} />
+              ) : null}
+              {phase === 'live' ? (
+                <>
+                  <Button
+                    size="sm"
+                    tone={s.live.muted ? 'sand' : 'glass'}
+                    icon={s.live.muted ? Mic : MicOff}
+                    label={s.live.muted ? 'Unmute' : 'Mute'}
+                    onPress={() => session.toggleMute()}
+                  />
+                  <Button
+                    size="sm"
+                    tone="glass"
+                    icon={onSpeaker ? Ear : Volume2}
+                    label={onSpeaker ? 'Earpiece' : 'Speaker'}
+                    onPress={() => session.setSpeaker(!onSpeaker)}
+                  />
+                </>
+              ) : null}
+              {micOn ? (
+                <Button size="sm" tone="danger" icon={MicOff} label="End" accessibilityLabel="End voice conversation" onPress={() => void session.toggleMic()} />
+              ) : (
+                <>
+                  <Button
+                    size="sm"
+                    tone="glass"
+                    icon={RotateCcw}
+                    label="New Voice Call"
+                    disabled={s.starting}
+                    onPress={() => void session.newJourney()}
+                  />
+                  <Button
+                    size="sm"
+                    tone="glass"
+                    icon={MessageSquare}
+                    label="Text Chat"
+                    onPress={() => router.navigate('/(patient)/chat')}
+                  />
+                </>
+              )}
+            </View>
+          </View>
+        </View>
+
+        {error ? (
+          <Notice
+            tone="error"
+            text={error}
+            onClose={s.startError ? undefined : () => session.dismissVoiceError()}
+            action={
+              s.startError
+                ? { label: 'Try again', onPress: () => void session.newJourney() }
+                : /Settings/.test(error)
+                  ? { label: 'Open', onPress: () => void Linking.openSettings() }
+                  : undefined
+            }
+          />
+        ) : null}
+        {!voiceAudio.supported ? <Notice tone="info" text={NO_VOICE} /> : null}
+
+        {!micOn ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            className="-mx-4 grow-0"
+            contentContainerClassName="gap-2 px-4"
+          >
+            {QUICK_ASKS.map((ask) => (
+              <Button
+                key={ask.label}
+                size="sm"
+                tone="ghost"
+                label={ask.label}
+                disabled={s.thinking}
+                onPress={() => {
+                  router.navigate('/(patient)/chat');
+                  void session.sendText(ask.text);
+                }}
               />
-              <Pressable
-                onPress={handleSendText}
-                className="p-2.5 rounded-2xl bg-plum active:opacity-85"
-              >
-                <Send size={18} color="#FFFFFF" />
-              </Pressable>
-            </View>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </Modal>
+            ))}
+          </ScrollView>
+        ) : null}
+      </ScrollView>
+      <VoicePicker open={pickVoice} onClose={() => setPickVoice(false)} />
     </View>
   );
 }

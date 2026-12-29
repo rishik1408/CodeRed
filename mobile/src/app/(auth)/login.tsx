@@ -1,346 +1,231 @@
 import React, { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { router, useLocalSearchParams, type Href } from 'expo-router';
-import {
-  Calendar,
-  Lock,
-  Mail,
-  Phone,
-  ShieldCheck,
-  Stethoscope,
-  User,
-} from 'lucide-react-native';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft, ArrowRight } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { coveApi } from '@/api/client';
 import { CoveLogo } from '@/components/CoveLogo';
 import { HexGridBackdrop } from '@/components/HexGridBackdrop';
 import { WakingUpBanner } from '@/components/WakingUpBanner';
+import { DEMO_PASSWORD } from '@/constants/theme';
+import { errorText } from '@/lib';
+import { ROLE_TITLE } from '@/staff/StaffHeader';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { AuthUser } from '@/types/api';
+import type { AuthResponse } from '@/types/api';
+import { Badge, Button, CONTENT, Card, Field, IconButton, Kicker, Notice, Segmented, Text } from '@/ui/kit';
+
+type Portal = 'patient' | 'staff';
 
 export default function LoginScreen() {
-  const { mode: initialPortalParam } = useLocalSearchParams<{ mode?: string }>();
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const signedIn = useAuthStore((s) => s.user != null);
   const setSession = useAuthStore((s) => s.setSession);
-
-  const [portalRole, setPortalRole] = useState<'patient' | 'supervisor'>(
-    initialPortalParam === 'supervisor' ? 'supervisor' : 'patient'
-  );
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [dob, setDob] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [portal, setPortal] = useState<Portal>(params.mode === 'supervisor' ? 'staff' : 'patient');
+  const [tab, setTab] = useState<'login' | 'register'>('login');
+  const [form, setForm] = useState({ name: '', phone: '', dob: '', email: '', password: '' });
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const switchRole = (role: 'patient' | 'supervisor') => {
-    void Haptics.selectionAsync();
-    setPortalRole(role);
+  const demo = useQuery({ queryKey: ['demo-accounts'], queryFn: coveApi.demoAccounts, staleTime: Infinity });
+  const accounts = (demo.data?.accounts ?? []).filter((a) =>
+    portal === 'patient'
+      ? a.role === 'patient'
+      : a.role !== 'patient' && (a.role !== 'staff' || a.email.toLowerCase().endsWith('@covesupervisor.in'))
+  );
+  const registering = portal === 'patient' && tab === 'register';
+  const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
+
+  if (signedIn) return <Redirect href="/" />;
+
+  const signIn = async (id: string, call: () => Promise<AuthResponse>) => {
     setError(null);
-    if (role === 'supervisor') {
-      setMode('login');
-    }
-  };
-
-  const routeForUser = (user: AuthUser) => {
-    if (user.role === 'patient') {
-      router.replace('/(patient)');
-    } else {
-      router.replace('/(supervisor)');
-    }
-  };
-
-  const handleSubmit = async () => {
-    setError(null);
-    if (!email.trim() || !password) {
-      setError('Please enter your email and password.');
-      return;
-    }
-    if (portalRole === 'patient' && mode === 'register') {
-      if (!fullName.trim() || !phone.trim() || !dob.trim()) {
-        setError('Please enter your full name, 10-digit phone number, and date of birth.');
-        return;
-      }
-    }
-
-    setLoading(true);
+    setBusy(id);
     try {
-      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      const res =
-        portalRole === 'patient' && mode === 'register'
-          ? await coveApi.register({
-              full_name: fullName.trim(),
-              phone: phone.trim(),
-              dob: dob.trim(),
-              email: email.trim(),
-              password,
-              preferred_language: 'en',
-            })
-          : await coveApi.login(email.trim(), password);
-
-      // Enforce portal role separation
-      if (portalRole === 'supervisor' && res.user.role === 'patient') {
-        setError('This account is a Patient account. Please switch to Patient Portal.');
-        setLoading(false);
-        return;
+      const res = await call();
+      const patient = res.user.role === 'patient';
+      if (patient !== (portal === 'patient')) {
+        throw new Error(
+          patient
+            ? 'This is a patient account. Switch to Patient above to sign in.'
+            : 'This is a staff account. Switch to Staff above to sign in.'
+        );
       }
-      if (portalRole === 'patient' && res.user.role !== 'patient') {
-        setError('This account is a Staff/Supervisor account. Please switch to Supervisor Sign In.');
-        setLoading(false);
-        return;
-      }
-
       await setSession(res.token, res.user);
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      routeForUser(res.user);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     } catch (err) {
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setError(err instanceof Error ? err.message : 'Authentication failed');
-    } finally {
-      setLoading(false);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => undefined);
+      setError(errorText(err));
+      setBusy(null);
     }
+  };
+
+  const submit = () => {
+    const email = form.email.trim();
+    if (!email || !form.password) return setError('Enter your email and password.');
+    if (!registering) return void signIn('form', () => coveApi.login(email, form.password));
+    const phone = form.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+    if (!form.name.trim()) return setError('Enter your full name.');
+    if (phone.length !== 10) return setError('Enter your 10-digit phone number.');
+    if (!form.dob.trim()) return setError('Enter your date of birth.');
+    if (form.password.length < 6) return setError('Choose a password of at least 6 characters.');
+    void signIn('form', () =>
+      coveApi.register({
+        full_name: form.name.trim(),
+        phone,
+        dob: form.dob.trim(),
+        email,
+        password: form.password,
+        preferred_language: 'en',
+      })
+    );
   };
 
   return (
     <View className="flex-1 bg-ivory">
-      <HexGridBackdrop variant="light" />
+      <StatusBar style="dark" />
+      <HexGridBackdrop />
       <SafeAreaView className="flex-1">
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          className="flex-1"
-        >
-          {/* Announcement Strip matching website */}
-          <Pressable
-            onPress={() => router.replace('/landing' as Href)}
-            className="border-b border-mauve/25 bg-white/80 px-4 py-2 flex-row items-center justify-center gap-2"
-          >
-            <Text className="text-[11px] text-plum font-medium">
-              <Text className="font-bold text-noir">Introducing Cove</Text> — Answers every hospital call, day and night.
-            </Text>
-          </Pressable>
-
+        <KeyboardAvoidingView behavior={Platform.OS === 'web' ? undefined : 'padding'} className="flex-1">
           <ScrollView
             className="flex-1"
-            contentContainerClassName="flex-grow justify-center px-5 py-6"
+            contentContainerClassName={`${CONTENT} max-w-[520px] grow gap-5 px-5 pb-10 pt-3`}
             keyboardShouldPersistTaps="handled"
           >
-            {/* Official Cove Brand Header */}
-            <View className="items-center mb-6">
-              <CoveLogo theme="light" size="lg" showTagline showEthos />
-              <Text className="mt-3 text-xs text-mauve text-center leading-5 px-4">
-                ArogyaCare Multispecialty Hospital · Voice-First AI Receptionist
-              </Text>
+            <View className="flex-row items-center justify-between">
+              <IconButton
+                icon={ArrowLeft}
+                label="Back"
+                onPress={() => (router.canGoBack() ? router.back() : router.replace('/landing'))}
+              />
+              <CoveLogo theme="light" size="sm" />
+              <View className="w-11" />
             </View>
 
+            <View>
+              <Kicker>Cove Access</Kicker>
+              <Text accessibilityRole="header" className="mt-1 font-display-bold text-[27px] leading-9">
+                {portal === 'patient' ? 'Patient Voice Portal' : 'Operations & Triage Console'}
+              </Text>
+            </View>
             <WakingUpBanner />
 
-            {/* Role Selector (Patient vs Supervisor) */}
-            <View className="flex-row bg-white p-1.5 rounded-2xl border border-mauve/25 mb-4 shadow-sm">
-              <Pressable
-                onPress={() => switchRole('patient')}
-                className={`flex-1 py-2.5 rounded-xl flex-row items-center justify-center gap-2 ${
-                  portalRole === 'patient' ? 'bg-plum' : 'bg-transparent'
-                }`}
-              >
-                <User size={14} color={portalRole === 'patient' ? '#FAF4EC' : '#4C324B'} />
-                <Text
-                  className={`text-xs font-bold ${
-                    portalRole === 'patient' ? 'text-ivory' : 'text-plum'
-                  }`}
-                >
-                  Patient Portal
-                </Text>
-              </Pressable>
+            <Segmented
+              label="Portal"
+              value={portal}
+              onChange={(next) => {
+                setPortal(next);
+                setTab('login');
+                setError(null);
+              }}
+              options={[
+                { id: 'patient', label: 'Patient' },
+                { id: 'staff', label: 'Staff & Supervisor' },
+              ]}
+            />
 
-              <Pressable
-                onPress={() => switchRole('supervisor')}
-                className={`flex-1 py-2.5 rounded-xl flex-row items-center justify-center gap-2 ${
-                  portalRole === 'supervisor' ? 'bg-plum' : 'bg-transparent'
-                }`}
-              >
-                <Stethoscope
-                  size={14}
-                  color={portalRole === 'supervisor' ? '#FAF4EC' : '#4C324B'}
+            <Card className="gap-4">
+              {portal === 'patient' ? (
+                <Segmented
+                  label="Sign in or register"
+                  value={tab}
+                  onChange={(next) => {
+                    setTab(next);
+                    setError(null);
+                  }}
+                  options={[
+                    { id: 'login', label: 'Sign In' },
+                    { id: 'register', label: 'New Patient' },
+                  ]}
                 />
-                <Text
-                  className={`text-xs font-bold ${
-                    portalRole === 'supervisor' ? 'text-ivory' : 'text-plum'
-                  }`}
-                >
-                  Supervisor / Staff
-                </Text>
-              </Pressable>
-            </View>
+              ) : null}
+              {registering ? (
+                <>
+                  <Field
+                    label="Full name"
+                    value={form.name}
+                    onChangeText={set('name')}
+                    placeholder="e.g. Meera Krishnan"
+                    autoComplete="name"
+                    autoCapitalize="words"
+                  />
+                  <Field
+                    label="Phone"
+                    value={form.phone}
+                    onChangeText={set('phone')}
+                    placeholder="98XXXXXXXX"
+                    keyboardType="phone-pad"
+                    autoComplete="tel"
+                  />
+                  <Field
+                    label="Date of birth"
+                    value={form.dob}
+                    onChangeText={set('dob')}
+                    placeholder="DD/MM/YYYY"
+                    keyboardType="numbers-and-punctuation"
+                  />
+                </>
+              ) : null}
+              <Field
+                label="Email"
+                value={form.email}
+                onChangeText={set('email')}
+                placeholder="name@example.com"
+                keyboardType="email-address"
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <Field
+                label="Password"
+                value={form.password}
+                onChangeText={set('password')}
+                secureTextEntry
+                autoComplete={registering ? 'new-password' : 'current-password'}
+                autoCapitalize="none"
+                returnKeyType="go"
+                onSubmitEditing={submit}
+              />
+              {error ? <Notice tone="error" text={error} /> : null}
+              <Button
+                label={registering ? 'Create Patient Account' : 'Continue to Cove'}
+                busy={busy === 'form'}
+                disabled={busy != null}
+                onPress={submit}
+              />
+            </Card>
 
-            {/* Crisp White Editorial Auth Card */}
-            <View className="rounded-3xl bg-white border border-mauve/25 p-5 shadow-sm">
-              {portalRole === 'patient' ? (
-                /* Patient has BOTH Sign In and Sign Up */
-                <View className="flex-row bg-ivory p-1 rounded-2xl border border-mauve/20 mb-5">
+            {!registering && accounts.length ? (
+              <View className="gap-2">
+                <Kicker>One-tap demo access</Kicker>
+                {accounts.map((a) => (
                   <Pressable
-                    onPress={() => {
-                      setMode('login');
-                      setError(null);
-                    }}
-                    className={`flex-1 py-2.5 rounded-xl items-center ${
-                      mode === 'login' ? 'bg-plum' : 'bg-transparent'
-                    }`}
+                    key={a.email}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Sign in as ${a.full_name}`}
+                    disabled={busy != null}
+                    onPress={() => void signIn(a.email, () => coveApi.login(a.email, DEMO_PASSWORD))}
+                    className="min-h-[60px] flex-row items-center gap-3 rounded-xl border border-mauve/20 bg-white px-4 py-2.5 active:opacity-70"
                   >
-                    <Text
-                      className={`text-xs font-bold ${
-                        mode === 'login' ? 'text-ivory' : 'text-mauve'
-                      }`}
-                    >
-                      Sign In
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      setMode('register');
-                      setError(null);
-                    }}
-                    className={`flex-1 py-2.5 rounded-xl items-center ${
-                      mode === 'register' ? 'bg-plum' : 'bg-transparent'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-bold ${
-                        mode === 'register' ? 'text-ivory' : 'text-mauve'
-                      }`}
-                    >
-                      Sign Up
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : (
-                /* Supervisor has ONLY Sign In */
-                <View className="mb-4 pb-3 border-b border-mauve/15">
-                  <Text className="text-base font-bold text-noir">
-                    Supervisor &amp; Staff Sign In
-                  </Text>
-                  <Text className="text-xs text-mauve mt-0.5">
-                    Authorized hospital operations &amp; triage personnel only.
-                  </Text>
-                </View>
-              )}
-
-              {portalRole === 'patient' && mode === 'register' && (
-                <View className="gap-3 mb-3">
-                  <View className="flex-row items-center bg-ivory border border-mauve/30 rounded-xl px-3.5 py-3 gap-2.5">
-                    <User size={16} color="#4C324B" />
-                    <TextInput
-                      value={fullName}
-                      onChangeText={setFullName}
-                      placeholder="Full Name"
-                      placeholderTextColor="#8A6C86"
-                      className="flex-1 text-sm text-noir"
+                    <View className="flex-1">
+                      <Text className="font-semibold text-[14px]">{a.full_name}</Text>
+                      <Text numberOfLines={1} className="font-mono text-[11px] text-mauve-text">
+                        {busy === a.email ? 'Signing in…' : a.email}
+                      </Text>
+                    </View>
+                    <Badge
+                      label={ROLE_TITLE[a.role] ?? 'Patient'}
+                      tone={a.role === 'nurse' ? 'urgent' : a.role === 'patient' ? 'success' : 'neutral'}
+                      className="self-center"
                     />
-                  </View>
-                  <View className="flex-row gap-2.5">
-                    <View className="flex-1 flex-row items-center bg-ivory border border-mauve/30 rounded-xl px-3 py-3 gap-2">
-                      <Phone size={15} color="#4C324B" />
-                      <TextInput
-                        value={phone}
-                        onChangeText={setPhone}
-                        placeholder="10-digit Phone"
-                        placeholderTextColor="#8A6C86"
-                        keyboardType="phone-pad"
-                        className="flex-1 text-sm text-noir"
-                      />
-                    </View>
-                    <View className="flex-1 flex-row items-center bg-ivory border border-mauve/30 rounded-xl px-3 py-3 gap-2">
-                      <Calendar size={15} color="#4C324B" />
-                      <TextInput
-                        value={dob}
-                        onChangeText={setDob}
-                        placeholder="DOB DD/MM/YYYY"
-                        placeholderTextColor="#8A6C86"
-                        className="flex-1 text-sm text-noir"
-                      />
-                    </View>
-                  </View>
-                </View>
-              )}
-
-              <View className="gap-3">
-                <View className="flex-row items-center bg-ivory border border-mauve/30 rounded-xl px-3.5 py-3 gap-2.5">
-                  <Mail size={16} color="#4C324B" />
-                  <TextInput
-                    value={email}
-                    onChangeText={setEmail}
-                    placeholder={
-                      portalRole === 'patient'
-                        ? 'Patient email address'
-                        : 'Staff email (@covehospital.in)'
-                    }
-                    placeholderTextColor="#8A6C86"
-                    autoCapitalize="none"
-                    keyboardType="email-address"
-                    className="flex-1 text-sm text-noir"
-                  />
-                </View>
-
-                <View className="flex-row items-center bg-ivory border border-mauve/30 rounded-xl px-3.5 py-3 gap-2.5">
-                  <Lock size={16} color="#4C324B" />
-                  <TextInput
-                    value={password}
-                    onChangeText={setPassword}
-                    placeholder="Password"
-                    placeholderTextColor="#8A6C86"
-                    secureTextEntry
-                    className="flex-1 text-sm text-noir"
-                  />
-                </View>
+                    <ArrowRight size={16} color="#4C324B" />
+                  </Pressable>
+                ))}
               </View>
-
-              {error && (
-                <View className="mt-3 rounded-xl bg-crimson/10 border border-crimson/35 px-3.5 py-2.5">
-                  <Text className="text-xs font-medium text-crimson">{error}</Text>
-                </View>
-              )}
-
-              <Pressable
-                onPress={handleSubmit}
-                disabled={loading}
-                className="mt-5 bg-plum active:opacity-90 rounded-2xl py-3.5 items-center justify-center flex-row gap-2 shadow-sm"
-              >
-                {loading ? (
-                  <ActivityIndicator size="small" color="#FAF4EC" />
-                ) : (
-                  <ShieldCheck size={17} color="#FAF4EC" />
-                )}
-                <Text className="text-sm font-bold text-ivory">
-                  {loading
-                    ? 'Please wait…'
-                    : portalRole === 'supervisor'
-                    ? 'Sign In to Ops Console'
-                    : mode === 'register'
-                    ? 'Sign Up & Enter Voice Portal'
-                    : 'Sign In to Voice Portal'}
-                </Text>
-              </Pressable>
-            </View>
-
-            <Pressable
-              onPress={() => router.replace('/landing' as Href)}
-              className="mt-5 items-center py-2"
-            >
-              <Text className="text-xs font-semibold text-plum">
-                ← Back to Cove Overview
-              </Text>
-            </Pressable>
+            ) : null}
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>

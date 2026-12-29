@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'in.arogyacare'
+version = '1.0.0'
+
+android {
+  namespace "cove.audio"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
