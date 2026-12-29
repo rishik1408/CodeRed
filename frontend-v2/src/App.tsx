@@ -579,9 +579,13 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     [enqueueTts]
   )
 
+  const stopMicOnConversationEndRef = useRef<(nextStatus?: 'idle' | 'escalated') => void>(() => {})
+
   // Handle incoming backend turn response
   const handleProcessBackendTurnResponse = (res: TurnResponse, alreadyStreamedChunks = false) => {
     const isEscalation = Boolean(res.escalation)
+    const isConversationOver =
+      isEscalation || res.state === 'COMPLETED' || res.state === 'ESCALATED_TO_HUMAN'
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
     setJourneyData((prev) => {
@@ -618,6 +622,9 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
 
     if (isEscalation) {
       setIsSafetyDrawerOpen(true)
+    }
+    if (isConversationOver) {
+      stopMicOnConversationEndRef.current(isEscalation || res.state === 'ESCALATED_TO_HUMAN' ? 'escalated' : 'idle')
     }
   }
 
@@ -1062,10 +1069,25 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           }
         }
         const jState = (payload.journey as { current_state?: string } | undefined)?.current_state
+        const isClosingSpeech =
+          /\b(goodbye|bye for now|have a great day|have a wonderful day|take care,?\s*bye|ending (?:the|this) call)\b|अलविदा|ವಿದಾಯ/i.test(
+            outTxt
+          )
+        const isConversationOver =
+          jState === 'COMPLETED' || jState === 'ESCALATED_TO_HUMAN' || isClosingSpeech
+        if (isConversationOver) {
+          setTimeout(() => {
+            stopMicOnConversationEndRef.current(jState === 'ESCALATED_TO_HUMAN' ? 'escalated' : 'idle')
+          }, 0)
+        }
         return {
           ...prev,
           activeStageId: jState ? mapBackendStateToCoveStage(jState) : prev.activeStageId,
-          turnStatus: 'listening',
+          turnStatus: isConversationOver
+            ? jState === 'ESCALATED_TO_HUMAN'
+              ? 'escalated'
+              : 'idle'
+            : 'listening',
           measuredLatencyMs: latency ?? prev.measuredLatencyMs,
           dialogue: nextDialogue,
         }
@@ -1123,6 +1145,9 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     },
     onEscalation: (esc) => {
       setIsSafetyDrawerOpen(true)
+      setTimeout(() => {
+        stopMicOnConversationEndRef.current('escalated')
+      }, 0)
       setJourneyData((prev) => ({
         ...prev,
         activeStageId: 'HUMAN_TRIAGE_ESCALATION',
@@ -1232,6 +1257,22 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       }
     }
   }
+
+  const stopMicOnConversationEnd = useCallback(
+    (nextStatus: 'idle' | 'escalated' = 'idle') => {
+      if (geminiLive.isMicStreaming || geminiLive.isLiveConnected) {
+        geminiLive.pauseMic()
+      }
+      stopListening()
+      setIsLiveMicActive(false)
+      setJourneyData((prev) => ({
+        ...prev,
+        turnStatus: nextStatus === 'escalated' ? 'escalated' : 'idle',
+      }))
+    },
+    [geminiLive, stopListening]
+  )
+  stopMicOnConversationEndRef.current = stopMicOnConversationEnd
 
   // Close live mic / hands-free cleanly if user closes or navigates away from the tab
   useEffect(() => {

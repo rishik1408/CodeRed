@@ -81,6 +81,7 @@ export function useAshaVoice() {
   const journeyIdRef = useRef<string | null>(null);
   const hasStartedCurrentPlaybackRef = useRef(false);
   const playbackSessionRef = useRef(0);
+  const geminiLiveStopMicRef = useRef<(() => Promise<void>) | null>(null);
 
   const geminiLive = useGeminiLiveMobile({
     ttsEnabled: voiceRepliesEnabled,
@@ -102,6 +103,17 @@ export function useAshaVoice() {
       setInterimTranscript('');
       const inText = (payload.input_text || '').trim();
       const outText = (payload.output_text || '').trim();
+      const isClosingSpeech =
+        /\b(goodbye|bye for now|have a great day|have a wonderful day|take care,?\s*bye|ending (?:the|this) call)\b|अलविदा|ವಿದಾಯ/i.test(
+          outText
+        );
+      if (isClosingSpeech) {
+        setHandsFreeEnabled(false);
+        handsFreeEnabledRef.current = false;
+        setIsCallActive(false);
+        isCallActiveRef.current = false;
+        void geminiLiveStopMicRef.current?.();
+      }
       setMessages((prev) => {
         const next = [...prev];
         if (inText) {
@@ -130,10 +142,22 @@ export function useAshaVoice() {
         setActiveEscalation(typed);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       }
+      setHandsFreeEnabled(false);
+      handsFreeEnabledRef.current = false;
+      setIsCallActive(false);
+      isCallActiveRef.current = false;
+      void geminiLiveStopMicRef.current?.();
     },
     onJourneyUpdate: (j) => {
       if (typeof j.current_state === 'string') {
         setJourneyState(j.current_state);
+        if (j.current_state === 'COMPLETED' || j.current_state === 'ESCALATED_TO_HUMAN') {
+          setHandsFreeEnabled(false);
+          handsFreeEnabledRef.current = false;
+          setIsCallActive(false);
+          isCallActiveRef.current = false;
+          void geminiLiveStopMicRef.current?.();
+        }
       }
     },
     onError: (err) => {
@@ -142,6 +166,7 @@ export function useAshaVoice() {
   });
 
   const useGeminiLiveActive = geminiLiveConfigured && geminiLive.isNativePcmSupported;
+  geminiLiveStopMicRef.current = geminiLive.stopLiveMic;
 
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
@@ -638,6 +663,17 @@ export function useAshaVoice() {
         }
 
         setJourneyState(response.state);
+        const isConversationOver =
+          response.state === 'COMPLETED' ||
+          response.state === 'ESCALATED_TO_HUMAN' ||
+          response.escalation?.urgency === 'CRITICAL';
+        if (isConversationOver) {
+          setHandsFreeEnabled(false);
+          handsFreeEnabledRef.current = false;
+          setIsCallActive(false);
+          isCallActiveRef.current = false;
+          void geminiLiveStopMicRef.current?.();
+        }
         if (response.escalation?.urgency === 'CRITICAL') {
           setActiveEscalation(response.escalation);
           await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
