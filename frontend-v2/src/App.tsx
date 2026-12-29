@@ -220,8 +220,10 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const [twilioStatus, setTwilioStatus] = useState<{
     configured: boolean
     phone_number?: string | null
+    hospital_phone_number?: string | null
     has_public_url: boolean
   } | null>(null)
+  const [twilioActiveStatus, setTwilioActiveStatus] = useState<string | null>(null)
   const [twilioToPhone, setTwilioToPhone] = useState(user.phone || '')
   const [twilioCalling, setTwilioCalling] = useState(false)
   const [twilioCallMsg, setTwilioCallMsg] = useState<string | null>(null)
@@ -322,7 +324,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
         setElevenLabsConfigured(data.elevenlabs_configured)
       })
       .catch(() => {})
-    api<{ configured: boolean; phone_number?: string | null; has_public_url: boolean }>('/api/twilio/status')
+    api<{ configured: boolean; phone_number?: string | null; hospital_phone_number?: string | null; has_public_url: boolean }>('/api/twilio/status')
       .then((st) => setTwilioStatus(st))
       .catch(() => setTwilioStatus(null))
   }, [isVoiceModalOpen])
@@ -333,6 +335,9 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       .then((data) => {
         if (data?.scenarios?.length) setDemoScenarios(data.scenarios)
       })
+      .catch(() => {})
+    api<{ configured: boolean; phone_number?: string | null; hospital_phone_number?: string | null; has_public_url: boolean }>('/api/twilio/status')
+      .then((st) => setTwilioStatus(st))
       .catch(() => {})
     loadVoiceSetup()
   }, [loadVoiceSetup])
@@ -567,6 +572,84 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
                 ],
               }))
             }
+          } else if (msg.type === 'twilio_call_status') {
+            const st = String(msg.payload?.status || '')
+            setTwilioActiveStatus(st || null)
+            if (st === 'in-progress') {
+              setJourneyData((prev) => ({ ...prev, turnStatus: 'listening' }))
+            } else if (st === 'completed' || st === 'failed' || st === 'busy' || st === 'no-answer' || st === 'canceled') {
+              setInterimTranscript('')
+              setJourneyData((prev) => ({
+                ...prev,
+                turnStatus: prev.turnStatus === 'escalated' ? 'escalated' : 'idle',
+              }))
+            }
+          } else if (msg.type === 'twilio_transcript') {
+            const txt = String(msg.payload?.text || '').trim()
+            if (msg.payload?.speaker === 'assistant' && txt) {
+              setInterimTranscript(txt)
+              setJourneyData((prev) => ({ ...prev, turnStatus: 'speaking' }))
+            }
+          } else if (msg.type === 'twilio_turn_complete') {
+            const p = msg.payload || {}
+            const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+            const inTxt = String(p.input_text || '').trim()
+            const outTxt = String(p.output_text || '').trim()
+            const jState = (p.journey as { current_state?: string } | undefined)?.current_state
+            const latency = typeof p.latency_ms === 'number' ? Math.round(p.latency_ms) : undefined
+            setInterimTranscript('')
+            setJourneyData((prev) => {
+              const nextDialogue = [...prev.dialogue]
+              if (inTxt) {
+                nextDialogue.push({
+                  id: `tw-u-${Date.now()}`,
+                  speaker: 'caller',
+                  speakerName: `${prev.callerName} · Phone`,
+                  text: inTxt,
+                  timestamp: now,
+                })
+              }
+              if (outTxt) {
+                nextDialogue.push({
+                  id: `tw-a-${Date.now() + 1}`,
+                  speaker: 'cove',
+                  speakerName: `${assistantName} · Phone AI`,
+                  text: outTxt,
+                  timestamp: now,
+                  sentiment: 'positive',
+                })
+              }
+              return {
+                ...prev,
+                activeStageId: jState ? mapBackendStateToCoveStage(jState) : prev.activeStageId,
+                turnStatus: jState === 'ESCALATED_TO_HUMAN' ? 'escalated' : jState === 'COMPLETED' ? 'idle' : 'listening',
+                measuredLatencyMs: latency ?? prev.measuredLatencyMs,
+                dialogue: nextDialogue,
+              }
+            })
+          } else if (msg.type === 'twilio_journey_update') {
+            const jState = (msg.payload as { current_state?: string } | undefined)?.current_state
+            if (jState) {
+              setJourneyData((prev) => ({
+                ...prev,
+                activeStageId: mapBackendStateToCoveStage(jState),
+              }))
+            }
+          } else if (msg.type === 'escalation_alert') {
+            setIsSafetyDrawerOpen(true)
+            setJourneyData((prev) => ({
+              ...prev,
+              activeStageId: 'HUMAN_TRIAGE_ESCALATION',
+              turnStatus: 'escalated',
+              escalation: {
+                ...prev.escalation,
+                isActive: true,
+                reason: msg.payload?.reason || 'Safety threshold triggered during phone call.',
+                urgency: msg.payload?.urgency || 'CRITICAL',
+                status: 'OPEN',
+                assignedTo: msg.payload?.assigned_to || 'Triage Nurse Queue',
+              },
+            }))
           } else if (msg.type === 'tool_event') {
             const tc = msg.payload
             if (tc?.tool_name === 'send_patient_notification' || tc?.tool === 'send_patient_notification' || tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification' || tc?.tool_name === 'send_telegram_notification' || tc?.tool === 'send_telegram_notification') {
@@ -1767,6 +1850,26 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           }}
           elevenLabsConfigured={elevenLabsConfigured}
           onOpenVoiceSettings={() => setIsVoiceModalOpen(true)}
+          twilioStatus={twilioStatus}
+          twilioActiveStatus={twilioActiveStatus}
+          onPlaceTwilioCall={async (toPhone: string) => {
+            let activeJid = journeyData.id
+            if (!activeJid || activeJid.startsWith('JRN-2026')) {
+              activeJid = await startNewBackendJourney()
+            }
+            const res = await api<{ call_sid?: string; status?: string; journey_id?: string }>('/api/twilio/call', {
+              method: 'POST',
+              body: JSON.stringify({
+                to_phone: toPhone,
+                journey_id: activeJid,
+                patient_id: user.patient_id,
+                language: currentLanguage,
+                voice: geminiLiveVoice,
+              }),
+            })
+            if (res.status) setTwilioActiveStatus(res.status)
+            return res
+          }}
           whatsAppMessages={whatsAppMessages}
           verifiedStageIndex={verifiedStageIndex}
           onSelectStage={handleSelectStage}

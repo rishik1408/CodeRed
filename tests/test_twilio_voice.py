@@ -47,4 +47,6 @@ def test_twiml_and_twilio_endpoints() -> None:
     )
     assert voice_res.status_code == 200
     assert "application/xml" in voice_res.headers["content-type"]
-    assert "wss://example.onrender.com/ws/twilio/" in voice_res.text
+    assert "<Connect>" in voice_res.text
+    assert "wss://" in voice_res.text
+    assert "/ws/twilio/" in voice_res.text

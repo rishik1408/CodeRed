@@ -136,6 +136,7 @@ def get_twilio_status(request: Request | None = None) -> dict[str, Any]:
         "configured": twilio_is_configured(),
         "gemini_live_ready": live_is_configured(),
         "phone_number": masked or None,
+        "hospital_phone_number": phone or None,
         "has_public_url": bool(pub_url),
         "public_base_url": pub_url,
     }
@@ -364,9 +365,11 @@ async def relay_twilio_media_stream(
                 esc = res_bundle.get("escalation")
                 if esc and ws_hub is not None:
                     await ws_hub.broadcast_supervisor("escalation_alert", esc)
+                    await ws_hub.send_voice(journey_id, "escalation_alert", esc)
                 updated_j = orchestrator.get_journey(journey_id)
                 if updated_j and ws_hub is not None:
                     await ws_hub.broadcast_supervisor("journey_updated", updated_j)
+                    await ws_hub.send_voice(journey_id, "twilio_journey_update", updated_j)
 
             async def twilio_to_gemini() -> None:
                 try:
@@ -386,6 +389,18 @@ async def relay_twilio_media_stream(
                                 "INFO",
                                 {"stream_sid": stream_meta["stream_sid"], "direction": direction},
                             )
+                            if ws_hub is not None:
+                                status_evt = {
+                                    "journey_id": journey_id,
+                                    "call_sid": stream_meta["call_sid"],
+                                    "status": "in-progress",
+                                    "direction": direction,
+                                }
+                                await ws_hub.send_voice(journey_id, "twilio_call_status", status_evt)
+                                await ws_hub.broadcast_supervisor("twilio_call_status", status_evt)
+                                j_now = orchestrator.get_journey(journey_id)
+                                if j_now:
+                                    await ws_hub.broadcast_supervisor("journey_updated", j_now)
                             greeting_prompt = (
                                 "The patient just answered your outbound hospital phone call. Greet them warmly as Asha and briefly ask how you can help."
                                 if direction == "outbound"
@@ -461,6 +476,16 @@ async def relay_twilio_media_stream(
                             out_tr = sc.get("outputTranscription")
                             if out_tr and out_tr.get("text"):
                                 state["out_buf"] = f"{state['out_buf']}{out_tr['text']}"
+                                if ws_hub is not None:
+                                    await ws_hub.send_voice(
+                                        journey_id,
+                                        "twilio_transcript",
+                                        {
+                                            "speaker": "assistant",
+                                            "text": state["out_buf"].strip(),
+                                            "finished": bool(out_tr.get("finished")),
+                                        },
+                                    )
 
                             mt = sc.get("modelTurn") or {}
                             for part in mt.get("parts") or []:
@@ -490,8 +515,20 @@ async def relay_twilio_media_stream(
                                         _persist_live_turn, journey_id, "assistant", out_done, state["lang"], False, latency_ms
                                     )
                                 updated_j = orchestrator.get_journey(journey_id)
-                                if ws_hub is not None and updated_j:
-                                    await ws_hub.broadcast_supervisor("journey_updated", updated_j)
+                                if ws_hub is not None:
+                                    if updated_j:
+                                        await ws_hub.broadcast_supervisor("journey_updated", updated_j)
+                                    await ws_hub.send_voice(
+                                        journey_id,
+                                        "twilio_turn_complete",
+                                        {
+                                            "journey_id": journey_id,
+                                            "input_text": in_done,
+                                            "output_text": out_done,
+                                            "latency_ms": round(latency_ms, 2),
+                                            "journey": updated_j,
+                                        },
+                                    )
                                 state["in_buf"] = ""
                                 state["out_buf"] = ""
                                 state["safety_checked_in"] = ""
@@ -504,8 +541,12 @@ async def relay_twilio_media_stream(
                                 fc_name = fc.get("name") or ""
                                 fc_args = fc.get("args") or {}
                                 exec_out = await asyncio.to_thread(_execute_live_tool_sync, journey_id, fc_name, fc_args)
+                                if ws_hub is not None:
+                                    for tev in exec_out.get("tool_events") or []:
+                                        await ws_hub.send_voice(journey_id, "tool_event", tev)
                                 if exec_out.get("escalation") and ws_hub is not None:
                                     await ws_hub.broadcast_supervisor("escalation_alert", exec_out["escalation"])
+                                    await ws_hub.send_voice(journey_id, "escalation_alert", exec_out["escalation"])
                                 fn_responses.append({
                                     "id": fc_id,
                                     "name": fc_name,
@@ -517,6 +558,7 @@ async def relay_twilio_media_stream(
                             updated_j = orchestrator.get_journey(journey_id)
                             if updated_j and ws_hub is not None:
                                 await ws_hub.broadcast_supervisor("journey_updated", updated_j)
+                                await ws_hub.send_voice(journey_id, "twilio_journey_update", updated_j)
                 except Exception as exc:
                     logger.warning("gemini_to_twilio closed for %s: %s", journey_id, exc)
                     stop_event.set()
@@ -525,6 +567,17 @@ async def relay_twilio_media_stream(
     except Exception as exc:
         logger.warning("Twilio<->Gemini Live session error for %s: %s", journey_id, exc)
     finally:
+        if ws_hub is not None:
+            try:
+                end_evt = {
+                    "journey_id": journey_id,
+                    "call_sid": stream_meta.get("call_sid"),
+                    "status": "completed",
+                }
+                await ws_hub.send_voice(journey_id, "twilio_call_status", end_evt)
+                await ws_hub.broadcast_supervisor("twilio_call_status", end_evt)
+            except Exception:
+                pass
         try:
             await twilio_ws.close()
         except Exception:

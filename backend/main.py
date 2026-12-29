@@ -1851,6 +1851,11 @@ async def twilio_call_status_webhook(request: Request, journey_id: str | None = 
             "twilio_call_status",
             {"journey_id": journey_id, "call_sid": call_sid, "status": call_status},
         )
+        await ws_hub.send_voice(
+            journey_id,
+            "twilio_call_status",
+            {"journey_id": journey_id, "call_sid": call_sid, "status": call_status},
+        )
     return {"ok": True}
 
 
