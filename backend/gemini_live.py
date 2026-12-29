@@ -297,7 +297,11 @@ def _build_live_system_instruction(ctx: dict[str, Any], language: str) -> str:
             "Never transcribe or reply in Hindi, Devanagari, Kannada, Tamil, Bengali, or any other non-English language."
         ),
         "auto": (
-            "LANGUAGE: Default to English. Interpret ambiguous or noisy speech strictly as English unless the caller clearly speaks a full sentence in Hindi or Kannada."
+            "LANGUAGE MATCHING: Always detect the language of the caller's latest message or speech and reply in that EXACT same language. "
+            "If the caller speaks or writes in English, reply in clear, warm English. "
+            "If the caller speaks or writes in Hindi or Hinglish, reply in natural conversational Hindi (or Hinglish matching them). "
+            "If the caller speaks or writes in Kannada, reply in natural Kannada. "
+            "Only default to English for ambiguous background noise or single unclear syllables."
         ),
     }.get(language, "LANGUAGE LOCK: Interpret and reply strictly in English.")
 
