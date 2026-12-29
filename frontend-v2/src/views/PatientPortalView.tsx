@@ -836,15 +836,66 @@ export default function PatientPortalView({
                         }`}
                       >
                         <Mic size={10} className={isLiveMicActive ? 'animate-pulse' : ''} />
-                        {isLiveMicActive ? 'Listening' : isSpeaking ? 'Speaking' : isThinking ? 'Thinking' : 'Tap to Speak'}
+                        {(() => {
+                          const lastText = journey.dialogue[journey.dialogue.length - 1]?.text || ''
+                          const activeLang =
+                            currentLanguage === 'hi' || (currentLanguage === 'auto' && /[\u0900-\u097F]/.test(lastText))
+                              ? 'hi'
+                              : currentLanguage === 'kn' || (currentLanguage === 'auto' && /[\u0C80-\u0CFF]/.test(lastText))
+                              ? 'kn'
+                              : 'en'
+                          if (isLiveMicActive) {
+                            return activeLang === 'hi' ? 'सुन रही हूँ' : activeLang === 'kn' ? 'ಕೇಳುತ್ತಿದೆ' : 'Listening'
+                          }
+                          if (isSpeaking) {
+                            return activeLang === 'hi' ? 'बोल रही हूँ' : activeLang === 'kn' ? 'ಮಾತನಾಡುತ್ತಿದೆ' : 'Speaking'
+                          }
+                          if (isThinking || isTranscribing) {
+                            return activeLang === 'hi' ? 'प्रोसेसिंग' : activeLang === 'kn' ? 'ಪ್ರಕ್ರಿಯೆ' : 'Processing'
+                          }
+                          return activeLang === 'hi'
+                            ? 'बोलने के लिए टैप करें'
+                            : activeLang === 'kn'
+                            ? 'ಮಾತನಾಡಲು ಟ್ಯಾಪ್ ಮಾಡಿ'
+                            : 'Tap to Speak'
+                        })()}
                       </span>
                     </div>
                   )
                 })()}
               </div>
 
-              {/* AI Speech Subtitles directly on the purple window (no user subtitle, no separate box) */}
+              {/* Localized Process / Command Execution Indicator or AI Speech Subtitles directly on the purple window */}
               {(() => {
+                const lastText = journey.dialogue[journey.dialogue.length - 1]?.text || ''
+                const activeLang =
+                  currentLanguage === 'hi' || (currentLanguage === 'auto' && /[\u0900-\u097F]/.test(lastText))
+                    ? 'hi'
+                    : currentLanguage === 'kn' || (currentLanguage === 'auto' && /[\u0C80-\u0CFF]/.test(lastText))
+                    ? 'kn'
+                    : 'en'
+
+                if (isThinking || isTranscribing || isLiveConnecting) {
+                  const statusMsg =
+                    activeLang === 'hi'
+                      ? isLiveConnecting
+                        ? 'आशा लाइव से जुड़ रहे हैं…'
+                        : 'आपका अनुरोध प्रोसेस किया जा रहा है…'
+                      : activeLang === 'kn'
+                      ? isLiveConnecting
+                        ? 'ಆಶಾ ಲೈವ್‌ಗೆ ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ…'
+                        : 'ನಿಮ್ಮ ವಿನಂತಿಯನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ…'
+                      : isLiveConnecting
+                      ? 'Connecting Asha Live…'
+                      : 'Executing your request…'
+                  return (
+                    <p className="max-w-2xl px-4 mt-2 text-sm sm:text-[15px] leading-relaxed text-cove-sand font-medium flex items-center justify-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-cove-sand animate-pulse" />
+                      <span>{statusMsg}</span>
+                    </p>
+                  )
+                }
+
                 const latestAiTurn = [...journey.dialogue].reverse().find((t) => t.speaker === 'cove')
                 if (!latestAiTurn?.text) return null
                 return (
