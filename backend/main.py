@@ -412,9 +412,28 @@ async def trigger_outreach(req: OutreachReq) -> dict[str, Any]:
     return {"journey": orchestrator.get_journey(journey_id), "initial_message": msg, "telegram_delivered": tg_delivered}
 
 
+_LAST_MEDICORE_SYNC_TS = 0.0
+
+
+def _maybe_sync_medicore(conn: Any, min_interval_sec: float = 5.0) -> None:
+    """Pull latest MediCore appointments/patients into local DB (throttled, non-blocking on failure)."""
+    global _LAST_MEDICORE_SYNC_TS
+    if not settings.medicore_enabled or os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    now = datetime.now(timezone.utc).timestamp()
+    if now - _LAST_MEDICORE_SYNC_TS < min_interval_sec:
+        return
+    _LAST_MEDICORE_SYNC_TS = now
+    try:
+        sync_medicore_to_db(conn, force_replace=False)
+    except Exception:
+        pass
+
+
 @app.get("/api/hospital/overview")
 def hospital_overview() -> dict[str, Any]:
     with db_session() as conn:
+        _maybe_sync_medicore(conn)
         doctors = [dict(r) for r in conn.execute("SELECT * FROM doctors ORDER BY department").fetchall()]
         queues = [dict(r) for r in conn.execute("SELECT * FROM department_queues ORDER BY department").fetchall()]
         appointments = [
@@ -1513,6 +1532,8 @@ def get_my_patient_summary(authorization: str | None = Header(default=None)) -> 
     patient_id = claims.get("patient_id")
     if not patient_id:
         raise HTTPException(status_code=403, detail="Patient account required")
+    with db_session() as conn:
+        _maybe_sync_medicore(conn)
     res = lookup_patient(patient_id=patient_id)
     with db_session() as conn:
         reports = [
@@ -1600,6 +1621,7 @@ async def manual_cancel_appointment(
 def list_all_patients_for_supervisor() -> dict[str, Any]:
     """Return all registered patients with latest AI journey state, record counts, and unlinked calls."""
     with db_session() as conn:
+        _maybe_sync_medicore(conn)
         patient_rows = conn.execute("SELECT * FROM patients ORDER BY created_at DESC").fetchall()
         journey_rows = conn.execute("SELECT * FROM journeys ORDER BY updated_at DESC").fetchall()
         appt_counts = {
@@ -1663,6 +1685,7 @@ def list_all_patients_for_supervisor() -> dict[str, Any]:
 def get_patient_supervisor_detail(patient_id: str, journey_id: str | None = None) -> dict[str, Any]:
     """Return full masked EHR records, appointments, billing/reports, journeys, and selected live chat telemetry."""
     with db_session() as conn:
+        _maybe_sync_medicore(conn)
         patient_row = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (patient_id,)).fetchone()
         if not patient_row:
             raise HTTPException(status_code=404, detail="Patient not found")

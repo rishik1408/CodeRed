@@ -1030,6 +1030,18 @@ def sync_medicore_to_db(conn: Any, force_replace: bool = False) -> dict[str, Any
             appt_rows,
         )
 
+    # Keep doctor_slots availability aligned with synced MediCore appointments
+    active_appts = conn.execute(
+        "SELECT appointment_id, doctor_id, slot_date, slot_time FROM appointments "
+        "WHERE UPPER(status) IN ('BOOKED', 'CONFIRMED', 'SCHEDULED', 'RESCHEDULED')"
+    ).fetchall()
+    for row in active_appts:
+        conn.execute(
+            "UPDATE doctor_slots SET status = 'BOOKED', appointment_id = ? "
+            "WHERE doctor_id = ? AND slot_date = ? AND slot_time = ?",
+            (row[0], row[1], row[2], row[3]),
+        )
+
     depts = sorted({d.get("department") or "General Medicine" for d in doctors_raw})
     queue_rows = []
     for idx, dept in enumerate(depts):
