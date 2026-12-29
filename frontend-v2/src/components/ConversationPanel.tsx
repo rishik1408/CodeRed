@@ -161,13 +161,13 @@ export default function ConversationPanel({
                 onClick={onToggleWhatsApp}
                 className={`text-xs px-2.5 py-1 rounded-full border flex items-center gap-1.5 transition-all ${
                   isWhatsAppOpen
-                    ? 'bg-[#00a884] text-white border-[#00a884] shadow-sm'
-                    : 'bg-[#00a884]/10 text-[#00a884] border-[#00a884]/25 hover:bg-[#00a884]/20'
+                    ? 'bg-[#229ED9] text-white border-[#229ED9] shadow-sm'
+                    : 'bg-[#229ED9]/10 text-[#229ED9] border-[#229ED9]/25 hover:bg-[#229ED9]/20'
                 }`}
-                title="Open Synced WhatsApp Companion"
+                title="Open Synced Telegram Companion"
               >
                 <MessageCircle size={12} />
-                <span className="font-medium">WhatsApp</span>
+                <span className="font-medium">Telegram</span>
               </button>
             )}
 

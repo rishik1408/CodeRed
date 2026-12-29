@@ -697,45 +697,140 @@ export default function SupervisorAnalyticsView({
                       return []
                     }
                   })()
+                  const linkedJourney = journeys.find((j) => j.journey_id === esc.journey_id)
+                  const jSlots = (linkedJourney?.slots || {}) as Record<string, unknown>
+                  const escExtra = esc as unknown as {
+                    patient_name?: string
+                    patient_id?: string
+                    phone?: string
+                    summary?: string
+                  }
+                  const journeyPatId =
+                    linkedJourney?.patient_uhid || (typeof jSlots.patient_id === 'string' ? jSlots.patient_id : undefined)
+                  const linkedPatient = (hospital?.patients || []).find(
+                    (p) =>
+                      (escExtra.patient_id && (p.patient_id === escExtra.patient_id || p.uhid === escExtra.patient_id)) ||
+                      (journeyPatId && (p.patient_id === journeyPatId || p.uhid === journeyPatId))
+                  )
+                  const patientName =
+                    linkedPatient?.full_name ||
+                    escExtra.patient_name ||
+                    (typeof jSlots.full_name === 'string' && jSlots.full_name) ||
+                    linkedJourney?.patient_name ||
+                    'Unidentified Caller'
+                  const patientUhid = linkedPatient?.patient_id || linkedPatient?.uhid || escExtra.patient_id || journeyPatId
+                  const patientPhone =
+                    linkedPatient?.phone ||
+                    linkedPatient?.phone_masked ||
+                    escExtra.phone ||
+                    (typeof jSlots.phone === 'string' ? jSlots.phone : undefined)
+                  const patientDob = linkedPatient?.dob || linkedPatient?.date_of_birth
+                  const patientLang = (linkedJourney?.language || 'en').toUpperCase()
+                  const patientChannel = linkedJourney?.active_channel || 'voice'
 
                   return (
                     <div
                       key={esc.escalation_id}
-                      className={`p-4 rounded-2xl border space-y-3 transition-all ${
+                      className={`p-4 rounded-2xl border-2 space-y-3 transition-all ${
                         isCritical && isOpen
-                          ? 'bg-cove-alert/5 border-cove-alert/50 shadow-alert-glow'
+                          ? 'bg-red-50/70 border-cove-alert/60 shadow-alert-glow'
+                          : isOpen
+                          ? 'bg-amber-50/60 border-amber-400/50'
                           : 'bg-cove-ivory/75 border-cove-mauve/20'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className={isCritical ? 'badge-cove-urgent' : 'badge-cove-warning'}>
-                              {esc.urgency}
-                            </span>
-                            <span className="font-mono text-xs text-cove-mauve">{esc.escalation_id}</span>
-                          </div>
-                          <p className="font-display font-semibold text-cove-noir text-sm mt-1.5">
-                            {esc.reason || esc.trigger_reason || 'Clinical Escalation'}
-                          </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={isCritical ? 'badge-cove-urgent' : 'badge-cove-warning'}>
+                            {esc.urgency}
+                          </span>
+                          <span className="font-mono text-xs font-semibold text-cove-noir">{esc.escalation_id}</span>
+                          <span className="font-mono text-[11px] text-cove-mauve">&bull; {esc.journey_id}</span>
                         </div>
-                        <span className="badge-cove-neutral text-[11px]">{esc.status}</span>
+                        <span className="badge-cove-neutral text-[11px] font-semibold">{esc.status}</span>
                       </div>
 
-                      {triggers.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {triggers.map((t) => (
-                            <span key={t} className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white border border-cove-alert/25 text-cove-alert">
-                              {t}
-                            </span>
-                          ))}
+                      {/* Highlighted Patient Details Box */}
+                      <div className="p-3 rounded-xl bg-white border border-cove-plum/25 shadow-sm flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-cove-plum">
+                            Patient Details
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-display font-bold text-base text-cove-noir">{patientName}</p>
+                            {patientUhid && (
+                              <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full bg-cove-plum/10 text-cove-plum border border-cove-plum/20">
+                                {patientUhid}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      )}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                          {patientPhone && (
+                            <span className="px-2.5 py-1 rounded-lg bg-cove-ivory text-cove-noir font-semibold border border-cove-mauve/25">
+                              {patientPhone}
+                            </span>
+                          )}
+                          {patientDob && (
+                            <span className="px-2.5 py-1 rounded-lg bg-cove-ivory text-cove-noir border border-cove-mauve/25">
+                              DOB: {patientDob}
+                            </span>
+                          )}
+                          <span className="px-2.5 py-1 rounded-lg bg-cove-ivory text-cove-plum font-semibold border border-cove-mauve/25 uppercase">
+                            {patientChannel} &bull; {patientLang}
+                          </span>
+                        </div>
+                      </div>
 
-                      <div className="p-3 rounded-xl bg-white/90 border border-cove-mauve/15 text-xs text-cove-noir/85 space-y-1">
-                        <p><strong>Summary:</strong> {(esc as unknown as { summary?: string }).summary || esc.reason}</p>
+                      {/* Highlighted Escalation Cause & Triggers */}
+                      <div
+                        className={`p-3.5 rounded-xl border-l-4 space-y-2 ${
+                          isCritical
+                            ? 'bg-red-100/80 border-cove-alert text-cove-noir'
+                            : 'bg-amber-100/75 border-amber-500 text-cove-noir'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <AlertTriangle size={14} className={isCritical ? 'text-cove-alert' : 'text-amber-700'} />
+                          <span
+                            className={`text-[10px] font-mono uppercase tracking-wider font-bold ${
+                              isCritical ? 'text-cove-alert' : 'text-amber-800'
+                            }`}
+                          >
+                            Escalation Cause
+                          </span>
+                        </div>
+                        <p className="font-display font-bold text-sm text-cove-noir leading-snug">
+                          {esc.reason || esc.trigger_reason || 'Clinical Escalation'}
+                        </p>
+
+                        {triggers.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <span className="text-[10px] font-mono uppercase font-semibold text-cove-noir/75 mr-1">
+                              Matched Triggers:
+                            </span>
+                            {triggers.map((t) => (
+                              <span
+                                key={t}
+                                className={`text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full shadow-xs ${
+                                  isCritical ? 'bg-cove-alert text-white' : 'bg-amber-600 text-white'
+                                }`}
+                              >
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-white border border-cove-mauve/20 text-xs text-cove-noir space-y-1">
+                        <p>
+                          <strong className="text-cove-plum">Clinical Summary:</strong>{' '}
+                          {escExtra.summary || esc.reason}
+                        </p>
                         <p className="text-[11px] font-mono text-cove-mauve">
-                          Assigned: {esc.assigned_staff || 'Unassigned'} {esc.staff_notes ? `• Notes: ${esc.staff_notes}` : ''}
+                          Assigned: <span className="text-cove-noir font-semibold">{esc.assigned_staff || 'Unassigned'}</span>
+                          {esc.staff_notes ? ` • Notes: ${esc.staff_notes}` : ''}
                         </p>
                       </div>
 

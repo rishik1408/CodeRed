@@ -99,7 +99,7 @@ export default function WhatsAppCompanion({
         {messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center text-white/30 text-xs px-6 space-y-2">
             <MessageCircle size={32} className="opacity-30 text-[#00a884]" />
-            <p>No WhatsApp messages yet in this journey.</p>
+            <p>No Telegram messages yet in this journey.</p>
             <p className="text-[11px] text-white/20">
               When tool calls dispatch confirmations, digital OPD cards, or fasting instructions, they appear
               here in real time.
@@ -170,7 +170,7 @@ export default function WhatsAppCompanion({
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-          placeholder="Type message as patient on WhatsApp..."
+          placeholder="Type message as patient on Telegram..."
           className="flex-1 bg-[#2a3942] text-white placeholder-white/40 text-xs px-4 py-2.5 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#00a884]"
         />
         <button

@@ -12,6 +12,7 @@ import {
   FileText,
   LogOut,
   MessageCircle,
+  MessageSquare,
   Mic,
   MicOff,
   PhoneCall,
@@ -168,7 +169,8 @@ export default function PatientPortalView({
 }: PatientPortalViewProps) {
   const [textInput, setTextInput] = useState('')
   const [waInput, setWaInput] = useState('')
-  const [sideTab, setSideTab] = useState<'visits' | 'manage' | 'whatsapp'>('visits')
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false)
+  const [sideTab, setSideTab] = useState<'chat' | 'visits' | 'manage' | 'whatsapp'>('chat')
   const [manageMode, setManageMode] = useState<'reschedule' | 'cancel'>('reschedule')
   const [selectedApptId, setSelectedApptId] = useState<string>('')
   const [rescheduleDate, setRescheduleDate] = useState<string>(() => {
@@ -289,10 +291,10 @@ export default function PatientPortalView({
   }, [user.user_id, journey.toolAudits.length])
 
   useEffect(() => {
-    if (chatScrollRef.current) {
+    if (chatScrollRef.current && isSidebarOpen && sideTab === 'chat') {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight
     }
-  }, [journey.dialogue, interimTranscript])
+  }, [journey.dialogue, interimTranscript, isSidebarOpen, sideTab])
 
   const isLiveDuplex = geminiLiveConfigured && geminiLiveState === 'live'
   const isLiveReady = geminiLiveConfigured && geminiLiveState === 'ready'
@@ -606,6 +608,7 @@ export default function PatientPortalView({
                           key={n.id}
                           onClick={() => {
                             setSideTab('visits')
+                            setIsSidebarOpen(true)
                             setNotifBarExpanded(false)
                           }}
                           className="p-2.5 rounded-xl bg-cove-ivory/65 hover:bg-cove-ivory border border-cove-mauve/15 flex items-start justify-between gap-2 text-xs cursor-pointer transition-colors"
@@ -744,10 +747,18 @@ export default function PatientPortalView({
         )}
 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* PRIMARY VOICE-FIRST CONSOLE (7 cols) */}
-          <section className="lg:col-span-7 cove-card p-4 flex flex-col gap-3 lg:h-full lg:min-h-0 bg-white">
+          {/* PRIMARY VOICE-FIRST CONSOLE */}
+          <section
+            className={`${
+              isSidebarOpen ? 'lg:col-span-7 p-4 sm:p-5' : 'lg:col-span-12 w-full p-4 sm:p-6'
+            } cove-card flex flex-col gap-4 lg:h-full lg:min-h-0 bg-white transition-all duration-200`}
+          >
             {/* Voice Hero Stage */}
-            <div className="rounded-2xl bg-gradient-to-br from-cove-noir via-[#28152B] to-cove-plum text-cove-ivory p-4 flex flex-col items-center text-center relative overflow-hidden flex-shrink-0">
+            <div
+              className={`rounded-2xl bg-gradient-to-br from-cove-noir via-[#28152B] to-cove-plum text-cove-ivory flex flex-col items-center text-center relative overflow-hidden transition-all duration-200 ${
+                isSidebarOpen ? 'p-4 sm:p-6 justify-center flex-1' : 'p-6 sm:p-10 justify-between flex-1 min-h-[420px]'
+              }`}
+            >
               <div className="w-full flex items-center justify-between text-[11px] font-mono text-cove-sand/85 mb-1">
                 <span className="flex items-center gap-1.5">
                   <ShieldCheck size={13} className="text-cove-success" />
@@ -765,7 +776,7 @@ export default function PatientPortalView({
               </div>
 
               {/* Reactive Voice Orb */}
-              <div className="relative my-1.5 flex flex-col items-center justify-center gap-1.5">
+              <div className="relative my-3 flex flex-col items-center justify-center gap-1.5">
                 {(() => {
                   const orbState: SignalOrbState =
                     isTranscribing || isThinking
@@ -779,7 +790,7 @@ export default function PatientPortalView({
                     <div className="relative flex items-center justify-center">
                       <SignalOrb
                         state={orbState}
-                        size={104}
+                        size={isSidebarOpen ? 112 : 180}
                         color="#4C324B"
                         highlight="#E6C8B2"
                         level={isLiveMicActive ? Math.min(1, micEnergy * 4) : undefined}
@@ -805,7 +816,7 @@ export default function PatientPortalView({
               </div>
 
               {/* Voice Control Action Row */}
-              <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
                 {isLiveMicActive && (
                   <button
                     type="button"
@@ -845,6 +856,43 @@ export default function PatientPortalView({
                   New Voice Call
                 </button>
               </div>
+
+              {/* Separate Section Trigger Buttons (hidden panel stays updated in background) */}
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-3 pt-3 border-t border-white/10 w-full">
+                {(
+                  [
+                    { id: 'chat', label: 'Text Chat', icon: <MessageSquare size={12} /> },
+                    { id: 'visits', label: 'Visits & Reports', icon: <Calendar size={12} /> },
+                    { id: 'manage', label: 'Reschedule / Cancel', icon: <CalendarClock size={12} /> },
+                    { id: 'whatsapp', label: `Telegram (${whatsAppMessages.length})`, icon: <MessageCircle size={12} /> },
+                  ] as const
+                ).map((item) => {
+                  const isActive = isSidebarOpen && sideTab === item.id
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (item.id === 'manage') setManageStatus(null)
+                        if (isSidebarOpen && sideTab === item.id) {
+                          setIsSidebarOpen(false)
+                        } else {
+                          setSideTab(item.id)
+                          setIsSidebarOpen(true)
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 border transition-colors ${
+                        isActive
+                          ? 'bg-cove-sand text-cove-noir border-cove-sand font-semibold'
+                          : 'bg-white/10 hover:bg-white/20 text-cove-ivory border-white/15'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
             {/* Mic Error Banner */}
@@ -857,122 +905,180 @@ export default function PatientPortalView({
               </div>
             )}
 
-            {/* Quick Voice-Intent Shortcuts */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 flex-shrink-0">
-              <span className="text-[10px] font-mono text-cove-mauve uppercase shrink-0">Quick Ask:</span>
-              {quickVoicePrompts.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => onSendTextTurn(p.text, 'voice')}
-                  className="text-[11px] px-3 py-1 rounded-full bg-cove-ivory border border-cove-mauve/30 text-cove-plum hover:bg-cove-sand/40 hover:text-cove-noir transition-colors whitespace-nowrap shrink-0"
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Supplementary Live Conversation Feed */}
-            <div ref={chatScrollRef} className="flex-1 min-h-[140px] space-y-3 overflow-y-auto pr-1">
-              {journey.dialogue.map((turn: TurnDialogue) => {
-                const isCaller = turn.speaker === 'caller'
-                const isSystem = turn.speaker === 'system'
-                return (
-                  <div key={turn.id} className={`flex ${isCaller ? 'justify-end' : 'justify-start'}`}>
-                    <div
-                      className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed border ${
-                        isCaller
-                          ? 'bg-cove-plum text-white border-cove-plum rounded-tr-sm'
-                          : isSystem
-                          ? 'bg-cove-alert-bg text-cove-noir border-cove-alert/40 rounded-tl-sm'
-                          : 'bg-cove-ivory/90 text-cove-noir border-cove-mauve/25 rounded-tl-sm'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-4 mb-0.5 text-[10px] opacity-75">
-                        <span className="font-semibold">{isCaller ? firstName : turn.speakerName}</span>
-                        <span className="font-mono">{turn.timestamp}</span>
-                      </div>
-                      <p>{turn.text}</p>
-                    </div>
-                  </div>
-                )
-              })}
-
-              {interimTranscript && (
-                <div className="flex justify-end">
-                  <div className="max-w-[80%] rounded-2xl px-3.5 py-2 text-xs italic font-mono bg-cove-plum/10 border border-cove-plum/25 text-cove-noir">
-                    &ldquo;{interimTranscript}&hellip;&rdquo;
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Supplementary Text Input */}
-            <div className="flex items-center gap-2 bg-white border border-cove-mauve/40 rounded-[8px] px-3 py-2 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15 flex-shrink-0">
-              <input
-                type="text"
-                value={textInput}
-                onChange={(e) => setTextInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && sendTypedTurn()}
-                enterKeyHint="send"
-                placeholder="Or type a message if you cannot use your mic right now…"
-                className="flex-1 bg-transparent text-[16px] sm:text-[13px] text-cove-noir placeholder-cove-mauve/65 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={sendTypedTurn}
-                className="h-7 px-3 rounded-[6px] bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center gap-1 text-[11px] font-medium"
-              >
-                <span>Send</span>
-                <CornerDownLeft size={12} />
-              </button>
-            </div>
+            {/* Live Interim Speech Preview while speaking */}
+            {interimTranscript && !isSidebarOpen && (
+              <div className="mx-auto max-w-md rounded-2xl px-4 py-2 text-xs italic font-mono bg-cove-plum/10 border border-cove-plum/25 text-cove-noir text-center">
+                &ldquo;{interimTranscript}&hellip;&rdquo;
+              </div>
+            )}
           </section>
 
-          {/* SUPPLEMENTARY PATIENT PANEL (5 cols): My Visits/Reports + WhatsApp Companion */}
-          <aside className="lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col">
-            <div className="cove-card p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-4 bg-white">
-              {/* Clean Patient Category Switcher */}
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSideTab('visits')}
-                  className={`py-2 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
-                    sideTab === 'visits' ? 'bg-cove-plum text-white shadow-sm' : 'text-cove-noir/70'
-                  }`}
-                >
-                  <Calendar size={12} />
-                  Visits &amp; Reports
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setManageStatus(null)
-                    setSideTab('manage')
-                  }}
-                  className={`py-2 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
-                    sideTab === 'manage' ? 'bg-cove-plum text-white shadow-sm' : 'text-cove-noir/70'
-                  }`}
-                >
-                  <CalendarClock size={12} />
-                  Reschedule / Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSideTab('whatsapp')}
-                  className={`py-2 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
-                    sideTab === 'whatsapp' ? 'bg-[#00a884] text-white shadow-sm' : 'text-cove-noir/70'
-                  }`}
-                >
-                  <MessageCircle size={12} />
-                  WhatsApp ({whatsAppMessages.length})
-                </button>
-              </div>
+          {/* COLLAPSIBLE SIDEBAR (Text Chat, Visits & Reports, Reschedule/Cancel, WhatsApp) */}
+          <AnimatePresence initial={false}>
+            {isSidebarOpen && (
+              <motion.aside
+                initial={{ opacity: 0, x: 24 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 24 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                className="lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col"
+              >
+                <div className="cove-card p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-3 bg-white">
+                  <div className="flex items-center justify-between gap-2 flex-shrink-0">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-cove-mauve font-semibold">
+                      {sideTab === 'chat'
+                        ? 'Text Chat'
+                        : sideTab === 'visits'
+                        ? 'Visits & Reports'
+                        : sideTab === 'manage'
+                        ? 'Reschedule / Cancel'
+                        : 'Telegram (@Asha_Cove_bot)'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsSidebarOpen(false)}
+                      className="p-1 rounded-full text-cove-mauve hover:text-cove-noir hover:bg-cove-ivory transition-colors"
+                      aria-label="Close panel"
+                      title="Close"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
 
-              {sideTab === 'visits' ? (
+                  {/* Clean Patient Category Switcher */}
+                  <div className="grid grid-cols-4 gap-1 p-1 rounded-[10px] bg-cove-ivory border border-cove-mauve/25 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSideTab('chat')}
+                      className={`py-2 px-1.5 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
+                        sideTab === 'chat' ? 'bg-cove-plum text-white shadow-sm' : 'text-cove-noir/70'
+                      }`}
+                    >
+                      <MessageSquare size={12} />
+                      Text Chat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSideTab('visits')}
+                      className={`py-2 px-1.5 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
+                        sideTab === 'visits' ? 'bg-cove-plum text-white shadow-sm' : 'text-cove-noir/70'
+                      }`}
+                    >
+                      <Calendar size={12} />
+                      Visits
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManageStatus(null)
+                        setSideTab('manage')
+                      }}
+                      className={`py-2 px-1.5 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
+                        sideTab === 'manage' ? 'bg-cove-plum text-white shadow-sm' : 'text-cove-noir/70'
+                      }`}
+                    >
+                      <CalendarClock size={12} />
+                      Manage
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSideTab('whatsapp')}
+                      className={`py-2 px-1.5 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 transition-all ${
+                        sideTab === 'whatsapp' ? 'bg-[#229ED9] text-white shadow-sm' : 'text-cove-noir/70'
+                      }`}
+                    >
+                      <MessageCircle size={12} />
+                      TG ({whatsAppMessages.length})
+                    </button>
+                  </div>
+
+                  {sideTab === 'chat' ? (
+                    <div className="flex-1 min-h-0 flex flex-col gap-3">
+                      {/* Quick Voice-Intent Shortcuts */}
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 flex-shrink-0">
+                        <span className="text-[10px] font-mono text-cove-mauve uppercase shrink-0">Quick Ask:</span>
+                        {quickVoicePrompts.map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => onSendTextTurn(p.text, 'voice')}
+                            className="text-[11px] px-3 py-1 rounded-full bg-cove-ivory border border-cove-mauve/30 text-cove-plum hover:bg-cove-sand/40 hover:text-cove-noir transition-colors whitespace-nowrap shrink-0"
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Supplementary Live Conversation Feed */}
+                      <div ref={chatScrollRef} className="flex-1 min-h-[160px] space-y-3 overflow-y-auto pr-1">
+                        {journey.dialogue.map((turn: TurnDialogue) => {
+                          const isCaller = turn.speaker === 'caller'
+                          const isSystem = turn.speaker === 'system'
+                          return (
+                            <div key={turn.id} className={`flex ${isCaller ? 'justify-end' : 'justify-start'}`}>
+                              <div
+                                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed border ${
+                                  isCaller
+                                    ? 'bg-cove-plum text-white border-cove-plum rounded-tr-sm'
+                                    : isSystem
+                                    ? 'bg-cove-alert-bg text-cove-noir border-cove-alert/40 rounded-tl-sm'
+                                    : 'bg-cove-ivory/90 text-cove-noir border-cove-mauve/25 rounded-tl-sm'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-4 mb-0.5 text-[10px] opacity-75">
+                                  <span className="font-semibold">{isCaller ? firstName : turn.speakerName}</span>
+                                  <span className="font-mono">{turn.timestamp}</span>
+                                </div>
+                                <p>{turn.text}</p>
+                              </div>
+                            </div>
+                          )
+                        })}
+
+                        {interimTranscript && (
+                          <div className="flex justify-end">
+                            <div className="max-w-[80%] rounded-2xl px-3.5 py-2 text-xs italic font-mono bg-cove-plum/10 border border-cove-plum/25 text-cove-noir">
+                              &ldquo;{interimTranscript}&hellip;&rdquo;
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Supplementary Text Input */}
+                      <div className="flex items-center gap-2 bg-white border border-cove-mauve/40 rounded-[8px] px-3 py-2 focus-within:border-cove-plum focus-within:ring-2 focus-within:ring-cove-plum/15 flex-shrink-0">
+                        <input
+                          type="text"
+                          value={textInput}
+                          onChange={(e) => setTextInput(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && sendTypedTurn()}
+                          enterKeyHint="send"
+                          placeholder="Type a message if you cannot use your mic…"
+                          className="flex-1 bg-transparent text-[16px] sm:text-[13px] text-cove-noir placeholder-cove-mauve/65 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={sendTypedTurn}
+                          className="h-7 px-3 rounded-[6px] bg-cove-noir hover:bg-cove-plum text-cove-ivory flex items-center gap-1 text-[11px] font-medium"
+                        >
+                          <span>Send</span>
+                          <CornerDownLeft size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ) : sideTab === 'visits' ? (
                 <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
-                  {/* Active Call Appointment Card if booked this call */}
-                  {journey.appointment.doctorName !== 'Not Assigned Yet' && (
+                  {/* Active Call Appointment Card: only shown once a booking is actually in progress */}
+                  {journey.appointment.doctorName !== 'Not Assigned Yet' &&
+                    ([
+                      'APPOINTMENT_ORCHESTRATION',
+                      'CONFIRMATION_AND_PREP',
+                      'IN_HOSPITAL_COORDINATION',
+                      'POST_VISIT_FOLLOWUP',
+                      'COMPLETED',
+                    ].includes(journey.activeStageId) ||
+                      ['BOOKED', 'CONFIRMED', 'RESCHEDULED'].includes(
+                        (journey.appointment.slotStatus || '').toUpperCase()
+                      )) && (
                     <div className="p-3.5 rounded-xl bg-cove-success-bg border border-cove-success/35 space-y-1">
                       <div className="flex items-center justify-between text-[11px] font-semibold text-cove-success">
                         <span className="flex items-center gap-1">
@@ -1220,20 +1326,37 @@ export default function PatientPortalView({
                   )}
                 </div>
               ) : (
-                /* Supplementary Inline WhatsApp Companion */
+                /* Supplementary Inline Telegram Companion */
                 <div className="flex-1 min-h-0 flex flex-col gap-3">
-                  <div className="flex-1 min-h-[200px] rounded-xl bg-[#efeae2] p-3 space-y-2 overflow-y-auto border border-cove-mauve/20">
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#229ED9]/10 border border-[#229ED9]/25 text-xs">
+                    <span className="font-medium text-cove-noir">Synced with Telegram Bot</span>
+                    <a
+                      href="https://t.me/Asha_Cove_bot"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono font-semibold text-[#177fb3] hover:underline"
+                    >
+                      Open @Asha_Cove_bot &rarr;
+                    </a>
+                  </div>
+                  <div className="flex-1 min-h-[200px] rounded-xl bg-[#eef4f8] p-3 space-y-2 overflow-y-auto border border-cove-mauve/20">
                     {whatsAppMessages.map((m) => (
                       <div
                         key={m.id}
                         className={`max-w-[88%] px-3 py-2 rounded-xl text-xs shadow-sm ${
                           m.sender === 'patient'
-                            ? 'ml-auto bg-[#d9fdd3] text-cove-noir'
+                            ? 'ml-auto bg-[#229ED9] text-white'
                             : 'bg-white text-cove-noir'
                         }`}
                       >
                         <p>{m.text}</p>
-                        <span className="block text-[9px] text-cove-mauve text-right mt-0.5">{m.timestamp}</span>
+                        <span
+                          className={`block text-[9px] text-right mt-0.5 ${
+                            m.sender === 'patient' ? 'text-white/80' : 'text-cove-mauve'
+                          }`}
+                        >
+                          {m.timestamp}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1244,13 +1367,13 @@ export default function PatientPortalView({
                       onChange={(e) => setWaInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && sendWhatsApp()}
                       enterKeyHint="send"
-                      placeholder="Reply on WhatsApp (synced with your voice call)…"
-                      className="flex-1 bg-white border border-cove-mauve/35 rounded-lg px-3 py-2 text-[16px] sm:text-xs text-cove-noir focus:outline-none focus:border-[#00a884]"
+                      placeholder="Reply on Telegram (synced with your voice call)…"
+                      className="flex-1 bg-white border border-cove-mauve/35 rounded-lg px-3 py-2 text-[16px] sm:text-xs text-cove-noir focus:outline-none focus:border-[#229ED9]"
                     />
                     <button
                       type="button"
                       onClick={sendWhatsApp}
-                      className="px-3 py-2 rounded-lg bg-[#00a884] text-white text-xs font-semibold hover:opacity-90"
+                      className="px-3 py-2 rounded-lg bg-[#229ED9] text-white text-xs font-semibold hover:opacity-90"
                     >
                       Send
                     </button>
@@ -1258,7 +1381,9 @@ export default function PatientPortalView({
                 </div>
               )}
             </div>
-          </aside>
+          </motion.aside>
+            )}
+          </AnimatePresence>
         </div>
       </main>
       </div>

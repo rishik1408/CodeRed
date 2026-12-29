@@ -221,13 +221,13 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
   const liveOutputLastFlushRef = useRef(0)
   const liveInputCommittedRef = useRef<string>('')
 
-  // WhatsApp Companion state
+  // Telegram Companion state
   const [isWhatsAppOpen, setIsWhatsAppOpen] = useState(false)
   const [whatsAppMessages, setWhatsAppMessages] = useState<WhatsAppMessage[]>([
     {
       id: 'wp-init-1',
       sender: 'hospital',
-      text: 'Welcome to ArogyaCare Digital Reception. Your verified appointment cards and prep checklists will be delivered here.',
+      text: 'Welcome to ArogyaCare Telegram Concierge (@Asha_Cove_bot). Your verified appointment cards and prep checklists will be delivered here.',
       timestamp: '11:42 AM',
       type: 'notification',
     },
@@ -558,7 +558,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
             }
           } else if (msg.type === 'tool_event') {
             const tc = msg.payload
-            if (tc?.tool_name === 'send_patient_notification' || tc?.tool === 'send_patient_notification' || tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification') {
+            if (tc?.tool_name === 'send_patient_notification' || tc?.tool === 'send_patient_notification' || tc?.tool_name === 'send_whatsapp_notification' || tc?.tool === 'send_whatsapp_notification' || tc?.tool_name === 'send_telegram_notification' || tc?.tool === 'send_telegram_notification') {
               const msgText = tc.result?.body || tc.result || tc.payload?.message || 'Hospital notification delivered.'
               setWhatsAppMessages((prev) => [
                 ...prev,
@@ -589,7 +589,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
       const newTurn: TurnDialogue = {
         id: `ai-${Date.now()}`,
         speaker: isEscalation ? 'system' : 'cove',
-        speakerName: isEscalation ? 'Sub-1s Safety Gate' : `${assistantName}${res.channel === 'whatsapp' ? ' · WhatsApp' : ' (Cove AI)'}`,
+        speakerName: isEscalation ? 'Sub-1s Safety Gate' : `${assistantName}${res.channel === 'whatsapp' ? ' · Telegram' : ' (Cove AI)'}`,
         text: res.reply,
         timestamp: now,
         sentiment: isEscalation ? 'urgent' : 'positive',
@@ -676,6 +676,17 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
           : prev.patient,
         activeStageId: restoredStage,
         turnStatus: 'idle',
+        appointment: {
+          ...prev.appointment,
+          doctorName: 'Not Assigned Yet',
+          department: 'Pending Triage',
+          specialty: '',
+          dateTime: 'Not Scheduled',
+          room: '—',
+          slotStatus: 'PENDING',
+          currentQueueLength: 0,
+          prepRequired: '',
+        },
         dialogue: initialDialogue,
         escalation: {
           isActive: false,
@@ -1260,7 +1271,7 @@ function CoveConsole({ user, onLogout }: { user: AuthUser; onLogout: () => void 
     const userTurn: TurnDialogue = {
       id: `turn-${Date.now()}`,
       speaker: 'caller',
-      speakerName: channel === 'whatsapp' ? `${journeyData.callerName} · WhatsApp` : journeyData.callerName,
+      speakerName: channel === 'whatsapp' ? `${journeyData.callerName} · Telegram` : journeyData.callerName,
       text,
       timestamp: now,
       sentiment: text.toLowerCase().includes('chest') ? 'urgent' : 'neutral',

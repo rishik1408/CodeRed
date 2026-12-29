@@ -12,7 +12,7 @@ export const FALLBACK_DEMO_SCENARIOS: DemoScenario[] = [
   {
     id: 'demo-new-patient',
     title: 'Journey 1: New-Patient Registration, Intake & Booking',
-    subtitle: 'Guides a first-time caller through registration, pre-visit intake, slot booking & WhatsApp confirmation.',
+    subtitle: 'Guides a first-time caller through registration, pre-visit intake, slot booking & Telegram confirmation.',
     language: 'en',
     channel: 'voice',
     turns: [
@@ -223,8 +223,8 @@ export function processLocalDemoTurn(
       language: replyLang,
       channel,
       reply: isHindi
-        ? `Done! Aapki ${doc} ki appointment update ho gayi hai. Maine WhatsApp par confirmation aur prep checklist bhi bhej di hai.`
-        : `Your appointment is confirmed with ${doc} in OPD-301! I've also synced your confirmation and prep checklist to the WhatsApp Companion.`,
+        ? `Done! Aapki ${doc} ki appointment update ho gayi hai. Maine Telegram par confirmation aur prep checklist bhi bhej di hai.`
+        : `Your appointment is confirmed with ${doc} in OPD-301! I've also synced your confirmation and prep checklist to the Telegram Companion.`,
       tool_calls: [
         { tool_name: 'book_appointment', status: 'SUCCESS', latency_ms: 24 },
         {
