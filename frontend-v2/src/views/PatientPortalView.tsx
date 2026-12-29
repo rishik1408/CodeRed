@@ -773,8 +773,9 @@ export default function PatientPortalView({
                     {(
                       [
                         { id: 'en', label: 'EN' },
-                        { id: 'auto', label: 'EN / हिं' },
+                        { id: 'auto', label: 'EN / हिं / ಕ' },
                         { id: 'hi', label: 'हिंदी' },
+                        { id: 'kn', label: 'ಕನ್ನಡ' },
                       ] as const
                     ).map((lang) => (
                       <button

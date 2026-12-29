@@ -288,9 +288,17 @@ def _build_live_system_instruction(ctx: dict[str, Any], language: str) -> str:
     history = ctx.get("history") or []
 
     lang_rule = {
-        "hi": "LANGUAGE: Speak in natural conversational Hindi or Hinglish matching the caller.",
+        "hi": (
+            "LANGUAGE LOCK: HINDI / HINGLISH ONLY. The caller is speaking Hindi (or Hinglish). "
+            "Interpret spoken audio as Hindi and ALWAYS respond ONLY in natural, warm conversational Hindi (or Hinglish matching the caller). "
+            "Never reply in Kannada or switch away from Hindi."
+        ),
         "hinglish": "LANGUAGE: Speak in natural Hindi-English Hinglish matching the caller.",
-        "kn": "LANGUAGE: Speak in natural conversational Kannada matching the caller.",
+        "kn": (
+            "LANGUAGE LOCK: STRICT KANNADA ONLY. The caller is speaking Kannada (or Kanglish). "
+            "Interpret spoken audio as Kannada and ALWAYS respond ONLY in natural, warm conversational Kannada (ಕನ್ನಡ). "
+            "Never reply in Hindi or switch away from Kannada."
+        ),
         "en": (
             "LANGUAGE LOCK: STRICT ENGLISH ONLY. The caller is speaking English. "
             "Interpret and transcribe ALL spoken audio strictly as English words, and respond ONLY in clear warm English. "
