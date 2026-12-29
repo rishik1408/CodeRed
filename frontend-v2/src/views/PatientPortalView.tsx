@@ -83,14 +83,6 @@ interface PatientPortalViewProps {
   onDeclineIncomingCall?: () => void
   onToggleCallMute?: () => void
   onEndLiveCall?: () => void
-  twilioStatus?: {
-    configured: boolean
-    phone_number?: string | null
-    hospital_phone_number?: string | null
-    has_public_url: boolean
-  } | null
-  twilioActiveStatus?: string | null
-  onPlaceTwilioCall?: (toPhone: string) => Promise<{ call_sid?: string; status?: string; journey_id?: string }>
 }
 
 const STATIC_PATIENT_SUMMARY: PatientSummaryResponse = {
@@ -174,9 +166,6 @@ export default function PatientPortalView({
   onDeclineIncomingCall,
   onToggleCallMute,
   onEndLiveCall,
-  twilioStatus = null,
-  twilioActiveStatus = null,
-  onPlaceTwilioCall,
 }: PatientPortalViewProps) {
   const [textInput, setTextInput] = useState('')
   const [waInput, setWaInput] = useState('')
@@ -193,10 +182,6 @@ export default function PatientPortalView({
   const [cancelReason, setCancelReason] = useState<string>('Schedule conflict')
   const [manageStatus, setManageStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
   const [manageBusy, setManageBusy] = useState(false)
-  const [showPhoneCallPanel, setShowPhoneCallPanel] = useState(false)
-  const [phoneDialInput, setPhoneDialInput] = useState(user.phone || '')
-  const [phoneCallBusy, setPhoneCallBusy] = useState(false)
-  const [phoneCallFeedback, setPhoneCallFeedback] = useState<string | null>(null)
   const [summary, setSummary] = useState<PatientSummaryResponse | null>(null)
   const [notifBarExpanded, setNotifBarExpanded] = useState(false)
   const [notifFilter, setNotifFilter] = useState<'all' | 'lab' | 'billing' | 'appointment'>('all')
@@ -965,87 +950,7 @@ export default function PatientPortalView({
                   <RotateCcw size={12} />
                   New Voice Call
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowPhoneCallPanel((v) => !v)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
-                    showPhoneCallPanel || (twilioActiveStatus && twilioActiveStatus !== 'completed')
-                      ? 'bg-emerald-500 text-white border-emerald-400'
-                      : 'bg-white/15 hover:bg-white/25 text-cove-ivory border-white/20'
-                  }`}
-                >
-                  <PhoneCall size={12} />
-                  {twilioActiveStatus === 'in-progress'
-                    ? 'On Phone Call (Synced)'
-                    : twilioActiveStatus === 'ringing' || twilioActiveStatus === 'queued'
-                    ? 'Calling Phone…'
-                    : 'Call via Phone'}
-                </button>
               </div>
-
-              {(showPhoneCallPanel || (twilioActiveStatus && twilioActiveStatus !== 'completed')) && (
-                <div className="mt-3 w-full max-w-md rounded-2xl bg-black/25 border border-white/15 px-3.5 py-3 text-left space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-cove-ivory flex items-center gap-1.5">
-                      <PhoneCall size={12} className="text-emerald-300" />
-                      Phone Call with {assistantName} AI (Live Synced)
-                    </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-cove-ivory/80">
-                      {twilioActiveStatus
-                        ? `Status: ${twilioActiveStatus}`
-                        : twilioStatus?.configured
-                        ? `Line ${twilioStatus.phone_number || 'Ready'}`
-                        : 'Setup .env'}
-                    </span>
-                  </div>
-                  {twilioStatus?.hospital_phone_number && (
-                    <p className="text-[11px] text-cove-ivory/80">
-                      Dial directly:{' '}
-                      <a
-                        href={`tel:${twilioStatus.hospital_phone_number}`}
-                        className="underline font-semibold text-cove-sand"
-                      >
-                        {twilioStatus.hospital_phone_number}
-                      </a>{' '}
-                      or have {assistantName} call your phone:
-                    </p>
-                  )}
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="tel"
-                      value={phoneDialInput}
-                      onChange={(e) => setPhoneDialInput(e.target.value)}
-                      placeholder="+919876543210"
-                      className="flex-1 rounded-xl bg-white/10 border border-white/20 px-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-cove-sand"
-                    />
-                    <button
-                      type="button"
-                      disabled={phoneCallBusy || !phoneDialInput.trim() || !onPlaceTwilioCall}
-                      onClick={async () => {
-                        if (!onPlaceTwilioCall) return
-                        setPhoneCallBusy(true)
-                        setPhoneCallFeedback(`Calling ${phoneDialInput.trim()} via Twilio…`)
-                        try {
-                          const res = await onPlaceTwilioCall(phoneDialInput.trim())
-                          setPhoneCallFeedback(
-                            `Call placed (${res.status || 'queued'}). Answer your phone — conversation syncs live here.`
-                          )
-                        } catch (err) {
-                          setPhoneCallFeedback(err instanceof Error ? err.message : 'Unable to place phone call.')
-                        } finally {
-                          setPhoneCallBusy(false)
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-cove-sand text-cove-noir text-xs font-semibold hover:opacity-90 disabled:opacity-50"
-                    >
-                      {phoneCallBusy ? 'Calling…' : 'Call Me'}
-                    </button>
-                  </div>
-                  {phoneCallFeedback && (
-                    <p className="text-[11px] text-cove-ivory/85">{phoneCallFeedback}</p>
-                  )}
-                </div>
-              )}
 
               {/* Separate Section Trigger Buttons (hidden panel stays updated in background) */}
               <div className="flex flex-wrap items-center justify-center gap-2 mt-3 pt-3 border-t border-white/10 w-full">

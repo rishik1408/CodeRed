@@ -14,7 +14,7 @@ from typing import Any
 
 import bcrypt
 import jwt
-from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -44,14 +44,6 @@ from backend.tools import (
     send_patient_notification,
 )
 from backend.telegram_bot import telegram_bot
-from backend.twilio_voice import (
-    build_twiml_stream_xml,
-    ensure_twilio_journey,
-    get_twilio_status,
-    initiate_twilio_outbound_call,
-    relay_twilio_media_stream,
-    resolve_public_base_url,
-)
 from backend.voice import (
     PRESET_VOICES,
     SARVAM_SPEAKERS,
@@ -1278,24 +1270,6 @@ async def gemini_live_ws(
     )
 
 
-@app.websocket("/ws/twilio/{journey_id}")
-async def twilio_media_stream_ws(
-    ws: WebSocket,
-    journey_id: str,
-    language: str = "auto",
-    voice: str = "Aoede",
-    direction: str = "inbound",
-) -> None:
-    await relay_twilio_media_stream(
-        twilio_ws=ws,
-        journey_id=journey_id,
-        voice_name=voice,
-        language=language,
-        direction=direction,
-        ws_hub=ws_hub,
-    )
-
-
 @app.websocket("/ws/voice/{journey_id}")
 async def voice_ws(ws: WebSocket, journey_id: str) -> None:
     await ws_hub.connect_voice(journey_id, ws)
@@ -1757,106 +1731,6 @@ def get_patient_supervisor_detail(patient_id: str, journey_id: str | None = None
         "selected_journey": selected_journey,
         **telemetry,
     }
-
-
-class TwilioCallRequest(BaseModel):
-    to_phone: str
-    journey_id: str | None = None
-    patient_id: str | None = None
-    language: str = "auto"
-    voice: str = "Aoede"
-    public_base_url: str | None = None
-
-
-@app.get("/api/twilio/status")
-def twilio_status_endpoint(request: Request) -> dict[str, Any]:
-    return get_twilio_status(request)
-
-
-@app.post("/api/twilio/call")
-async def trigger_twilio_call(req: TwilioCallRequest, request: Request) -> dict[str, Any]:
-    pub_url = (req.public_base_url or "").strip().rstrip("/") or resolve_public_base_url(request)
-    if not pub_url:
-        raise HTTPException(
-            status_code=400,
-            detail="Public HTTPS URL required for Twilio callbacks. Set TWILIO_PUBLIC_BASE_URL in .env (e.g. your ngrok or Render URL).",
-        )
-    try:
-        res = await initiate_twilio_outbound_call(
-            to_phone=req.to_phone,
-            public_base_url=pub_url,
-            journey_id=req.journey_id,
-            patient_id=req.patient_id,
-            language=req.language,
-            voice=req.voice,
-        )
-        return res
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.api_route("/api/twilio/voice", methods=["GET", "POST"])
-async def twilio_voice_webhook(
-    request: Request,
-    journey_id: str | None = None,
-    language: str = "auto",
-    voice: str = "Aoede",
-    direction: str = "inbound",
-) -> Response:
-    caller_phone: str | None = None
-    if request.method == "POST":
-        try:
-            form = await request.form()
-            caller_phone = str(form.get("From") or "").strip() or None
-        except Exception:
-            caller_phone = None
-
-    jid = ensure_twilio_journey(
-        journey_id=journey_id,
-        caller_phone=caller_phone,
-        language=language,
-    )
-    pub_url = resolve_public_base_url(request)
-    if pub_url:
-        ws_base = re.sub(r"^http", "ws", pub_url, count=1)
-    else:
-        host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
-        ws_base = f"wss://{host}"
-    ws_url = f"{ws_base}/ws/twilio/{jid}?language={language}&voice={voice}&direction={direction}"
-    twiml = build_twiml_stream_xml(ws_url, greeting_pause=(direction == "outbound"))
-    return Response(content=twiml, media_type="application/xml")
-
-
-@app.post("/api/twilio/status")
-async def twilio_call_status_webhook(request: Request, journey_id: str | None = None) -> dict[str, Any]:
-    call_status = "unknown"
-    call_sid = ""
-    try:
-        form = await request.form()
-        call_status = str(form.get("CallStatus") or "unknown")
-        call_sid = str(form.get("CallSid") or "")
-    except Exception:
-        pass
-    if journey_id:
-        log_audit(
-            journey_id,
-            "TWILIO_CALL_STATUS",
-            "twilio_voice",
-            "INFO",
-            {"call_sid": call_sid, "status": call_status},
-        )
-        await ws_hub.broadcast_supervisor(
-            "twilio_call_status",
-            {"journey_id": journey_id, "call_sid": call_sid, "status": call_status},
-        )
-        await ws_hub.send_voice(
-            journey_id,
-            "twilio_call_status",
-            {"journey_id": journey_id, "call_sid": call_sid, "status": call_status},
-        )
-    return {"ok": True}
 
 
 if (FRONTEND_V2_DIST / "assets").exists():

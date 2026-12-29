@@ -92,14 +92,6 @@ class Settings(BaseModel):
     telegram_poll_interval_sec: float = float(os.getenv("TELEGRAM_POLL_INTERVAL_SEC", "1.5"))
     telegram_reminder_interval_sec: float = float(os.getenv("TELEGRAM_REMINDER_INTERVAL_SEC", "45.0"))
 
-    # 5. Twilio Voice & Media Streams
-    twilio_account_sid: str | None = (os.getenv("TWILIO_ACCOUNT_SID") or "").strip() or None
-    twilio_auth_token: str | None = (os.getenv("TWILIO_AUTH_TOKEN") or "").strip() or None
-    twilio_phone_number: str | None = (os.getenv("TWILIO_PHONE_NUMBER") or "").strip() or None
-    twilio_public_base_url: str | None = (
-        (os.getenv("TWILIO_PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/") or None
-    )
-
 
 settings = Settings()
 
